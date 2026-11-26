@@ -18,6 +18,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/customengine"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/measurement"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -571,6 +572,9 @@ type parsedSessionResult struct {
 	Stderr       string                `json:"stderr"`
 	Transcript   transcript.Transcript `json:"transcript"`
 	Artifacts    *SessionArtifacts     `json:"artifacts"`
+	// Measurements is kept raw: it is validated on its own, so a defect in it
+	// can never fail the decode of the fields that grading depends on.
+	Measurements json.RawMessage `json:"measurements"`
 }
 
 func (a *CustomAgent) parseSessionResult(ctx context.Context, rt Runtime, opts ExecOptions, raw string, durationMs int64, messages []transcript.Message) (*SessionResult, error) {
@@ -642,7 +646,30 @@ func (a *CustomAgent) parseSessionResult(ctx context.Context, rt Runtime, opts E
 	if res.DurationMs == 0 {
 		res.DurationMs = durationMs
 	}
+	res.Measurements, res.MeasurementDiagnostics = a.parseMeasurements(ctx, parsed.Measurements)
 	return res, nil
+}
+
+// parseMeasurements validates the engine's optional runtime measurements. They
+// are informational, so a rejection is recorded as a diagnostic and logged; it
+// never fails the run or changes how the result is graded. Engine-supplied text
+// goes through maskAPIKey, the same as final_message and stderr.
+func (a *CustomAgent) parseMeasurements(ctx context.Context, raw json.RawMessage) (*measurement.Set, []measurement.Diagnostic) {
+	transport := ""
+	if a.Cfg.Custom != nil {
+		transport = a.Cfg.Custom.Transport
+	}
+	set, diagnostics := measurement.Parse(raw, measurement.Options{
+		Engine:    a.Name(),
+		Transport: transport,
+		Mask:      a.maskAPIKey,
+	})
+	if len(diagnostics) > 0 {
+		logging.WarnContextf(ctx,
+			"CustomAgent %q: rejected %d engine measurement item(s), first: %s at %q",
+			a.Name(), len(diagnostics), diagnostics[0].Code, diagnostics[0].Path)
+	}
+	return set, diagnostics
 }
 
 // deriveTurns infers a turn count from a transcript. It prefers the highest

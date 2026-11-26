@@ -831,6 +831,12 @@ func evalResultToCaseResult(res *evaluator.EvalResult) report.CaseResult {
 		ObservedVersion: res.Version,
 		TurnResults:     evalTurnResultsToReport(res.TurnResults),
 	}
+	// A multi-turn case keeps engine measurements on the turn that reported
+	// them; only a single-turn case carries them on the case itself.
+	if res.SessionResult != nil && len(res.TurnResults) == 0 {
+		cr.EngineMeasurements = res.Measurements
+		cr.EngineMeasurementDiagnostics = res.MeasurementDiagnostics
+	}
 	judgeSession := res.JudgeSession
 	if judgeSession == nil && res.Grading != nil {
 		judgeSession = res.Grading.JudgeSession
@@ -870,6 +876,10 @@ func evalTurnResultsToReport(turns []evaluator.TurnResult) []report.CaseTurnResu
 			Status:     string(tr.Status),
 			Reason:     tr.Reason,
 			StopReason: tr.StopReason,
+		}
+		if tr.SessionResult != nil {
+			out[i].EngineMeasurements = tr.SessionResult.Measurements
+			out[i].EngineMeasurementDiagnostics = tr.SessionResult.MeasurementDiagnostics
 		}
 	}
 	return out
