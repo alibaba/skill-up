@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Custom engines can report runtime measurements that the fixed `SessionResult`
+  fields cannot carry, such as decode speed at given context lengths or time to
+  first token. An optional `measurements` object holds named `scalars` and
+  `series`, each with a unit, on both the `local` and `http` transports. skill-up
+  validates and masks it, then writes it to `result.json` and `report.json` as
+  `engine_measurements`: on the case for a single-turn case, and on each turn for
+  a multi-turn one. A value that could not be measured stays `MISSING` with its
+  reason; nothing is truncated or stored as `0`. Measurements are informational.
+  They never change a verdict, a pass rate or the benchmark, and an invalid
+  object or entry is listed in `engine_measurement_diagnostics` instead of
+  failing the case. Results without measurements are unchanged. See the
+  Measurements contract in `docs/design/custom-engine.md`.
+
 - A mocked MCP tool in a fixture's `tools` map can return a failed tool call.
   `is_error: true` sends the tool's `response` with MCP's `isError: true`, so
   a case can check how a Skill handles a tool that ran and failed. The field

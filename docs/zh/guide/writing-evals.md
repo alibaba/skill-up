@@ -317,6 +317,44 @@ HTTP 要点：
 - 凭据必须从 `headers`（或 `request_body`）引用，不能写进 `http.url` —— URL 渲染出 `${api_key}` 会被拒绝，避免泄漏到请求日志。
 - 非 2xx 响应按调用错误处理。Agent 在 `artifacts.files[].url` 返回的产物会被 GET 下载（仅 http/https、不跟随重定向、有大小与时间上限）到报告目录。
 
+**上报运行时测量值。** `response_format: session_result` 时，`SessionResult` 可以带一个
+可选的 `measurements` 对象，用来上报固定字段放不下的数值，比如各个上下文长度下的解码
+速度、首 token 时间。每个值都有名字和单位。local 和 http 两种传输都支持：
+
+```json
+{
+  "exit_code": 0,
+  "final_message": "Decay sweep finished.",
+  "measurements": {
+    "schema_version": 1,
+    "provenance": {"producer": "dsh-eval-harness", "producer_version": "e90c255"},
+    "scalars": [
+      {"id": "half_speed_context", "unit": "token", "value": 67000}
+    ],
+    "series": [
+      {
+        "id": "decode_tps",
+        "unit": "tok/s",
+        "axis": {"id": "requested_context_tokens", "unit": "token"},
+        "points": [
+          {"at": 8192, "value": 178.2},
+          {"at": 131072, "value": 67.7},
+          {"at": 262144, "availability": "MISSING", "reason": "request_timed_out"}
+        ]
+      }
+    ]
+  }
+}
+```
+
+- `scalars` 里每个条目是一个值。`series` 里每个条目是沿着所声明的 `axis` 排列的一串点，`at` 必须逐点递增。
+- 没测到的值用 `"availability": "MISSING"` 加一个 `reason` 码上报，不会被存成 `0`。
+- skill-up 校验这个对象，并以 `engine_measurements` 写入 `result.json` 和 `report.json`：单轮 case 写在 case 上，多轮 case 写在各自的轮次上。被拒绝的部分列在 `engine_measurement_diagnostics` 里。
+- 测量值只是信息，不影响 PASS/FAIL、通过率和 benchmark；`measurements` 无效也不会让 case 失败。
+- JSON 无法表示 `NaN` 和 `Infinity`。序列化器如果把它们写成裸 token（Python 的 `json.dumps` 默认如此），整个 `SessionResult` 都无法解析，case 会报错。请用 `allow_nan=False` 序列化，并把这类值上报为 `MISSING`。
+
+字段规则、单位写法、大小上限和诊断码见 [Measurements contract](../../design/custom-engine.md#measurements-contract)。
+
 SessionInput / SessionResult 的完整 JSON 契约见 `docs/design/custom-engine.md`。
 
 ### MCP 配置说明

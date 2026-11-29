@@ -850,6 +850,7 @@ The standard result of a Custom Engine is `SessionResult` JSON:
 | `stderr` | string | Error output or diagnostic information |
 | `transcript` | array | Unified transcript |
 | `artifacts` | object | Artifacts, logs, and workspace diff |
+| `measurements` | object | Runtime measurements with names and units. Informational only; see [Measurements contract](#measurements-contract) |
 
 ### Transcript contract
 
@@ -893,6 +894,296 @@ At least one of `path`, `url`, `content`, `content_base64` must be provided. A
 non-local transport must not point `generated_files` or `files.path` at an arbitrary
 host file path.
 
+### Measurements contract
+
+The fixed fields above carry four numbers about a run: `duration_ms`, `turns`,
+`input_tokens` and `output_tokens`. An engine that measures anything else — decode
+throughput at given context lengths, time to first token, effective context length —
+reports it in the optional `measurements` object, where every value has a name and a
+unit. Both transports accept it.
+
+skill-up validates the object, masks it, and stores it in `result.json` and
+`report.json`. It does nothing else with it:
+
+- Measurements describe what happened during execution. They are not quality scores.
+  They never change `PASS` / `FAIL` / `ERROR` / `SKIP`, pass rates, or the benchmark,
+  and no threshold applies to them.
+- They are separate from the named metrics a judge reports, which are quality scores
+  in `[0, 1]` stored in the `metrics` field of a result. The two have their own id
+  namespaces, so a measurement id never collides with a metric id, and neither
+  changes the other.
+- skill-up does not verify them. Every stored set is marked
+  `"trust": "engine_reported"`.
+- A defect in `measurements` never fails the case. It is recorded as a diagnostic
+  next to the result, and the rest of the `SessionResult` is used as usual.
+
+#### Worked example: a decode-speed sweep
+
+An instrumented harness, wrapped as a Custom Engine, sends streaming requests at fixed
+context lengths, measures the decode speed at each one, and fits a baseline speed and
+the context length at which the speed falls to half of it.
+
+```json
+{
+  "exit_code": 0,
+  "final_message": "Decay sweep finished.",
+  "measurements": {
+    "schema_version": 1,
+    "provenance": {
+      "producer": "dsh-eval-harness",
+      "producer_version": "e90c255",
+      "measured_at": "2026-11-17T08:00:00Z",
+      "subject": "provider=example model=example-model (the deployment as measured, not the architecture)",
+      "method": "Streaming requests at nominal context steps; a per-request nonce defeats prefix caching; temperature 0, max_tokens 256; median of 3 repeats per step."
+    },
+    "scalars": [
+      {
+        "id": "baseline_decode_tps",
+        "unit": "tok/s",
+        "value": 200.0,
+        "description": "1/a of the least-squares fit tps(n) = 1/(a + b*n)"
+      },
+      {
+        "id": "half_speed_context",
+        "unit": "token",
+        "value": 67000,
+        "description": "context length where the fitted speed is half of baseline"
+      }
+    ],
+    "series": [
+      {
+        "id": "decode_tps",
+        "unit": "tok/s",
+        "description": "median decode speed at each requested context length",
+        "axis": {"id": "requested_context_tokens", "unit": "token"},
+        "points": [
+          {"at": 8192, "value": 178.2},
+          {"at": 16384, "value": 160.7},
+          {"at": 32768, "value": 134.3},
+          {"at": 65536, "value": 101.1},
+          {"at": 131072, "value": 67.7},
+          {"at": 262144, "availability": "MISSING", "reason": "request_timed_out"}
+        ]
+      },
+      {
+        "id": "observed_input_tokens",
+        "unit": "token",
+        "description": "input tokens the provider reported for each request",
+        "axis": {"id": "requested_context_tokens", "unit": "token"},
+        "points": [
+          {"at": 8192, "value": 8201},
+          {"at": 16384, "value": 16390},
+          {"at": 32768, "value": 32779},
+          {"at": 65536, "value": 65541},
+          {"at": 131072, "value": 131080},
+          {"at": 262144, "availability": "MISSING", "reason": "request_timed_out"}
+        ]
+      }
+    ]
+  }
+}
+```
+
+`at` is a position on the series' declared axis. Here the axis is the context length
+the harness **requested**, because that is known for every step, including the one
+that timed out. The input-token count the provider **observed** is a second series
+on the same axis. At 262144 tokens the request timed out, so both series report that
+step as missing instead of guessing a value.
+
+The `measurements` object of this example is also the test fixture
+`internal/measurement/testdata/decode_sweep.json`; keep the two in step.
+
+#### Fields
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `schema_version` | yes | Must be `1` |
+| `provenance` | yes | How the values were produced; see below |
+| `scalars` | no | Entries with one value each, for the whole session or for the turn that reported them |
+| `series` | no | Entries with an ordered list of points along a declared axis |
+
+`provenance` is the engine's own account. Its text is masked the same way as
+`stderr` and `final_message`.
+
+| Field | Required | Limit | Description |
+| --- | --- | --- | --- |
+| `producer` | yes | 1–64 characters | The tool that took the measurements |
+| `producer_version` | no | 512 bytes | Its version or commit |
+| `measured_at` | no | RFC 3339 | When the measurements were taken |
+| `subject` | no | 512 bytes | What was measured, for example provider, model and endpoint. It is for people to read and is never used as a matching key |
+| `method` | no | 2 KiB | How it was measured |
+
+A `scalars` entry:
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `id` | yes | Matches `^[a-z][a-z0-9_-]{0,63}$`. Unique within one `measurements` object, across `scalars` and `series` together |
+| `unit` | yes | 1–32 characters from `[A-Za-z0-9/%._^*-]`; see [Units](#units) |
+| `value` | conditional | A finite JSON number |
+| `availability` | no | `AVAILABLE` or `MISSING`. Defaults to `AVAILABLE` when `value` is present |
+| `reason` | with `MISSING` | A code matching `^[a-z][a-z0-9_]{0,63}$`, for example `request_timed_out` |
+| `description` | no | Up to 256 bytes; how the value was derived |
+
+A `series` entry has the same `id`, `unit` and `description`, plus:
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `axis` | yes | What the series is measured along: an object with its own `id` and `unit`. Axis ids are not entry ids and may repeat across series |
+| `points` | yes | The ordered points. Each has `at`, a finite number that is strictly greater than the previous point's, and `value` / `availability` / `reason` exactly as in a scalar |
+
+Typical axes are `{"id": "requested_context_tokens", "unit": "token"}` for a context
+sweep, `{"id": "step", "unit": "1"}` for agent steps and
+`{"id": "elapsed", "unit": "s"}` for a time series. A series has one point per step.
+Raw repeats and per-chunk timings belong in `artifacts.files`.
+
+Positions are compared as double-precision numbers, which is how most JSON readers
+see them. Two positions that are equal once read as a float64, such as
+`9007199254740992` and `9007199254740993`, are the same position, and the series is
+rejected. Each stored `at` still keeps the spelling the engine sent.
+
+The engine computes every value. skill-up never derives a scalar from a series, and
+never sums or averages measurements across turns, repeats or runs.
+
+#### Units
+
+`unit` is an opaque, case-sensitive label. skill-up checks its shape and compares it
+exactly; it never converts units, so the same `id` with a different unit is a
+different measurement. Use these spellings where they apply, so that results from
+different engines can be compared:
+
+| Quantity | Spelling |
+| --- | --- |
+| Time | `s`, `ms` |
+| Tokens | `token` |
+| Throughput | `tok/s` |
+| Size | `byte` |
+| Ratio | `%` |
+| Cost | `usd` |
+| Count or dimensionless value | `1` |
+
+#### Missing and non-finite values
+
+An entry or a point carries exactly one of two things:
+
+- a `value`, optionally with `"availability": "AVAILABLE"`;
+- `"availability": "MISSING"` with a `reason`, and no `value`.
+
+A missing value is stored as missing. It is never written as `0`, interpolated, or
+dropped. A JSON `null` is read as an omitted field, for `measurements` itself and for
+every optional field inside it.
+
+JSON has no `NaN` or `Infinity`. A serializer that writes them as bare tokens —
+Python's `json.dumps` does so by default — produces a document that is not JSON, so
+skill-up cannot read **any** field of the `SessionResult` and the case is reported as
+a result error. Serialize with `allow_nan=False` (or the equivalent), and report a
+value that came out non-finite as `MISSING` with a reason such as `fit_diverged`. A
+number that is valid JSON but too large for a float64, such as `1e999`, rejects only
+its own entry.
+
+#### Validation
+
+The engine is not trusted, so the object is parsed strictly. Values are never
+truncated or clamped: a cut series would silently change its meaning, so it is
+rejected instead.
+
+A **whole-object defect** rejects the entire `measurements` object:
+
+- `schema_version` is missing or not `1`;
+- the value is not a JSON object, or `scalars` / `series` is not an array;
+- a JSON object repeats a key, at any level;
+- a field outside this contract appears, at any level;
+- `provenance` is missing or invalid;
+- a whole-object limit is exceeded (see [Result bounds](#result-bounds)).
+
+An **entry defect** rejects only that scalar or series; valid siblings are kept:
+
+- an invalid `id` or `unit`;
+- an `id` carried by more than one entry — every entry carrying it is rejected,
+  because the value is ambiguous;
+- a `value` that is not a finite number;
+- a `value` together with `MISSING`, or neither a `value` nor `MISSING`;
+- `MISSING` without a valid `reason`, or a `reason` on an available value;
+- a bad point (`at` is not a finite number or does not increase when read as a
+  float64, or the value is invalid) — it rejects its whole series;
+- a series over the point limit, or a `description` over its limit.
+
+Every rejection is recorded as a diagnostic:
+
+| Field | Description |
+| --- | --- |
+| `scope` | `object` when the whole object was rejected, `entry` when one scalar or series was |
+| `code` | A stable reason code, listed below |
+| `path` | Where the defect is, for example `series[0].points[3]` or `provenance.method` |
+| `id` | The rejected entry's id, when that id is itself valid |
+| `detail` | A short hint written by skill-up |
+
+A diagnostic never repeats engine text that failed validation.
+
+Whole-object codes: `invalid_json`, `payload_too_large`, `not_an_object`,
+`duplicate_key`, `unknown_field`, `invalid_structure`, `unsupported_schema_version`,
+`invalid_provenance`, `too_many_entries`, `too_many_points`.
+
+Entry codes: `invalid_entry`, `invalid_id`, `duplicate_id`, `invalid_unit`,
+`description_too_long`, `invalid_value`, `invalid_availability`, `conflicting_value`,
+`missing_value`, `invalid_reason`, `invalid_axis`, `invalid_point`, `too_many_points`.
+
+#### Where measurements are stored
+
+`result.json` and `report.json` carry two fields:
+
+- `engine_measurements`: the validated measurements, with a `source` block that
+  skill-up adds;
+- `engine_measurement_diagnostics`: the rejections.
+
+A single-turn case carries them on the case result. A multi-turn case carries them on
+the turn result whose `SessionResult` reported them; nothing is carried over or
+merged between turns. Both fields are omitted when the engine sent no `measurements`,
+so results without measurements are unchanged.
+
+```json
+{
+  "case_id": "decode-sweep",
+  "status": "PASS",
+  "engine_measurements": {
+    "schema_version": 1,
+    "source": {"engine": "tps-harness", "transport": "local", "trust": "engine_reported"},
+    "provenance": {"producer": "dsh-eval-harness", "producer_version": "e90c255"},
+    "scalars": [
+      {"id": "baseline_decode_tps", "unit": "tok/s", "value": 200.0, "availability": "AVAILABLE"}
+    ],
+    "series": [
+      {
+        "id": "decode_tps",
+        "unit": "tok/s",
+        "axis": {"id": "requested_context_tokens", "unit": "token"},
+        "points": [
+          {"at": 8192, "value": 178.2, "availability": "AVAILABLE"},
+          {"at": 262144, "availability": "MISSING", "reason": "request_timed_out"}
+        ]
+      }
+    ]
+  },
+  "engine_measurement_diagnostics": [
+    {"scope": "entry", "code": "invalid_unit", "path": "scalars[1]", "id": "broken_unit"}
+  ]
+}
+```
+
+`source` records the configured `engine.name` and the transport that delivered the
+result. The case, the run and the turn are given by where the block sits in the file.
+`availability` is always written out, and numbers keep the spelling the engine sent.
+
+When anything is rejected, skill-up also logs one warning for that result, naming the
+first diagnostic's code and path.
+
+Only the engine under test is recorded. A custom engine that runs as an `agent_judge`
+engine may send the field; it is validated the same way, but nothing is stored.
+
+Measurements do not appear in `grading.json`, `benchmark.json`, the JUnit, HTML and
+Markdown reports, OTel attributes, or the JSONL evaluation-event stream. Built-in
+agents do not report them. A skill-up version that predates this contract ignores the
+field, so an engine can send `measurements` to any version.
+
 ## Error handling
 
 A Custom Engine call failure falls into three categories:
@@ -906,6 +1197,12 @@ A Custom Engine call failure falls into three categories:
 If the Engine returns a valid `SessionResult` with `exit_code != 0`, the runner should
 keep that `SessionResult` and mark the case as an execution error. `stderr` and
 `final_message` should enter the report to aid debugging.
+
+A defect inside `measurements` is none of these. The field is informational, so an
+invalid object or entry is recorded as a diagnostic and the case keeps the verdict it
+would have had without the field. The one exception is a document that is not JSON at
+all, for example one containing a bare `NaN`: it is a result error like any other
+unparseable result. See [Measurements contract](#measurements-contract).
 
 ## Security constraints
 
@@ -940,6 +1237,12 @@ The hardening below is enforced in code; treat each item as part of the contract
   configured model-layer API key and every value passed via `engine.custom.env`
   (≥ 8 characters) are replaced with `***REDACTED***` before the result leaves the
   agent.
+- Every string inside `measurements` is masked the same way before it is validated
+  or stored. Free text (`provenance` fields, `description`) is stored redacted. An
+  `id` or `reason` that embeds a secret no longer matches its pattern once masked,
+  so that entry is rejected, and the diagnostic does not repeat the text. A `unit`
+  that embeds one is stored redacted, or rejected when it no longer fits the
+  pattern.
 - kwargs keys that collide with a built-in template variable (`model`, `case_id`,
   `max_turns`, `workspace`, …) are rejected at validation; rename them.
 - `SessionInput` carries no `custom.kwargs` map. The local transport writes that
@@ -980,6 +1283,20 @@ The hardening below is enforced in code; treat each item as part of the contract
   logged and skipped without failing the run. The download writes to the report's
   artifact directory, not the workspace, so it bypasses the `f.Path` workspace
   confinement by construction.
+- `measurements` is bounded by the limits below. Nothing is truncated to fit: going
+  over a limit rejects the whole object or the entry concerned, and leaves a
+  diagnostic. Bulkier raw data belongs in `artifacts.files`.
+
+| Limit | Value | On overflow |
+| --- | --- | --- |
+| Serialized `measurements` object | 1 MiB | The whole object is rejected |
+| Entries (`scalars` and `series` together) | 64 | The whole object is rejected |
+| Points in one series | 1,000 | That series is rejected |
+| Points in one result, counted as sent | 10,000 | The whole object is rejected |
+| `provenance.producer` | 64 characters | The whole object is rejected |
+| `provenance.subject`, `provenance.producer_version` | 512 bytes | The whole object is rejected |
+| `provenance.method` | 2 KiB | The whole object is rejected |
+| `description` of an entry | 256 bytes | That entry is rejected |
 
 ### Process and time bounds
 
@@ -1015,6 +1332,11 @@ The hardening below is enforced in code; treat each item as part of the contract
   agent; when it does not, it requires `engine.custom` and validates the transport and
   required fields.
 - `internal/agent/custom.go` implements `CustomAgent`.
+- `internal/measurement` validates the optional `measurements` object and defines its
+  stored form. `CustomAgent.parseSessionResult` hands it the raw field, so a defect
+  there cannot fail the decode of the fields that grading depends on. The evaluator
+  clears measurements from the aggregated multi-turn session, and the runner copies
+  them onto `report.CaseResult` or `report.CaseTurnResult`.
 - `internal/agent/factory.go` matches built-in agents first; when there is no match
   and `engine.custom` exists, it creates a `CustomAgent`; when there is no match and
   the custom config is missing, it reports

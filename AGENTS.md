@@ -128,6 +128,7 @@ internal/           Private implementation — never import from outside the mod
   skill/            Install Skill files into Engine's conventional path (excluding evals/)
   evaluator/        Evaluator: iterates cases, calls agent.Run, returns CaseResult
   evalevent/        Internal evaluation event model, publisher, lifecycle, and JSONL sink
+  measurement/      Validation and stored form of engine-reported runtime measurements
   judge/            Judges: rule_based, script, agent_judge
   report/           Report generators: JSON / JUnit / HTML / Anthropic grading & benchmark
   runner/           End-to-end orchestration for `skill-up run`
