@@ -361,13 +361,19 @@ type pointDefect struct {
 	detail string
 }
 
+// parsePoints validates the points of one series in order. Positions are
+// compared as float64 values, which is how most JSON consumers read numbers.
+// Two literals that are distinct as decimals but convert to the same float64
+// (9007199254740992 and 9007199254740993) are therefore the same position, and
+// the series is rejected rather than stored with two points that such a
+// consumer could not tell apart.
 func (p parser) parsePoints(rawPoints []any) ([]Point, *pointDefect) {
 	points := make([]Point, 0, len(rawPoints))
 	previous := math.Inf(-1)
 	for index, item := range rawPoints {
 		point, at, defect := p.parsePoint(item)
 		if defect == nil && at <= previous {
-			defect = &pointDefect{code: CodeInvalidPoint, detail: "at must be strictly increasing"}
+			defect = &pointDefect{code: CodeInvalidPoint, detail: "at must be strictly increasing when read as a float64"}
 		}
 		if defect != nil {
 			defect.index = index

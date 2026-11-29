@@ -165,7 +165,9 @@ type Axis struct {
 	Unit string `json:"unit"`
 }
 
-// Point is one step of a series. At is its position on the axis.
+// Point is one step of a series. At is its position on the axis. It keeps the
+// engine's literal, but positions are ordered as float64 values: two literals
+// that convert to the same float64 are the same position.
 type Point struct {
 	At           json.Number `json:"at"`
 	Value        json.Number `json:"value,omitempty"`

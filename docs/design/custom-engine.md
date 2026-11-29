@@ -1036,6 +1036,11 @@ sweep, `{"id": "step", "unit": "1"}` for agent steps and
 `{"id": "elapsed", "unit": "s"}` for a time series. A series has one point per step.
 Raw repeats and per-chunk timings belong in `artifacts.files`.
 
+Positions are compared as double-precision numbers, which is how most JSON readers
+see them. Two positions that are equal once read as a float64, such as
+`9007199254740992` and `9007199254740993`, are the same position, and the series is
+rejected. Each stored `at` still keeps the spelling the engine sent.
+
 The engine computes every value. skill-up never derives a scalar from a series, and
 never sums or averages measurements across turns, repeats or runs.
 
@@ -1098,8 +1103,8 @@ An **entry defect** rejects only that scalar or series; valid siblings are kept:
 - a `value` that is not a finite number;
 - a `value` together with `MISSING`, or neither a `value` nor `MISSING`;
 - `MISSING` without a valid `reason`, or a `reason` on an available value;
-- a bad point (`at` is not a finite number or does not increase, or the value is
-  invalid) — it rejects its whole series;
+- a bad point (`at` is not a finite number or does not increase when read as a
+  float64, or the value is invalid) — it rejects its whole series;
 - a series over the point limit, or a `description` over its limit.
 
 Every rejection is recorded as a diagnostic:

@@ -317,6 +317,41 @@ func TestParseAllowsAnAxisIDToRepeatAcrossSeries(t *testing.T) {
 	}
 }
 
+// TestParseOrdersSeriesPositionsAsFloat64 pins how positions are compared.
+// 9007199254740993 is 2^53+1: it has no float64 of its own and reads as 2^53,
+// so it repeats the position before it. The same holds for a decimal that
+// differs from its neighbor only past float64 precision. 2^53+2 is the next
+// float64, so it is a new position, and its literal is kept as sent.
+func TestParseOrdersSeriesPositionsAsFloat64(t *testing.T) {
+	withPositions := func(first, second string) []byte {
+		return document(`"series":[` + seriesEntry(testAxis+`,"points":[{"at":`+first+`,"value":1},{"at":`+second+`,"value":2}]`) + `]`)
+	}
+
+	want := []Diagnostic{{Scope: ScopeEntry, Code: CodeInvalidPoint, Path: "series[0].points[1]", ID: "s"}}
+	for _, pair := range [][2]string{
+		{"9007199254740992", "9007199254740993"},
+		{"0.1", "0.10000000000000000001"},
+	} {
+		set, diagnostics := parseForTest(withPositions(pair[0], pair[1]))
+		if set == nil || len(set.Series) != 0 || !equalIgnoringDetail(diagnostics, want) {
+			t.Errorf("at %s then %s: set = %+v, diagnostics = %+v; want the series rejected with %+v", pair[0], pair[1], set, diagnostics, want)
+		}
+	}
+
+	set, diagnostics := parseForTest(withPositions("9007199254740992", "9007199254740994"))
+	if set == nil || len(diagnostics) != 0 || len(set.Series) != 1 || len(set.Series[0].Points) != 2 {
+		t.Fatalf("positions distinct as float64: set = %+v, diagnostics = %+v; want the series accepted", set, diagnostics)
+	}
+	got := []Point{set.Series[0].Points[0], set.Series[0].Points[1]}
+	wantPoints := []Point{
+		{At: "9007199254740992", Value: "1", Availability: AvailabilityAvailable},
+		{At: "9007199254740994", Value: "2", Availability: AvailabilityAvailable},
+	}
+	if !slices.Equal(got, wantPoints) {
+		t.Fatalf("points = %+v; want the engine's literals %+v", got, wantPoints)
+	}
+}
+
 func TestParseKeepsMissingValuesMissing(t *testing.T) {
 	raw := document(`"scalars":[{"id":"ttft","unit":"ms","availability":"MISSING","reason":"not_streamed"},{"id":"retries","unit":"1","value":0}],` +
 		`"series":[` + seriesEntry(testAxis+`,"points":[{"at":8192,"value":0.0},{"at":16384,"availability":"MISSING","reason":"request_timed_out"}]`) + `]`)
