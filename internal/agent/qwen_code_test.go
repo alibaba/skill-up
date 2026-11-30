@@ -292,7 +292,7 @@ func TestParseQwenSessionFile(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 
-	trans, finalMsg, inTok, outTok := parseQwenSessionFile(path)
+	trans, finalMsg, inTok, outTok, _ := parseQwenSessionFile(path)
 
 	if finalMsg != "There are two files: a.txt and b.txt." {
 		t.Fatalf("unexpected final message: %q", finalMsg)
@@ -325,6 +325,27 @@ func TestParseQwenSessionFile(t *testing.T) {
 	}
 }
 
+func TestQwenSessionPreservesTextAroundToolCalls(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	line := `{"type":"assistant","message":{"parts":[{"text":"Checking."},{"functionCall":{"id":"tool1","name":"lookup"}},{"text":"Done."}]}}`
+	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	messages, final, _, _, responses := parseQwenSessionFile(path)
+	if len(messages) != 3 || messages[0].Content != "Checking." || messages[1].Role != transcript.RoleToolCall || messages[2].Content != "Done." {
+		t.Fatalf("unexpected transcript order: %#v", messages)
+	}
+	// The evaluator replaces FinalMessage with the transcript's last assistant
+	// entry, so the parser must report the same text.
+	if want := messages.FinalAssistantMessage(); final != "Done." || final != want {
+		t.Fatalf("final assistant text = %q, transcript final = %q, want %q", final, want, "Done.")
+	}
+	if responses != 1 {
+		t.Fatalf("one source response split around a tool call counted as %d", responses)
+	}
+}
+
 func TestParseQwenSessionFile_SkipsThoughtText(t *testing.T) {
 	t.Parallel()
 
@@ -341,10 +362,13 @@ func TestParseQwenSessionFile_SkipsThoughtText(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 
-	trans, finalMsg, _, _ := parseQwenSessionFile(path)
+	trans, finalMsg, _, _, responses := parseQwenSessionFile(path)
 
 	if finalMsg != "The workspace contains a.txt." {
 		t.Fatalf("unexpected final message: %q", finalMsg)
+	}
+	if responses != 1 {
+		t.Fatalf("thought-only and tool-only lines counted as responses: got %d, want 1", responses)
 	}
 	if len(trans) != 4 {
 		t.Fatalf("expected user, tool call, tool result, and final answer; got %d messages: %#v", len(trans), trans)
@@ -358,7 +382,7 @@ func TestParseQwenSessionFile_SkipsThoughtText(t *testing.T) {
 
 func TestParseQwenSessionFile_Missing(t *testing.T) {
 	t.Parallel()
-	trans, finalMsg, inTok, outTok := parseQwenSessionFile(filepath.Join(t.TempDir(), "nope.jsonl"))
+	trans, finalMsg, inTok, outTok, _ := parseQwenSessionFile(filepath.Join(t.TempDir(), "nope.jsonl"))
 	if trans != nil || finalMsg != "" || inTok != 0 || outTok != 0 {
 		t.Fatalf("expected empty result for missing file, got %v %q %d %d", trans, finalMsg, inTok, outTok)
 	}
