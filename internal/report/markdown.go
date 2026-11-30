@@ -262,6 +262,9 @@ func markdownDuration(ms int64) string {
 
 func markdownTableCell(s string) string {
 	s = markdownText(s)
+	// Escape backslashes before pipes. Otherwise a regex `\|` becomes `\\|`,
+	// which GFM renders as a bare pipe and stricter renderers split into two cells.
+	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, "|", `\|`)
 	if s == "" {
 		return "-"
