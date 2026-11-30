@@ -11,16 +11,16 @@ func TestNegativeCaseExecutionLimits(t *testing.T) {
 		cfg := DefaultEvalConfig()
 		cfg.Cases.Files = []string{"case.yaml"}
 		cfg.Cases.Defaults.MaxTurns, cfg.Cases.Defaults.TimeoutSeconds = value, value
+		if err := NewValidator().ValidateEvalConfig(cfg); err != nil {
+			t.Errorf("cases.defaults limit %d rejected; -1 must stay the opt-out: %v", value, err)
+		}
 		c := &CaseConfig{Input: Input{Prompt: "read"}, Constraints: Constraints{MaxTurns: value, TimeoutSeconds: value}}
-		v := NewValidator()
-		for prefix, err := range map[string]error{"cases.defaults": v.ValidateEvalConfig(cfg), "constraints": v.ValidateCaseConfig(c)} {
-			if value < 0 {
-				if err == nil || !strings.Contains(err.Error(), prefix+".max_turns") || !strings.Contains(err.Error(), prefix+".timeout_seconds") {
-					t.Errorf("%s accepted a negative limit or missed its field: %v", prefix, err)
-				}
-			} else if err != nil {
-				t.Errorf("%s rejected limit %d: %v", prefix, value, err)
-			}
+		err := NewValidator().ValidateCaseConfig(c)
+		switch {
+		case value >= 0 && err != nil:
+			t.Errorf("constraints limit %d rejected: %v", value, err)
+		case value < 0 && (err == nil || !strings.Contains(err.Error(), "constraints.max_turns") || !strings.Contains(err.Error(), "constraints.timeout_seconds")):
+			t.Errorf("negative constraints accepted or field missing: %v", err)
 		}
 	}
 }

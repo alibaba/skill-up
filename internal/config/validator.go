@@ -105,7 +105,6 @@ func (v *Validator) ValidateEvalConfig(cfg *EvalConfig) error {
 	}
 
 	errs = append(errs, validateCollectArtifacts("cases.defaults.collect_artifacts", cfg.Cases.Defaults.CollectArtifacts)...)
-	errs = append(errs, validateCaseLimits("cases.defaults", cfg.Cases.Defaults.MaxTurns, cfg.Cases.Defaults.TimeoutSeconds)...)
 	errs = append(errs, validateExpect("cases.defaults.expect", cfg.Cases.Defaults.Expect)...)
 	errs = append(errs, validateSkillRefs("skills", cfg.Skills)...)
 	errs = append(errs, validateConfiguredJudges(judgeFields{single: cfg.Judge, singleSet: cfg.JudgeSet, members: cfg.Judges, membersSet: cfg.JudgesSet})...)
@@ -174,7 +173,7 @@ func (v *Validator) ValidateCaseConfig(cfg *CaseConfig) error {
 	errs = append(errs, validateExpect("expect", cfg.Expect)...)
 
 	errs = append(errs, validateCaseMCP(cfg.MCP)...)
-	errs = append(errs, validateCaseLimits("constraints", cfg.Constraints.MaxTurns, cfg.Constraints.TimeoutSeconds)...)
+	errs = append(errs, validateConstraintLimits(cfg.Constraints)...)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("validation errors:\n  - %s", strings.Join(errs, "\n  - "))
@@ -560,13 +559,16 @@ func validateCollectArtifacts(field string, patterns []string) []string {
 	return errs
 }
 
-func validateCaseLimits(field string, maxTurns, timeoutSeconds int) []string {
+// validateConstraintLimits rejects negative per-case limits, which would
+// otherwise fall back to the defaults silently. Only cases.defaults accepts a
+// negative timeout, as the opt-out from the case deadline.
+func validateConstraintLimits(c Constraints) []string {
 	var errs []string
-	if maxTurns < 0 {
-		errs = append(errs, field+".max_turns must be non-negative")
+	if c.MaxTurns < 0 {
+		errs = append(errs, "constraints.max_turns must be non-negative; 0 uses cases.defaults.max_turns")
 	}
-	if timeoutSeconds < 0 {
-		errs = append(errs, field+".timeout_seconds must be non-negative")
+	if c.TimeoutSeconds < 0 {
+		errs = append(errs, "constraints.timeout_seconds must be non-negative; 0 uses cases.defaults.timeout_seconds, and cases.defaults.timeout_seconds: -1 disables the deadline")
 	}
 	return errs
 }
