@@ -1711,6 +1711,66 @@ func TestApplyRunConfigOverrides_ChecksEffectiveParallelism(t *testing.T) {
 	}
 }
 
+// One eval file with cases.parallelism 257 through the real commands: validate
+// checks the file value, and run checks the value left after --parallelism.
+func TestCommandsCheckParallelismFromOutOfRangeFile(t *testing.T) {
+	root := t.TempDir()
+	writeAutoModeSkill(t, root)
+	casesDir := filepath.Join(root, "evals", "cases")
+	if err := os.MkdirAll(casesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	evalPath := filepath.Join(root, "evals", "eval.yaml")
+	evalYAML := "schema_version: v1alpha1\nenvironment: {type: none}\nengine: {name: claude_code}\ncases:\n  parallelism: 257\n  files: [evals/cases/basic.yaml]\n"
+	if err := os.WriteFile(evalPath, []byte(evalYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(casesDir, "basic.yaml"), []byte("id: basic\ninput:\n  prompt: hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origUIOutput := ui.Output
+	ui.Output = io.Discard
+	t.Cleanup(func() { ui.Output = origUIOutput })
+
+	const rangeError = "cases.parallelism must be between 1 and 256, got 257"
+	for _, tc := range []struct {
+		name        string
+		run         func(*cobra.Command) error
+		parallelism string
+		wantErr     string
+	}{
+		{name: "validate", run: func(cmd *cobra.Command) error { return validateCmd.RunE(cmd, []string{evalPath}) }, wantErr: rangeError},
+		{name: "run without override", run: func(cmd *cobra.Command) error { return runEval(cmd, []string{root}) }, wantErr: rangeError},
+		{name: "run with override", run: func(cmd *cobra.Command) error { return runEval(cmd, []string{root}) }, parallelism: "4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newRunPhaseTestCommand(t)
+			// --dry-run stops run after config preparation, before any agent is built.
+			if err := cmd.Flags().Set("dry-run", testFlagBoolTrue); err != nil {
+				t.Fatal(err)
+			}
+			if tc.parallelism != "" {
+				if err := cmd.Flags().Set("parallelism", tc.parallelism); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stdout, err := captureStdout(t, func() error { return tc.run(cmd) })
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("error = %v, want config preparation to pass", err)
+			}
+			if !strings.Contains(stdout, "Would run 1 case(s)") {
+				t.Fatalf("stdout = %q, want the dry-run plan", stdout)
+			}
+		})
+	}
+}
+
 func TestEvaluateOptionsFromFlags_RejectsNegativeIteration(t *testing.T) {
 	t.Parallel()
 
