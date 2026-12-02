@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -909,7 +910,7 @@ func (e *defaultEvaluator) configureMetricsChannel(
 		return
 	}
 	dir := filepath.Join(e.outputDir, caseCfg.ID, configName, "outputs", artifactRoot)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := e.ensureArtifactDir(dir); err != nil {
 		logging.WarnContextf(ctx, "Evaluator: cannot create metrics dir for case %s: %v", caseCfg.ID, err)
 		return
 	}
@@ -2016,7 +2017,7 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func (e *defaultEvaluator) downloadOutputs(ctx context.Context, configName, caseID, targetSubpath string, downloadFn func(targetDir string) error) {
+func (e *defaultEvaluator) downloadOutputs(ctx context.Context, configName, caseID, targetSubpath string, downloadFn func(dir *os.Root) error) {
 	if configName == "" || caseID == "" {
 		logging.WarnContextf(ctx, "Evaluator: configName or caseID is empty, skipping download")
 		return
@@ -2025,20 +2026,15 @@ func (e *defaultEvaluator) downloadOutputs(ctx context.Context, configName, case
 		logging.WarnContextf(ctx, "Evaluator: outputDir is empty, skipping download")
 		return
 	}
-	targetDir := filepath.Join(e.outputDir, caseID, configName, "outputs", targetSubpath)
-	if !e.outputPathAllowed(targetDir) {
-		logging.WarnContextf(ctx, "Evaluator: refusing output path outside outputDir: %s", targetDir)
+	rel := filepath.Join(caseID, configName, "outputs", targetSubpath)
+	targetDir := filepath.Join(e.outputDir, rel)
+	dir, err := e.resetOutputDir(rel)
+	if err != nil {
+		logging.WarnContextf(ctx, "Evaluator: failed to prepare target dir %s: %v", targetDir, err)
 		return
 	}
-	if err := os.RemoveAll(targetDir); err != nil {
-		logging.WarnContextf(ctx, "Evaluator: failed to clear target dir %s: %v", targetDir, err)
-		return
-	}
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		logging.WarnContextf(ctx, "Evaluator: failed to create target dir %s: %v", targetDir, err)
-		return
-	}
-	if err := downloadFn(targetDir); err != nil {
+	defer dir.Close() //nolint:errcheck
+	if err := downloadFn(dir); err != nil {
 		logging.WarnContextf(ctx, "Evaluator: failed to download to %s: %v", targetSubpath, err)
 	} else {
 		logging.DebugContextf(ctx, "Evaluator: downloaded to %s: %s", targetSubpath, targetDir)
@@ -2049,24 +2045,14 @@ func (e *defaultEvaluator) prepareOutputDir(ctx context.Context, configName, cas
 	if configName == "" || caseID == "" || e.outputDir == "" {
 		return ""
 	}
-	targetDir := filepath.Join(e.outputDir, caseID, configName, "outputs", targetSubpath)
-	if !e.outputPathAllowed(targetDir) {
-		logging.WarnContextf(ctx, "Evaluator: refusing output path outside outputDir: %s", targetDir)
+	rel := filepath.Join(caseID, configName, "outputs", targetSubpath)
+	targetDir := filepath.Join(e.outputDir, rel)
+	dir, err := e.resetOutputDir(rel)
+	if err != nil {
+		logging.WarnContextf(ctx, "Evaluator: failed to prepare target dir %s: %v", targetDir, err)
 		return ""
 	}
-	if _, err := os.Stat(targetDir); err == nil {
-		if err := os.RemoveAll(targetDir); err != nil {
-			logging.WarnContextf(ctx, "Evaluator: failed to clear target dir %s: %v", targetDir, err)
-			return ""
-		}
-	} else if !os.IsNotExist(err) {
-		logging.WarnContextf(ctx, "Evaluator: failed to stat target dir %s: %v", targetDir, err)
-		return ""
-	}
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		logging.WarnContextf(ctx, "Evaluator: failed to create target dir %s: %v", targetDir, err)
-		return ""
-	}
+	_ = dir.Close()
 	return targetDir
 }
 
@@ -2115,15 +2101,13 @@ func (e *defaultEvaluator) ensureArtifactsInOutputDir(
 }
 
 func (e *defaultEvaluator) downloadArtifactsIntoDir(ctx context.Context, rt runtime.Runtime, targetSubpath, targetDir string, sessionResult *agent.SessionResult) {
-	if !e.outputPathAllowed(targetDir) {
-		logging.WarnContextf(ctx, "Evaluator: refusing output path outside outputDir: %s", targetDir)
-		return
-	}
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+	dir, err := e.openArtifactDir(targetDir)
+	if err != nil {
 		logging.WarnContextf(ctx, "Evaluator: failed to create target dir %s: %v", targetDir, err)
 		return
 	}
-	if err := e.copySessionArtifacts(ctx, rt, targetDir, sessionResult); err != nil {
+	defer dir.Close() //nolint:errcheck
+	if err := e.copySessionArtifacts(ctx, rt, dir, sessionResult); err != nil {
 		logging.WarnContextf(ctx, "Evaluator: failed to download to %s: %v", targetSubpath, err)
 	}
 }
@@ -2160,23 +2144,32 @@ func (e *defaultEvaluator) downloadArtifacts(ctx context.Context, rt runtime.Run
 	if sessionResult == nil || sessionResult.Artifacts == nil || len(sessionResult.Artifacts.GeneratedFiles) == 0 {
 		return
 	}
-	e.downloadOutputs(ctx, configName, caseID, targetSubpath, func(targetDir string) error {
-		return e.copySessionArtifacts(ctx, rt, targetDir, sessionResult)
+	e.downloadOutputs(ctx, configName, caseID, targetSubpath, func(dir *os.Root) error {
+		return e.copySessionArtifacts(ctx, rt, dir, sessionResult)
 	})
 }
 
-func (e *defaultEvaluator) copySessionArtifacts(ctx context.Context, rt runtime.Runtime, targetDir string, sessionResult *agent.SessionResult) error {
-	cleanTargetDir := filepath.Clean(targetDir)
+// copySessionArtifacts downloads the session's generated files into dir under
+// their base names. Files already inside dir, and names that are already
+// taken there, are left alone.
+func (e *defaultEvaluator) copySessionArtifacts(ctx context.Context, rt runtime.Runtime, dir *os.Root, sessionResult *agent.SessionResult) error {
+	cleanTargetDir := filepath.Clean(dir.Name())
 	for _, file := range sessionResult.Artifacts.GeneratedFiles {
 		if artifactInCleanDir(file, cleanTargetDir) {
 			continue
 		}
 		fileName := filepath.Base(file)
-		targetPath := filepath.Join(targetDir, fileName)
-		if _, err := os.Stat(targetPath); err == nil {
+		_, err := dir.Stat(fileName)
+		if err == nil {
 			continue
 		}
-		if err := rt.DownloadFile(ctx, file, targetPath); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			// The name exists but cannot be used, for example a symbolic link
+			// that leaves dir. Do not download over it.
+			logging.WarnContextf(ctx, "Evaluator: skipping artifact %s: %v", file, err)
+			continue
+		}
+		if err := downloadIntoRoot(ctx, rt, dir, file, fileName); err != nil {
 			logging.WarnContextf(ctx, "Evaluator: failed to download artifact %s: %v", file, err)
 		}
 	}
