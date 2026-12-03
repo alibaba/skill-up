@@ -198,9 +198,14 @@ func excludeInstallTarget(workspace, source, target string, exclude []string) ([
 	}
 	targetPath := filepath.Clean(target)
 	if !filepath.IsAbs(targetPath) {
-		workspacePath, resolveErr := filepath.EvalSymlinks(workspace)
-		if resolveErr != nil {
-			return nil, false, fmt.Errorf("resolve runtime workspace: %w", resolveErr)
+		// filepath.EvalSymlinks fails for a workspace under a Windows NTFS
+		// directory junction even though the directory exists and is
+		// accessible (golang/go#82447). Fall back to the lexical workspace
+		// root, the same bound the custom engine uses, so an install is not
+		// rejected over an unresolvable workspace.
+		workspacePath := filepath.Clean(workspace)
+		if resolved, resolveErr := filepath.EvalSymlinks(workspace); resolveErr == nil {
+			workspacePath = resolved
 		}
 		targetPath = filepath.Join(workspacePath, targetPath)
 	}
