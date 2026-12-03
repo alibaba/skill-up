@@ -126,6 +126,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs, without counting baseline rows as extra cases or discarding their details.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
+- Install skills into workspaces whose path cannot be resolved by
+  `filepath.EvalSymlinks`, such as a workspace under a Windows NTFS directory
+  junction. The runtime target is now classified against the lexical workspace
+  root, the same bound the custom engine uses, instead of failing with
+  "resolve runtime workspace: The system cannot find the path specified.".
 
 ## [0.16.0] - 2026-11-17
 

@@ -354,6 +354,44 @@ func TestExcludeInstallTarget_DifferentWindowsVolumes(t *testing.T) {
 	}
 }
 
+func TestExcludeInstallTarget_UnresolvableWorkspaceFallsBackToLexicalPath(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == platform.GOOSWindows {
+		t.Skip("symlink creation requires extra privileges on this platform")
+	}
+
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	if err := os.Mkdir(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("# Skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A workspace under a path filepath.EvalSymlinks cannot resolve, the way a
+	// workspace under a Windows NTFS directory junction cannot be resolved
+	// (golang/go#82447) even though the directory itself stays usable. The
+	// install must still be classified against the lexical workspace root
+	// instead of failing with "resolve runtime workspace".
+	workspace := filepath.Join(source, "workspace-link")
+	if err := os.Symlink(filepath.Join(root, "missing"), workspace); err != nil {
+		t.Fatal(err)
+	}
+
+	got, alreadyInstalled, err := excludeInstallTarget(workspace, source, ".codex/skills/test-skill", []string{"private/**"})
+	if err != nil {
+		t.Fatalf("excludeInstallTarget failed for an unresolvable workspace: %v", err)
+	}
+	if alreadyInstalled {
+		t.Fatal("target reported as already installed")
+	}
+	const relTarget = "workspace-link/.codex/skills/test-skill"
+	want := []string{"private/**", ".git", ".git/**", relTarget, relTarget + "/**"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("excludeInstallTarget exclusions = %v, want %v", got, want)
+	}
+}
+
 func TestInstallSkill_RemoteWorkspaceDoesNotRequireHostPath(t *testing.T) {
 	t.Parallel()
 
