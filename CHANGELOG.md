@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Persist the per-case pass counts of `skill-up run --iteration N` (N > 1) as
+  `stability.json` in the workspace root next to the `iteration-N/`
+  directories. Each case records how many of its samples passed (k of n) plus
+  the full status distribution, so later tooling such as `compare` can read
+  the samples from disk instead of re-deriving them from the terminal summary
+  (#431). The classification rules of `compare` are unchanged.
+
 - A mocked MCP tool in a fixture's `tools` map can return a failed tool call.
   `is_error: true` sends the tool's `response` with MCP's `isError: true`, so
   a case can check how a Skill handles a tool that ran and failed. The field

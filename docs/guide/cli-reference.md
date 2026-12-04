@@ -544,6 +544,10 @@ After a run, the output directory looks like:
 
 The `outputs/workspace/` subtree appears only when `collect_artifacts` is configured; see [Writing evals → Collecting workspace artifacts](writing-evals.md#collecting-workspace-artifacts-collect_artifacts).
 
+A run with `--iteration N` where `N > 1` also writes a `stability.json` in the
+workspace root next to the `iteration-N/` directories. It records the per-case
+PASS counts across that command's samples; compare does not consume it yet.
+
 ### result.json configuration identity
 
 The iteration-level `result.json` keeps `engine_name` and the requested-value
