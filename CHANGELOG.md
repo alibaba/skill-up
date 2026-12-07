@@ -127,6 +127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when it exposes `Exists` and `ReadFile` accessors. Docker and OpenSandbox
   cases now grade the actual sandbox workspace instead of host paths, while
   path confinement prevents these checks from escaping the workspace.
+- Include gate and turn failure details in JUnit output when grading data is
+  absent. Omit skipped assertions from the list of failed assertions.
 - Exclude the framework's prompt file from workspace diffs when an engine
   receives its prompt through a file. Other files in the same directory
   remain visible to the judge.
