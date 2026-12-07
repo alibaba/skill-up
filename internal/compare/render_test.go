@@ -120,6 +120,8 @@ func TestRecordedConfigurationAndPromptDifferences(t *testing.T) {
 	newInput.ObservedConfiguration = &report.AgentConfiguration{Model: "observed-new", Version: "2"}
 	oldInput.CaseResults[1].Prompt = "Old task"
 	newInput.CaseResults[0].Prompt = "New task"
+	oldInput.CaseResults[2].Prompt = "Same task"
+	newInput.CaseResults[1].Prompt = "Same task"
 	result := Compare(oldInput, newInput, Options{})
 	if !result.Metadata.ObservedConfiguration.Changed {
 		t.Fatal("observed model change not surfaced")

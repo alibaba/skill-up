@@ -61,8 +61,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Show `prompt changed` in text comparisons when a shared case's recorded
-  prompts differ, even if its pass/fail status stayed the same.
 - Expand environment placeholders only in trusted user or explicit config
   defaults. Keep automatic project defaults, but withhold a newly expanded OTLP
   header when project defaults can control the route, proxy or TLS roots of a
@@ -144,6 +142,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results and reports now match what Codex reports. Earlier versions
   overcounted runs with cache hits, so a stored baseline from them can hide a
   later increase in `compare`.
+- Show `prompt changed` in text comparisons when a shared case's recorded
+  prompts differ, even if its pass/fail status stayed the same.
 - Count primary cases consistently in Markdown and CLI summaries for benchmark
   runs, without counting baseline rows as extra cases or discarding their details.
 - Validate `cases.parallelism` and `cases.retry_policy.retry_on`.
