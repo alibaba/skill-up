@@ -122,11 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results and reports now match what Codex reports. Earlier versions
   overcounted runs with cache hits, so a stored baseline from them can hide a
   later increase in `compare`.
-- Keep multiline evidence and literal pipes inside their cells in the
-  `benchmark.md` expectations table, including the backslash-escaped pipes in
-  regex assertions. Backslashes in Markdown report cells now render as written.
 - Count primary cases consistently in Markdown and CLI summaries for benchmark
   runs, without counting baseline rows as extra cases or discarding their details.
+- Keep multiline evidence and literal pipes inside their cells in the
+  `benchmark.md` expectations table, including the backslash-escaped pipes in
+  regex assertions. Inline code spans preserve their literal backslashes.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
 

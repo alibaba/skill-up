@@ -260,12 +260,61 @@ func markdownDuration(ms int64) string {
 	return fmt.Sprintf("%.1fs", float64(ms)/1000.0)
 }
 
+// markdownCodeSpanEnd returns the end of a span delimited by equal-sized runs.
+func markdownCodeSpanEnd(s string, width int) int {
+	if width == 0 {
+		return 0
+	}
+	for end := width; end < len(s); {
+		i := strings.IndexByte(s[end:], '`')
+		if i < 0 {
+			break
+		}
+		i += end
+		n := len(s[i:]) - len(strings.TrimLeft(s[i:], "`"))
+		end = i + n
+		if n == width {
+			return end
+		}
+	}
+	return 0
+}
+
+func writeMarkdownTableText(w *strings.Builder, s string) {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	w.WriteString(strings.ReplaceAll(s, "|", `\|`))
+}
+
 func markdownTableCell(s string) string {
 	s = markdownText(s)
-	// Escape backslashes before pipes. Otherwise a regex `\|` becomes `\\|`,
-	// which GFM renders as a bare pipe and stricter renderers split into two cells.
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, "|", `\|`)
+	// Preserve inline Markdown. Backslashes inside a code span are already
+	// literal; only the pipe needs the table escape there.
+	var escaped strings.Builder
+	for {
+		i := strings.IndexByte(s, '`')
+		if i < 0 {
+			writeMarkdownTableText(&escaped, s)
+			break
+		}
+		// An odd trailing backslash escapes the first backtick in the run.
+		text, ticks := s[:i], s[i:]
+		if (len(text)-len(strings.TrimRight(text, `\`)))%2 != 0 {
+			writeMarkdownTableText(&escaped, text[:len(text)-1])
+			escaped.WriteString(`\` + "`")
+			ticks = ticks[1:]
+		} else {
+			writeMarkdownTableText(&escaped, text)
+		}
+		width := len(ticks) - len(strings.TrimLeft(ticks, "`"))
+		if end := markdownCodeSpanEnd(ticks, width); end > 0 {
+			escaped.WriteString(strings.ReplaceAll(ticks[:end], "|", `\|`))
+			s = ticks[end:]
+			continue
+		}
+		escaped.WriteString(ticks[:width])
+		s = ticks[width:]
+	}
+	s = escaped.String()
 	if s == "" {
 		return "-"
 	}

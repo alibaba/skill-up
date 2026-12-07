@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 func TestBenchmarkMarkdownKeepsEvidenceInOneCell(t *testing.T) {
@@ -23,6 +26,28 @@ func TestBenchmarkMarkdownKeepsEvidenceInOneCell(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), `| output matches count \\\| wc | ✅ | C:\\tmp |`) {
 		t.Fatalf("backslash before a pipe was lost or split the row in:\n%s", output.String())
+	}
+}
+
+func TestBenchmarkMarkdownRendersInlineCodeInThreeCells(t *testing.T) {
+	t.Parallel()
+	bm := &AnthropicBenchmark{Runs: []BenchmarkRun{{Expectations: []AnthropicExpectation{{
+		Text:     "check `C:\\tmp\\|tail`",
+		Passed:   true,
+		Evidence: "saw ``x`y\\|z``",
+	}}}}}
+	var output, rendered bytes.Buffer
+	if err := WriteBenchmarkMarkdown(&output, bm); err != nil {
+		t.Fatal(err)
+	}
+	md := goldmark.New(goldmark.WithExtensions(extension.GFM))
+	if err := md.Convert(output.Bytes(), &rendered); err != nil {
+		t.Fatal(err)
+	}
+	const row = "<tr>\n<td>check <code>C:\\tmp\\|tail</code></td>\n<td>✅</td>\n" +
+		"<td>saw <code>x`y\\|z</code></td>\n</tr>"
+	if !strings.Contains(rendered.String(), row) {
+		t.Fatalf("expected a three-cell row with literal code contents, got:\n%s", rendered.String())
 	}
 }
 
