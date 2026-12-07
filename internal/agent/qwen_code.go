@@ -433,10 +433,9 @@ func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg stri
 
 // appendQwenMessageParts projects one session line's parts into transcript
 // messages (text → user/assistant, functionCall → tool_call, functionResponse
-// → tool_result). For an assistant line it returns the text after the last
-// tool event, which is the line's last transcript entry and therefore what
-// Transcript.FinalAssistantMessage reports, so the caller can track the final
-// message.
+// → tool_result). For an assistant line it returns the last visible text
+// fragment, matching Transcript.FinalAssistantMessage. If the line ends in a
+// tool event, this is the last text before that event.
 func appendQwenMessageParts(messages *[]transcript.Message, ev qwenSessionEvent, turn int) string {
 	role := transcript.RoleAssistant
 	if ev.Type == qwenTypeUser {

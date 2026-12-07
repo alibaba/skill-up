@@ -103,9 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--dangerously-bypass-approvals-and-sandbox`, on the host. Resumed turns now
   use the first turn's choice, including `bypass_sandbox`, and keep the
   approvals for the MCP servers skill-up installed.
-- Preserve text and tool event order within a Qwen session message. The final
-  message is the text after the last tool event, as for other engines, and a
-  message split around a tool call still counts as one turn.
+- Preserve text and tool event order within a Qwen session message. Judges see
+  the last visible assistant text fragment rather than concatenated fragments.
+  If the transcript ends with a tool event, the final message is the last
+  visible text before it. Splitting text around a tool call still counts as
+  one turn.
 - Use prompt-file delivery for resumed Claude Code and Qoder turns when the
   prompt exceeds the inline limit or the target is Windows, preserving prompt
   delivery metadata and failing before execution if the file cannot be uploaded.
