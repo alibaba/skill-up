@@ -91,6 +91,51 @@ func newRunPhaseTestCommand(t *testing.T) *cobra.Command {
 	return cmd
 }
 
+// Exercise the run command path with the same input for both selections,
+// without starting an agent or making a paid model call.
+func TestRunAutoDuplicateEvalIDs(t *testing.T) {
+	root := t.TempDir()
+	writeAutoModeSkill(t, root)
+	writeSkillFile(t, root, "evals/evals.json", makeEvalsJSON(t, "example", []int{1, 2, 2}))
+
+	for _, tc := range []struct {
+		name    string
+		caseID  string
+		wantErr string
+	}{
+		{name: "selected duplicate", caseID: "case-2", wantErr: "duplicate eval ID 2: both entries map to case-2"},
+		{name: "unselected duplicate", caseID: "case-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outputDir := filepath.Join(t.TempDir(), "output")
+			cmd := newRunPhaseTestCommand(t)
+			cmd.RunE = runCmd.RunE
+			cmd.SetArgs([]string{"--auto", "--dry-run", "--include-case-name", tc.caseID, "--output-dir", outputDir, root})
+
+			stdout, err := captureStdout(t, cmd.Execute)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("run --auto error = %v, want %q", err, tc.wantErr)
+				}
+				if strings.Contains(stdout, "Would run") {
+					t.Fatalf("run --auto planned cases after rejecting a duplicate: %q", stdout)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("run --auto with only a unique case selected: %v", err)
+				}
+				if !strings.Contains(stdout, "Would run 1 case(s)") ||
+					!strings.Contains(stdout, "  - case-1\n") || strings.Contains(stdout, "  - case-2\n") {
+					t.Fatalf("run --auto plan = %q, want only case-1", stdout)
+				}
+			}
+			if _, err := os.Stat(outputDir); !os.IsNotExist(err) {
+				t.Fatalf("dry run created output directory or could not check it: %v", err)
+			}
+		})
+	}
+}
+
 func TestRunEvalDryRunLoadsFiltersAndSkipsAgentSetup(t *testing.T) {
 	cmd := newRunPhaseTestCommand(t)
 	cmd.SetOut(io.Discard)
