@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -114,11 +115,13 @@ func (l *Loader) LoadCaseConfig(casePath string) (*CaseConfig, error) {
 func (l *Loader) loadSelectedCase(casePath string, selected func(string) bool) (*CaseConfig, error) {
 	// casePath is resolved from the skill root so eval configs work the same
 	// whether invoked from the skill directory or by passing evals/eval.yaml.
-	fullPath := filepath.Join(l.skillDir, casePath)
+	if err := validateCaseFilePath(casePath); err != nil {
+		return nil, err
+	}
 
-	data, err := os.ReadFile(fullPath)
+	data, err := readCaseFile(l.skillDir, casePath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read case file %s: %w", casePath, err)
+		return nil, fmt.Errorf("failed to read case file %s in skill directory %s: %w", casePath, l.skillDir, err)
 	}
 
 	if selected != nil {
@@ -152,6 +155,49 @@ func (l *Loader) loadSelectedCase(casePath string, selected func(string) bool) (
 	cfg.SourceFile = casePath
 
 	return &cfg, nil
+}
+
+// validateCaseFilePath rejects absolute and parent-traversal paths before the
+// loader reads a cases.files entry. The separator checks are intentionally
+// cross-platform so a configuration copied between operating systems cannot
+// turn a Windows-style path into a traversal on another host. Names alone
+// cannot show where a symbolic link leads; readCaseFile enforces that part.
+func validateCaseFilePath(casePath string) error {
+	if strings.TrimSpace(casePath) == "" {
+		return fmt.Errorf("invalid case file path %q: path must be relative and stay within the skill directory", casePath)
+	}
+
+	normalized := strings.ReplaceAll(casePath, `\`, "/")
+	if isAbsoluteCaseFilePath(casePath, normalized) {
+		return fmt.Errorf("invalid case file path %q: path must be relative and stay within the skill directory", casePath)
+	}
+	if slices.Contains(strings.Split(normalized, "/"), "..") {
+		return fmt.Errorf("invalid case file path %q: path must be relative and stay within the skill directory", casePath)
+	}
+	return nil
+}
+
+func isAbsoluteCaseFilePath(casePath, normalized string) bool {
+	if filepath.IsAbs(casePath) || strings.HasPrefix(normalized, "/") {
+		return true
+	}
+	return len(normalized) >= 2 &&
+		((normalized[0] >= 'A' && normalized[0] <= 'Z') || (normalized[0] >= 'a' && normalized[0] <= 'z')) &&
+		normalized[1] == ':'
+}
+
+// readCaseFile reads casePath, relative to skillDir, through an os.Root. The
+// operating system then resolves every component of the path inside the skill
+// directory, symbolic links included, so a case file or a parent directory
+// that links out of it fails to open instead of being read. os.Root follows a
+// link only when its target is relative and stays inside the skill directory.
+func readCaseFile(skillDir, casePath string) ([]byte, error) {
+	root, err := os.OpenRoot(skillDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close() //nolint:errcheck
+	return root.ReadFile(filepath.Clean(casePath))
 }
 
 // LoadAllCases loads all case files referenced in the eval config.

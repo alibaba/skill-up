@@ -61,12 +61,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Show the opening turn in `list-cases` for multi-turn cases and keep multiline
-  prompt previews on a single row. A simulated opening turn is labelled.
+- Expand environment placeholders only in trusted user or explicit config
+  defaults. Keep automatic project defaults, but withhold a newly expanded OTLP
+  header when project defaults can control the route, proxy or TLS roots of a
+  signal that would carry it. Withhold the header when an exporter can fall
+  back to a shared project option, including when loading TLS files.
+  Reject repeated `--config` and ignore relative `XDG_CONFIG_HOME` in
+  discovery and initialization.
 - `skill-up run --dry-run` now prints the planned case executions as cases
   times configurations times iterations. A benchmark over four cases with
   `--iteration 5` previously reported only `Would run 4 case(s)` for 40
   executions. A negative `--iteration` is now rejected in a dry run as well.
+- Show the opening turn in `list-cases` for multi-turn cases and keep multiline
+  prompt previews on a single row. A simulated opening turn is labelled.
 - Warn when a selected case has no judge rule, no `expect` check and no turn
   `post_condition`. Such a case can pass without anything checking the
   agent's output, and its report read the same as a case that passed its
@@ -88,6 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Copy fixture contents when `context.repo_fixture` names a directory symlink
   in the `none` and OpenSandbox runtimes. Local uploads no longer fail with a directory
   read error, and OpenSandbox no longer silently uploads an empty fixture.
+- Reject a `rule_based` rule item that sets more than one matcher. The judge
+  evaluates one matcher per item and ignored the rest, so an item with
+  `output_contains`, `exit_code` and `files_exist` checked only the output and
+  could pass with a failed exit and a missing file. Separate success items
+  must all pass. Each matching failure item independently fails the case.
 - Reject a `rule_based` matcher that is present but holds no values to match.
   `output_contains: {all: []}`, `output_matches: {}`, `turn_response_contains`
   without `contains_all`/`contains_any`, and `turn_response_not_contains`
@@ -108,10 +120,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use prompt-file delivery for resumed Claude Code and Qoder turns when the
   prompt exceeds the inline limit or the target is Windows, preserving prompt
   delivery metadata and failing before execution if the file cannot be uploaded.
+- Validate the eval-level `mcp.servers` list the way case-level servers are
+  validated. An empty or duplicated server name and a missing or misspelled
+  `mode` (such as `mock`) passed `validate`. Without case overrides, duplicate
+  entries reached the agent adapter; with them, the merge rejected them and
+  blank names at run time.
 - Read workspace file expectations and rule-based checks through the runtime
   when it exposes `Exists` and `ReadFile` accessors. Docker and OpenSandbox
   cases now grade the actual sandbox workspace instead of host paths, while
   path confinement prevents these checks from escaping the workspace.
+- Exclude the framework's prompt file from workspace diffs when an engine
+  receives its prompt through a file. Other files in the same directory
+  remain visible to the judge.
 - Match environment variable names case-insensitively in the `none` runtime on
   native Windows. A host `Path` and a configured or probed `PATH` were both
   passed to the child, and which one it kept followed map order. Per-call
@@ -126,8 +146,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   later increase in `compare`.
 - Count primary cases consistently in Markdown and CLI summaries for benchmark
   runs, without counting baseline rows as extra cases or discarding their details.
+- Validate `cases.parallelism` and `cases.retry_policy.retry_on`.
+  `parallelism` outside the documented range of 1 to 256 passed `validate`,
+  and so did a misspelled retry reason such as `timeouts`, which never
+  matched. `run --parallelism` still replaces an out-of-range file value.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
+- Keep case files and case outputs inside their directories. A case `id`,
+  written in the case file or taken from its file name, must be a single safe
+  path segment: ASCII letters, digits, `_` and `-`, starting with a letter or
+  digit, at most 64 characters. An id such as `../../victim` used to make a
+  run clear and create directories outside the output directory. A
+  `cases.files` entry must be a relative path without `..`, and it is read
+  through the Skill directory, so an entry that is, or passes through, a
+  symbolic link leaving the Skill directory fails to load instead of reading
+  the file the link points to. A link is followed only when its target is
+  relative and stays inside the Skill directory; one with an absolute target
+  is rejected even if it points back inside. The evaluator clears and creates
+  case artifact directories, and writes the artifacts it downloads, through
+  the output directory in the same way, so a symbolic link in the output tree
+  can no longer redirect them to a path outside it. Files collected by
+  `collect_artifacts` stay under `outputs/workspace/` whatever names the
+  workspace listing returns, and a downloaded artifact that is not a regular
+  file is skipped with a warning (#441).
 
 ## [0.16.0] - 2026-11-17
 
