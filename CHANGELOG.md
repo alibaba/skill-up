@@ -133,6 +133,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs, without counting baseline rows as extra cases or discarding their details.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
+- Keep case files and case outputs inside their directories. A case `id`,
+  written in the case file or taken from its file name, must be a single safe
+  path segment: ASCII letters, digits, `_` and `-`, starting with a letter or
+  digit, at most 64 characters. An id such as `../../victim` used to make a
+  run clear and create directories outside the output directory. A
+  `cases.files` entry must be a relative path without `..`, and it is read
+  through the Skill directory, so an entry that is, or passes through, a
+  symbolic link leaving the Skill directory fails to load instead of reading
+  the file the link points to. A link is followed only when its target is
+  relative and stays inside the Skill directory; one with an absolute target
+  is rejected even if it points back inside. The evaluator clears and creates
+  case artifact directories, and writes the artifacts it downloads, through
+  the output directory in the same way, so a symbolic link in the output tree
+  can no longer redirect them to a path outside it. Files collected by
+  `collect_artifacts` stay under `outputs/workspace/` whatever names the
+  workspace listing returns, and a downloaded artifact that is not a regular
+  file is skipped with a warning (#441).
 
 ## [0.16.0] - 2026-11-17
 
