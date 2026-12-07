@@ -142,8 +142,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results and reports now match what Codex reports. Earlier versions
   overcounted runs with cache hits, so a stored baseline from them can hide a
   later increase in `compare`.
-- Show `prompt changed` in text comparisons when a shared case's recorded
-  prompts differ, even if its pass/fail status stayed the same.
 - Count primary cases consistently in Markdown and CLI summaries for benchmark
   runs, without counting baseline rows as extra cases or discarding their details.
 - Validate `cases.parallelism` and `cases.retry_policy.retry_on`.
@@ -182,6 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   advertised only, not enforced on calls. Existing `tool_responses` fixtures
   keep working unchanged and may sit beside `tools` for other tool names.
 
+- Show `prompt changed` in text comparisons when a shared case's recorded
+  prompts differ, even if its pass/fail status stayed the same.
 - Remove the qodercli project directory a run creates under
   `~/.qoder/projects` (or `~/.qoder-cn/projects` for the CN edition) when
   session cleanup is requested. The directory is removed only when every
