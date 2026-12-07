@@ -2,7 +2,6 @@ package evaluator
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -80,26 +79,47 @@ func (e *defaultEvaluator) collectGlobArtifacts(ctx context.Context, rt runtime.
 		return
 	}
 
-	targetRoot := filepath.Join(e.outputDir, caseCfg.ID, configName, "outputs", collectArtifactsSubdir)
+	matched := make([]string, 0, len(files))
+	for _, rel := range files {
+		if matchesAnyGlob(patterns, rel) {
+			matched = append(matched, rel)
+		}
+	}
+
+	targetRel := filepath.Join(caseCfg.ID, configName, "outputs", collectArtifactsSubdir)
+	targetRoot := filepath.Join(e.outputDir, targetRel)
+	root, err := e.openOutputRoot()
+	if err != nil {
+		logging.WarnContextf(ctx, "Evaluator: collect_artifacts: failed to open output dir %s for case %s: %v", e.outputDir, caseCfg.ID, err)
+		return
+	}
+	defer root.Close() //nolint:errcheck
 	// Clear the subtree before downloading so a reused --output-dir or a retry
 	// attempt cannot leave stale artifacts from an earlier run that the current
 	// workspace no longer produces or matches (mirrors prepareOutputDir for
 	// agent/run). Only done after listing succeeds, so a transient list failure
 	// preserves whatever was collected previously.
-	if err := os.RemoveAll(targetRoot); err != nil {
+	if err := root.RemoveAll(targetRel); err != nil {
 		logging.WarnContextf(ctx, "Evaluator: collect_artifacts: failed to clear %s for case %s: %v", targetRoot, caseCfg.ID, err)
 	}
 	downloaded := 0
-	for _, rel := range files {
-		if !matchesAnyGlob(patterns, rel) {
-			continue
+	if len(matched) > 0 {
+		// The subtree is its own root: the listing comes from the runtime, and a
+		// name in it must not place a file anywhere else, not even elsewhere in
+		// the output directory.
+		dir, err := mkdirRoot(root, targetRel)
+		if err != nil {
+			logging.WarnContextf(ctx, "Evaluator: collect_artifacts: failed to create %s for case %s: %v", targetRoot, caseCfg.ID, err)
+			return
 		}
-		target := filepath.Join(targetRoot, filepath.FromSlash(rel))
-		if err := rt.DownloadFile(dctx, rel, target); err != nil {
-			logging.WarnContextf(ctx, "Evaluator: collect_artifacts: failed to download %q for case %s: %v", rel, caseCfg.ID, err)
-			continue
+		defer dir.Close() //nolint:errcheck
+		for _, rel := range matched {
+			if err := downloadIntoRoot(dctx, rt, dir, rel, filepath.FromSlash(rel)); err != nil {
+				logging.WarnContextf(ctx, "Evaluator: collect_artifacts: failed to download %q for case %s: %v", rel, caseCfg.ID, err)
+				continue
+			}
+			downloaded++
 		}
-		downloaded++
 	}
 	logging.DebugContextf(ctx, "Evaluator: collect_artifacts: case %s (%s) matched/downloaded %d file(s) from %d workspace file(s) into %s", caseCfg.ID, configName, downloaded, len(files), targetRoot)
 }
