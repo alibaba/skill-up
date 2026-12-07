@@ -2463,6 +2463,80 @@ func TestExecuteCase_AgentJudgeReceivesTranscriptAndWorkspaceDiff(t *testing.T) 
 	}
 }
 
+func TestPrepareWorkspaceArtifacts_HidesOnlyDeliveredPromptFile(t *testing.T) {
+	for _, tc := range []struct {
+		name, threshold, mode string
+		wantPromptInDiff      bool
+	}{
+		{name: "file delivery hides only the prompt", threshold: "0", mode: "file"},
+		{name: "inline delivery keeps the same path", threshold: "1048576", mode: "inline", wantPromptInDiff: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SKILL_UP_PROMPT_INLINE_MAX_BYTES", tc.threshold)
+			base := newApplyDiffRuntime(t)
+			if tc.mode == "inline" && base.Shell().GOOS == platform.GOOSWindows {
+				t.Skip("Windows always delivers prompts through a file")
+			}
+			diff, delivery := runQoderWithPromptDirWrites(t, base)
+			if delivery == nil || delivery.Mode != tc.mode {
+				t.Fatalf("prompt delivery = %+v, want mode %q", delivery, tc.mode)
+			}
+			if _, err := os.Stat(filepath.Join(base.Workspace(), ".skill-up", "prompts", "prompt.txt")); err != nil {
+				t.Fatalf("prompt path must exist in the workspace: %v", err)
+			}
+			if !strings.Contains(diff, "b/.skill-up/prompts/notes.txt") {
+				t.Fatalf("sibling of the prompt file missing from workspace diff:\n%s", diff)
+			}
+			if got := strings.Contains(diff, "b/.skill-up/prompts/prompt.txt"); got != tc.wantPromptInDiff {
+				t.Fatalf("prompt path in workspace diff = %t, want %t:\n%s", got, tc.wantPromptInDiff, diff)
+			}
+		})
+	}
+}
+
+// runQoderWithPromptDirWrites runs the real Qoder adapter between the
+// evaluator's workspace snapshot and diff. The fake CLI writes a sibling of the
+// prompt file and, when the prompt was not delivered there, the prompt path too.
+func runQoderWithPromptDirWrites(t *testing.T, base runtime.Runtime) (string, *agent.PromptDeliveryMetadata) {
+	t.Helper()
+	promptDir := filepath.Join(base.Workspace(), ".skill-up", "prompts")
+	rt := &applyDiffTestRuntime{Runtime: base, upload: base.UploadFile}
+	rt.exec = func(ctx context.Context, command string, opts runtime.ExecOptions) (runtime.ExecResult, error) {
+		switch {
+		case strings.Contains(command, "qodercli --permission-mode="):
+			if err := os.MkdirAll(promptDir, 0o755); err != nil {
+				return runtime.ExecResult{}, err
+			}
+			if err := os.WriteFile(filepath.Join(promptDir, "notes.txt"), []byte("agent notes\n"), 0o600); err != nil {
+				return runtime.ExecResult{}, err
+			}
+			if _, err := os.Stat(filepath.Join(promptDir, "prompt.txt")); errors.Is(err, os.ErrNotExist) {
+				if err := os.WriteFile(filepath.Join(promptDir, "prompt.txt"), []byte("agent output\n"), 0o600); err != nil {
+					return runtime.ExecResult{}, err
+				}
+			}
+			return runtime.ExecResult{Stdout: `{"type":"result","result":"OK"}`}, nil
+		case strings.Contains(command, "git "):
+			return base.Exec(ctx, command, opts)
+		default:
+			// Session lookups would otherwise search the real home directory.
+			return runtime.ExecResult{}, nil
+		}
+	}
+
+	e := newTestEvaluator(EvalOptions{})
+	caseCfg := &config.CaseConfig{ID: "prompt-diff", Context: config.Context{Git: &config.GitContext{Init: true}}}
+	cleanup, finalize := e.prepareWorkspaceArtifacts(t.Context(), rt, caseCfg)
+	defer cleanup()
+	messages := []transcript.Message{{Role: transcript.RoleUser, Content: "write notes beside the prompt"}}
+	result, err := agent.NewQoderCLIAgent(agent.Config{}).Run(t.Context(), rt, agent.ExecOptions{ArtifactDir: t.TempDir()}, messages)
+	if err != nil {
+		t.Fatalf("qoder run: %v", err)
+	}
+	finalize(result)
+	return result.Artifacts.WorkspaceDiff, result.PromptDelivery
+}
+
 func TestSetupCaseEnvironmentAgentInstall(t *testing.T) {
 	t.Parallel()
 
