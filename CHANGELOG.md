@@ -72,8 +72,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   times configurations times iterations. A benchmark over four cases with
   `--iteration 5` previously reported only `Would run 4 case(s)` for 40
   executions. A negative `--iteration` is now rejected in a dry run as well.
-- Show the opening turn in `list-cases` for multi-turn cases and keep multiline
-  prompt previews on a single row. A simulated opening turn is labelled.
 - Warn when a selected case has no judge rule, no `expect` check and no turn
   `post_condition`. Such a case can pass without anything checking the
   agent's output, and its report read the same as a case that passed its
@@ -150,6 +148,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `parallelism` outside the documented range of 1 to 256 passed `validate`,
   and so did a misspelled retry reason such as `timeouts`, which never
   matched. `run --parallelism` still replaces an out-of-range file value.
+- Show the opening turn in `list-cases` for multi-turn cases and keep multiline
+  prompt previews on a single row. A simulated opening turn is labelled.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
 - Keep case files and case outputs inside their directories. A case `id`,
