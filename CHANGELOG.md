@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Upgrade the pinned Claude Code CLI to 2.1.251 in model E2E dependencies
+  and the GitHub Action runner image to address CVE-2026-88968
+  (GHSA-5xjx-9qx6-jcrv).
+
 ### Added
 
 - A mocked MCP tool in a fixture's `tools` map can return a failed tool call.
