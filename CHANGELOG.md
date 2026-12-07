@@ -155,6 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matched. `run --parallelism` still replaces an out-of-range file value.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
+- Reject duplicate selected IDs in Anthropic `evals.json` before import writes
+  any files or auto mode runs the cases. Duplicate IDs mapped to the same case.
 - Keep case files and case outputs inside their directories. A case `id`,
   written in the case file or taken from its file name, must be a single safe
   path segment: ASCII letters, digits, `_` and `-`, starting with a letter or
