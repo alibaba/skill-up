@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestEnvironmentAgentHome(t *testing.T) {
@@ -1794,6 +1796,20 @@ func TestValidator_ValidateAll(t *testing.T) {
 			t.Error("ValidateAll() expected error for invalid case")
 		}
 	})
+}
+
+func TestValidateEvalConfigRejectsNaNPassThreshold(t *testing.T) {
+	t.Parallel()
+	cfg := DefaultEvalConfig()
+	cfg.Cases.Files = []string{"case.yaml"}
+	cfg.Judge = JudgeConfig{Type: judgeTypeAgentJudge, Model: "test-model", Criteria: []string{"check"}}
+	if err := yaml.Unmarshal([]byte("pass_threshold: .nan"), &cfg.Judge); err != nil {
+		t.Fatal(err)
+	}
+	err := NewValidator().ValidateEvalConfig(cfg)
+	if err == nil || !strings.Contains(err.Error(), "judge.pass_threshold") {
+		t.Fatalf("ValidateEvalConfig() error = %v, want invalid pass_threshold", err)
+	}
 }
 
 func TestValidator_JudgeSkills(t *testing.T) {
