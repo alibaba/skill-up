@@ -693,8 +693,11 @@
       if (!c.grading && (!c.judge_results || !c.judge_results.length) && c.turn_results && c.turn_results.some(function(tr) { return tr.status === "failed" || tr.status === "error"; })) {
         return renderTurnFailuresAsGrades(c.turn_results);
       }
-      if (!c.judge_results || !c.judge_results.length) return renderGradingBlock(c.grading);
       var html = '';
+      if (c.grading && c.grading.skip_reason) {
+        html += '<div class="assertion-evidence">Skip reason: ' + esc(c.grading.skip_reason) + '</div>';
+      }
+      if (!c.judge_results || !c.judge_results.length) return html + renderGradingBlock(c.grading);
       if (c.gates) {
         html += '<h4>Gates: ' + (c.gates.passed ? 'PASS' : 'FAIL') + '</h4>';
         if (c.gates.failures) c.gates.failures.forEach(function(f) {
