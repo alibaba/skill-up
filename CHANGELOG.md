@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-08
+
 ### Security
 
 - Upgrade the pinned Claude Code CLI to 2.1.251 in model E2E dependencies
@@ -14,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (GHSA-5xjx-9qx6-jcrv).
 
 ### Added
+
+- Add opt-in named metrics for script judges on the local `none` runtime.
+  A `judge.metrics` registry declares required scores, minimum thresholds and
+  evidence requirements; scripts return invocation-bound JSON through
+  `EVAL_METRICS_RESULT_PATH`. Validate payloads and individual metric slots,
+  retain independently valid scores, and persist metrics and execution
+  metadata in JSON reports and per-case evaluation records for single and
+  grouped judges. Missing scores are not fabricated as zero, and timeout
+  provenance remains visible when valid scores are recovered (#347).
 
 - A mocked MCP tool in a fixture's `tools` map can return a failed tool call.
   `is_error: true` sends the tool's `response` with MCP's `isError: true`, so
@@ -64,6 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in both agent home modes. The workspace's parent is now a run directory,
   instead of the system temporary directory. Runtime cleanup removes that
   whole run directory; explicit `--workspace` paths remain unchanged.
+- Update the OpenAI Go SDK to 3.105.0, OpenSandbox Go SDK to 1.2.0,
+  doublestar to 4.10.7, and goldmark to 1.8.7.
 
 ### Fixed
 
@@ -126,6 +139,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use prompt-file delivery for resumed Claude Code and Qoder turns when the
   prompt exceeds the inline limit or the target is Windows, preserving prompt
   delivery metadata and failing before execution if the file cannot be uploaded.
+- Keep the complete model ID for the `qwen_code` engine when `--model
+  provider/name` names a configured provider: the credential layer still splits
+  the prefix to select provider-scoped credentials, but now only records that a
+  legacy split happened, and the `qwen_code` adapter itself rejoins
+  `provider + "/" + name` and forwards it to `-m` and `OPENAI_MODEL`. Qwen
+  Code's own `modelProviders` lookup therefore still matches the registered id
+  (for example `zcode/GLM-5.3-Flash`) instead of receiving a bare name and
+  falling back to `OPENAI_API_KEY`. A model ID written without a prefix is
+  passed through unchanged, `opencode` keeps such IDs opaque as before, and a
+  model replaced wholesale by a provider env or credential file clears the
+  flag, so the replacement is forwarded as written. The applied model reported
+  for the run is the value the adapter materializes, so the report, `-m` and
+  `OPENAI_MODEL` cannot disagree.
 - Validate the eval-level `mcp.servers` list the way case-level servers are
   validated. An empty or duplicated server name and a missing or misspelled
   `mode` (such as `mock`) passed `validate`. Without case overrides, duplicate
@@ -181,6 +207,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workspace listing returns, and a downloaded artifact that is not a regular
   file is skipped with a warning (#441).
 
+### Upgrade notes and known limitations
+
+- **Stricter validation:** run `skill-up validate` on existing suites before
+  upgrading. Case IDs must be safe ASCII path segments of at most 64 characters,
+  starting with a letter or digit and containing only letters, digits, `_`
+  and `-`. Case file references must remain inside the Skill directory.
+  Correct empty or multi-matcher rules, invalid MCP server declarations,
+  out-of-range parallelism, unknown retry reasons and NaN pass thresholds;
+  these now fail validation instead of being silently accepted.
+- **Codex sandbox:** resumed turns now honor the same sandbox setting as the
+  first turn. Suites that relied on the unintended sandbox bypass may need
+  adjustment; `engine.kwargs.bypass_sandbox` remains an explicit opt-in.
+- **Token comparisons:** Codex input token totals no longer double-count cached
+  tokens. Regenerate baselines before using token-growth gates across this
+  upgrade, since older results overstate input usage.
+- **Named metrics:** collection currently supports local script judges only.
+  Agent-judge numeric output, sandboxed collection, HTML/Markdown rendering,
+  per-metric comparisons and benchmark statistics are not included. The JSONL
+  evaluation-event schema and Anthropic `grading.json` shape are unchanged.
+- **Temporary agent homes:** isolation is opt-in and currently requires local
+  Claude Code or Codex with explicit API credentials, not personal-login-only
+  authentication. Automatically created workspaces now sit inside a per-run
+  directory; explicit `--workspace` paths are unchanged.
+- **GitHub Action availability:** the official Action's pinned runner image
+  includes the Claude Code security update but still bundles skill-up `0.7.0`.
+  Its `skill-up-version` input does not override the preinstalled binary. Using
+  these CLI features in the Action requires a separately updated or custom image.
+
 ## [0.16.0] - 2026-11-17
 
 ### Added
@@ -229,20 +283,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   silently skipped by the runner, which still printed that the reports were
   saved, so a typo produced no report at all. The runner now also returns an
   error if an unsupported format reaches it without going through validation.
-
-- Keep the complete model ID for the `qwen_code` engine when `--model
-  provider/name` names a configured provider: the credential layer still splits
-  the prefix to select provider-scoped credentials, but now only records that a
-  legacy split happened, and the `qwen_code` adapter itself rejoins
-  `provider + "/" + name` and forwards it to `-m` and `OPENAI_MODEL`. Qwen
-  Code's own `modelProviders` lookup therefore still matches the registered id
-  (for example `zcode/GLM-5.3-Flash`) instead of receiving a bare name and
-  falling back to `OPENAI_API_KEY`. A model ID written without a prefix is
-  passed through unchanged, `opencode` keeps such IDs opaque as before, and a
-  model replaced wholesale by a provider env or credential file clears the
-  flag, so the replacement is forwarded as written. The applied model reported
-  for the run is the value the adapter materializes, so the report, `-m` and
-  `OPENAI_MODEL` cannot disagree.
 - Stop reporting a successful Claude Code answer as a provider rate-limit or
   authentication failure when its text mentions phrases such as "rate limit" or
   "authentication error". Answer text is scanned for these failures only when
@@ -1143,7 +1183,8 @@ The `v0.5.0` release tag is available at
   project and delivers the end-to-end capability to declare eval environments,
   run cases and emit structured reports as described in [README.md](README.md).
 
-[Unreleased]: https://github.com/alibaba/skill-up/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/alibaba/skill-up/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/alibaba/skill-up/releases/tag/v0.17.0
 [0.16.0]: https://github.com/alibaba/skill-up/releases/tag/v0.16.0
 [0.15.0]: https://github.com/alibaba/skill-up/releases/tag/v0.15.0
 [0.14.0]: https://github.com/alibaba/skill-up/releases/tag/v0.14.0
