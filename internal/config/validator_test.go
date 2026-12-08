@@ -25,6 +25,24 @@ func TestNegativeCaseExecutionLimits(t *testing.T) {
 	}
 }
 
+func TestNegativeCaseLimitReportsOnlyItsOwnField(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		constraints   Constraints
+		want, notWant string
+	}{
+		{Constraints{MaxTurns: -1, TimeoutSeconds: 30}, "constraints.max_turns", "constraints.timeout_seconds"},
+		{Constraints{MaxTurns: 3, TimeoutSeconds: -1}, "constraints.timeout_seconds", "constraints.max_turns"},
+	}
+	for _, tt := range tests {
+		c := &CaseConfig{Input: Input{Prompt: "read"}, Constraints: tt.constraints}
+		err := NewValidator().ValidateCaseConfig(c)
+		if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.notWant) {
+			t.Errorf("constraints %+v: error = %v, want only %s", tt.constraints, err, tt.want)
+		}
+	}
+}
+
 func TestEnvironmentAgentHome(t *testing.T) {
 	for _, kind := range []string{runtimeTypeNone, runtimeTypeDocker, runtimeTypeOpenSandbox} {
 		for _, mode := range []string{"", "inherited", "temporary", "unknown"} {
