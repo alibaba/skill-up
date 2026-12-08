@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.17.0] - 2026-12-07
+## [0.17.0] - 2026-12-08
+
+### Security
+
+- Upgrade the pinned Claude Code CLI to 2.1.251 in model E2E dependencies
+  and the GitHub Action runner image to address CVE-2026-88968
+  (GHSA-5xjx-9qx6-jcrv).
 
 ### Added
 
@@ -224,10 +230,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Claude Code or Codex with explicit API credentials, not personal-login-only
   authentication. Automatically created workspaces now sit inside a per-run
   directory; explicit `--workspace` paths are unchanged.
-- **GitHub Action availability:** this CLI release does not update the official
-  Action's pinned runner image, which still bundles skill-up `0.7.0`. Its
-  `skill-up-version` input does not override the preinstalled binary. Using these
-  CLI features in the Action requires a separately updated or custom image.
+- **GitHub Action availability:** the official Action's pinned runner image
+  includes the Claude Code security update but still bundles skill-up `0.7.0`.
+  Its `skill-up-version` input does not override the preinstalled binary. Using
+  these CLI features in the Action requires a separately updated or custom image.
 
 ## [0.16.0] - 2026-11-17
 
