@@ -14,6 +14,13 @@ func TestPromptPreviewLabelsSimulatedOpeningTurn(t *testing.T) {
 	}
 }
 
+func TestPromptPreviewShowsOnlyTheOpeningTurn(t *testing.T) {
+	input := config.Input{Turns: []config.Turn{{Content: "Open the report"}, {Content: "Now summarize it"}}}
+	if got := promptPreview(input); got != "Open the report" {
+		t.Fatalf("promptPreview = %q, want only the opening turn", got)
+	}
+}
+
 func TestListCasesCommand_ValidConfig(t *testing.T) {
 	if _, err := os.Stat(testEvalPath); os.IsNotExist(err) {
 		t.Skip("examples/code-stats/evals/eval.yaml not found")
