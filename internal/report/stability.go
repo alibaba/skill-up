@@ -4,6 +4,7 @@ package report
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 )
 
@@ -33,6 +34,16 @@ func WriteStability(rootDir string, summary *StabilitySummary) error {
 	path := filepath.Join(rootDir, "stability.json")
 	if err := writeJSONFile(path, summary, "stability json"); err != nil {
 		return fmt.Errorf("write stability.json: %w", err)
+	}
+	return nil
+}
+
+// RemoveStability removes any existing stability.json from rootDir so a
+// reused workspace does not retain a stale summary from an earlier command.
+func RemoveStability(rootDir string) error {
+	path := filepath.Join(rootDir, "stability.json")
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove stability.json: %w", err)
 	}
 	return nil
 }
