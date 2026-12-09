@@ -38,10 +38,21 @@ func WriteStability(rootDir string, summary *StabilitySummary) error {
 	return nil
 }
 
-// RemoveStability removes any existing stability.json from rootDir so a
-// reused workspace does not retain a stale summary from an earlier command.
+// RemoveStability removes any existing stability.json regular file from rootDir
+// so a reused workspace does not retain a stale summary from an earlier
+// command, while leaving any directory named stability.json untouched.
 func RemoveStability(rootDir string) error {
 	path := filepath.Join(rootDir, "stability.json")
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat stability.json: %w", err)
+	}
+	if info.IsDir() {
+		return nil
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove stability.json: %w", err)
 	}
