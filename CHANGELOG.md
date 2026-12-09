@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
+- Show `prompt changed` in text comparisons when a shared case's recorded
+  prompts differ, even if its pass/fail status stayed the same.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
@@ -258,8 +261,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   advertised only, not enforced on calls. Existing `tool_responses` fixtures
   keep working unchanged and may sit beside `tools` for other tool names.
 
-- Show `prompt changed` in text comparisons when a shared case's recorded
-  prompts differ, even if its pass/fail status stayed the same.
 - Remove the qodercli project directory a run creates under
   `~/.qoder/projects` (or `~/.qoder-cn/projects` for the CN edition) when
   session cleanup is requested. The directory is removed only when every
