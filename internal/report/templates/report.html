@@ -843,7 +843,8 @@
       html += '</tr></thead><tbody>';
       html += bmRow("Pass Rate", rs.with_skill.pass_rate, rs.without_skill ? rs.without_skill.pass_rate : null, rs.delta ? rs.delta.pass_rate : null, true);
       html += bmRow("Time (s)", rs.with_skill.time_seconds, rs.without_skill ? rs.without_skill.time_seconds : null, rs.delta ? rs.delta.time_seconds : null, false);
-      html += bmRow("Tokens", rs.with_skill.tokens, rs.without_skill ? rs.without_skill.tokens : null, rs.delta ? rs.delta.tokens : null, false);
+      html += bmRow("Input Tokens", rs.with_skill.input_tokens, rs.without_skill ? rs.without_skill.input_tokens : null, rs.delta ? rs.delta.input_tokens : null, false);
+      html += bmRow("Output Tokens", rs.with_skill.output_tokens, rs.without_skill ? rs.without_skill.output_tokens : null, rs.delta ? rs.delta.output_tokens : null, false);
       html += '</tbody></table>';
       container.innerHTML = html;
     }
