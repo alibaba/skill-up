@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Show input and output token statistics in the HTML benchmark table, including
+  the delta when a baseline is present.
+
 - `skill-up compare --max-token-increase-percent` no longer fails a token
   increase that equals the limit. Going from 100 to 107 tokens with a limit
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
@@ -98,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   times configurations times iterations. A benchmark over four cases with
   `--iteration 5` previously reported only `Would run 4 case(s)` for 40
   executions. A negative `--iteration` is now rejected in a dry run as well.
+- Reject a negative `constraints.timeout_seconds` or `constraints.max_turns`
+  in a case. Both silently fell back to the eval defaults.
+  `cases.defaults.timeout_seconds: -1` still disables the case deadline.
 - Warn when a selected case has no judge rule, no `expect` check and no turn
   `post_condition`. Such a case can pass without anything checking the
   agent's output, and its report read the same as a case that passed its
@@ -186,12 +192,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results and reports now match what Codex reports. Earlier versions
   overcounted runs with cache hits, so a stored baseline from them can hide a
   later increase in `compare`.
+- Check every requested offline report format before writing any output files.
 - Count primary cases consistently in Markdown and CLI summaries for benchmark
   runs, without counting baseline rows as extra cases or discarding their details.
 - Validate `cases.parallelism` and `cases.retry_policy.retry_on`.
   `parallelism` outside the documented range of 1 to 256 passed `validate`,
   and so did a misspelled retry reason such as `timeouts`, which never
   matched. `run --parallelism` still replaces an out-of-range file value.
+- Show the opening turn in `list-cases` for multi-turn cases and keep multiline
+  prompt previews on a single row. A simulated opening turn is labelled.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
 - Reject duplicate selected IDs in Anthropic `evals.json` before import writes
