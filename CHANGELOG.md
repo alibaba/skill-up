@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Show input and output token statistics in the HTML benchmark table, including
+  the delta when a baseline is present.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
