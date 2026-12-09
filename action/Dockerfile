@@ -15,7 +15,7 @@ FROM node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c01
 
 # Pin the agent CLI versions. Bump these in a PR; the build workflow republishes
 # the image. Keep codex aligned with the codexDefaultVersion skill-up expects.
-ARG CLAUDE_VERSION=2.1.217
+ARG CLAUDE_VERSION=2.1.251
 ARG CODEX_VERSION=0.80.0
 ARG OPENCODE_VERSION=1.18.33
 ARG QWEN_CODE_VERSION=0.20.1

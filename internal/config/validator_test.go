@@ -1,9 +1,50 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestNegativeCaseExecutionLimits(t *testing.T) {
+	t.Parallel()
+	for _, value := range []int{-1, 0, 1} {
+		cfg := DefaultEvalConfig()
+		cfg.Cases.Files = []string{"case.yaml"}
+		cfg.Cases.Defaults.MaxTurns, cfg.Cases.Defaults.TimeoutSeconds = value, value
+		if err := NewValidator().ValidateEvalConfig(cfg); err != nil {
+			t.Errorf("cases.defaults limit %d rejected; -1 must stay the opt-out: %v", value, err)
+		}
+		c := &CaseConfig{Input: Input{Prompt: "read"}, Constraints: Constraints{MaxTurns: value, TimeoutSeconds: value}}
+		err := NewValidator().ValidateCaseConfig(c)
+		switch {
+		case value >= 0 && err != nil:
+			t.Errorf("constraints limit %d rejected: %v", value, err)
+		case value < 0 && (err == nil || !strings.Contains(err.Error(), "constraints.max_turns") || !strings.Contains(err.Error(), "constraints.timeout_seconds")):
+			t.Errorf("negative constraints accepted or field missing: %v", err)
+		}
+	}
+}
+
+func TestNegativeCaseLimitReportsOnlyItsOwnField(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		constraints   Constraints
+		want, notWant string
+	}{
+		{Constraints{MaxTurns: -1, TimeoutSeconds: 30}, "constraints.max_turns", "constraints.timeout_seconds"},
+		{Constraints{MaxTurns: 3, TimeoutSeconds: -1}, "constraints.timeout_seconds", "constraints.max_turns"},
+	}
+	for _, tt := range tests {
+		c := &CaseConfig{Input: Input{Prompt: "read"}, Constraints: tt.constraints}
+		err := NewValidator().ValidateCaseConfig(c)
+		if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.notWant) {
+			t.Errorf("constraints %+v: error = %v, want only %s", tt.constraints, err, tt.want)
+		}
+	}
+}
 
 func TestEnvironmentAgentHome(t *testing.T) {
 	for _, kind := range []string{runtimeTypeNone, runtimeTypeDocker, runtimeTypeOpenSandbox} {
@@ -131,6 +172,86 @@ func TestValidator_ValidateEvalConfig(t *testing.T) {
 			},
 			wantErr: true,
 			errMsg:  "judge.success[0]: assertion has no recognizable matcher field",
+		},
+		{
+			name: "success rule with several matchers is rejected",
+			cfg: &EvalConfig{
+				SchemaVersion: "v1alpha1",
+				Environment:   Environment{Type: "none"},
+				Engine: EngineConfig{
+					Name: "claude_code",
+					Model: ModelConfig{
+						Provider: "anthropic",
+						Name:     "claude-sonnet-4-6",
+					},
+				},
+				Cases: CasesConfig{
+					Files: []string{"evals/cases/test.yaml"},
+				},
+				Judge: JudgeConfig{
+					Type: "rule_based",
+					Success: []Rule{{
+						OutputContains: &OutputContainsRule{All: []string{"done"}},
+						ExitCode:       new(0),
+						FilesExist:     []string{"report.md"},
+					}},
+				},
+			},
+			wantErr: true,
+			errMsg:  "judge.success[0]: assertion sets more than one matcher (output_contains, exit_code, files_exist); use one matcher per rule item",
+		},
+		{
+			name: "failure rule with several matchers is rejected",
+			cfg: &EvalConfig{
+				SchemaVersion: "v1alpha1",
+				Environment:   Environment{Type: "none"},
+				Engine: EngineConfig{
+					Name: "claude_code",
+					Model: ModelConfig{
+						Provider: "anthropic",
+						Name:     "claude-sonnet-4-6",
+					},
+				},
+				Cases: CasesConfig{
+					Files: []string{"evals/cases/test.yaml"},
+				},
+				Judge: JudgeConfig{
+					Type: "rule_based",
+					Failure: []Rule{{
+						OutputContains: &OutputContainsRule{All: []string{"done"}},
+						ExitCode:       new(0),
+						FilesExist:     []string{"report.md"},
+					}},
+				},
+			},
+			wantErr: true,
+			errMsg:  "judge.failure[0]: assertion sets more than one matcher (output_contains, exit_code, files_exist)",
+		},
+		{
+			name: "script judge ignores unused rules with several matchers",
+			cfg: &EvalConfig{
+				SchemaVersion: "v1alpha1",
+				Environment:   Environment{Type: "none"},
+				Engine: EngineConfig{
+					Name: "claude_code",
+					Model: ModelConfig{
+						Provider: "anthropic",
+						Name:     "claude-sonnet-4-6",
+					},
+				},
+				Cases: CasesConfig{
+					Files: []string{"evals/cases/test.yaml"},
+				},
+				Judge: JudgeConfig{
+					Type:       "script",
+					ScriptPath: "evals/judge.sh",
+					Success: []Rule{{
+						ExitCode:   new(0),
+						FilesExist: []string{"report.md"},
+					}},
+				},
+			},
+			wantErr: false,
 		},
 		{
 			name: "empty failure rule is rejected",
@@ -1145,6 +1266,54 @@ func TestValidator_ValidateEvalConfig(t *testing.T) {
 	}
 }
 
+func TestValidateEvalMCP(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		servers []MCPServer
+		want    []string
+	}{
+		{name: "real and mocked servers", servers: []MCPServer{{Name: "docs", Mode: "real"}, {Name: "shop", Mode: "mocked"}}},
+		{name: "no servers"},
+		{name: "empty name", servers: []MCPServer{{Mode: "real"}}, want: []string{"mcp.servers[0].name is required"}},
+		{name: "blank name", servers: []MCPServer{{Name: "   ", Mode: "real"}}, want: []string{"mcp.servers[0].name is required"}},
+		{name: "duplicate name", servers: []MCPServer{{Name: "shop", Mode: "mocked"}, {Name: "shop", Mode: "real"}}, want: []string{`mcp.servers[1].name "shop" is duplicated`}},
+		{name: "misspelled mode", servers: []MCPServer{{Name: "shop", Mode: "mock"}}, want: []string{"mcp.servers[0].mode must be one of: mocked, real"}},
+		{name: "missing mode", servers: []MCPServer{{Name: "shop"}}, want: []string{"mcp.servers[0].mode must be one of: mocked, real"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := validateEvalMCP(MCPConfig{Servers: tc.servers})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("validateEvalMCP() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The check runs through the public entry point that validate and run use.
+func TestValidateEvalConfigRejectsInvalidMCPServers(t *testing.T) {
+	t.Parallel()
+
+	cfg := &EvalConfig{
+		SchemaVersion: "v1alpha1",
+		Environment:   Environment{Type: "none"},
+		Engine:        EngineConfig{Name: "claude_code"},
+		Cases:         CasesConfig{Files: []string{"evals/cases/test.yaml"}},
+		MCP:           MCPConfig{Servers: []MCPServer{{Name: "   ", Mode: "mocked", ConfigRef: "evals/mcp.yaml"}}},
+	}
+	err := NewValidator().ValidateEvalConfig(cfg)
+	if err == nil || !strings.Contains(err.Error(), "mcp.servers[0].name is required") {
+		t.Fatalf("ValidateEvalConfig() error = %v, want a required-name error", err)
+	}
+	cfg.MCP.Servers[0] = MCPServer{Name: "shop", Mode: "mock", ConfigRef: "evals/mcp.yaml"}
+	err = NewValidator().ValidateEvalConfig(cfg)
+	if err == nil || !strings.Contains(err.Error(), "mcp.servers[0].mode must be one of: mocked, real") {
+		t.Fatalf("ValidateEvalConfig() error = %v, want an invalid-mode error", err)
+	}
+}
+
 // nolint:funlen,maintidx // table-driven test cases drive the line count; splitting hurts readability.
 func TestValidator_ValidateCaseConfig(t *testing.T) {
 	t.Parallel()
@@ -1581,6 +1750,43 @@ func TestValidator_ValidateCaseConfig(t *testing.T) {
 	}
 }
 
+func TestValidator_CaseIDPathSafety(t *testing.T) {
+	t.Parallel()
+
+	validLongID := "a" + strings.Repeat("b", 63)
+	tests := []struct {
+		name    string
+		id      string
+		wantErr bool
+	}{
+		{name: "empty is resolved by loader", id: ""},
+		{name: "ascii letters and digits", id: "Case01"},
+		{name: "underscore and hyphen", id: "case_01-prod"},
+		{name: "maximum length", id: validLongID},
+		{name: "parent traversal", id: "../victim", wantErr: true},
+		{name: "cleaned traversal", id: "a/../b", wantErr: true},
+		{name: "absolute path", id: "/tmp/victim", wantErr: true},
+		{name: "backslash traversal", id: `..\victim`, wantErr: true},
+		{name: "leading punctuation", id: "-case", wantErr: true},
+		{name: "too long", id: "a" + strings.Repeat("b", 64), wantErr: true},
+		{name: "space", id: "case id", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &CaseConfig{ID: tt.id, Input: Input{Prompt: "hello"}}
+			err := NewValidator().ValidateCaseConfig(cfg)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ValidateCaseConfig(%q) error = %v, wantErr %t", tt.id, err, tt.wantErr)
+			}
+			if tt.wantErr && !strings.Contains(err.Error(), "id must start with an ASCII letter or digit") {
+				t.Fatalf("ValidateCaseConfig(%q) error = %v, want case ID safety diagnostic", tt.id, err)
+			}
+		})
+	}
+}
+
 func TestValidator_ValidateAll(t *testing.T) {
 	t.Parallel()
 	validator := NewValidator()
@@ -1628,6 +1834,20 @@ func TestValidator_ValidateAll(t *testing.T) {
 			t.Error("ValidateAll() expected error for invalid case")
 		}
 	})
+}
+
+func TestValidateEvalConfigRejectsNaNPassThreshold(t *testing.T) {
+	t.Parallel()
+	cfg := DefaultEvalConfig()
+	cfg.Cases.Files = []string{"case.yaml"}
+	cfg.Judge = JudgeConfig{Type: judgeTypeAgentJudge, Model: "test-model", Criteria: []string{"check"}}
+	if err := yaml.Unmarshal([]byte("pass_threshold: .nan"), &cfg.Judge); err != nil {
+		t.Fatal(err)
+	}
+	err := NewValidator().ValidateEvalConfig(cfg)
+	if err == nil || !strings.Contains(err.Error(), "judge.pass_threshold") {
+		t.Fatalf("ValidateEvalConfig() error = %v, want invalid pass_threshold", err)
+	}
 }
 
 func TestValidator_JudgeSkills(t *testing.T) {
@@ -2616,5 +2836,71 @@ func TestValidatorReservedVariant(t *testing.T) {
 				t.Fatalf("expected reserved-name error, got %v", err)
 			}
 		})
+	}
+}
+
+func TestValidateRetryOn(t *testing.T) {
+	t.Parallel()
+
+	base := func() *EvalConfig {
+		return &EvalConfig{
+			SchemaVersion: "v1alpha1",
+			Environment:   Environment{Type: "none"},
+			Engine:        EngineConfig{Name: "claude_code"},
+			Cases:         CasesConfig{Files: []string{"evals/cases/test.yaml"}},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		edit    func(*EvalConfig)
+		wantErr string
+	}{
+		{name: "defaults", edit: func(*EvalConfig) {}},
+		{name: "known retry reasons in any case", edit: func(c *EvalConfig) {
+			c.Cases.RetryPolicy = RetryPolicy{MaxRetries: 1, RetryOn: []string{"timeout", "ERROR"}}
+		}},
+		{name: "misspelled retry reason", edit: func(c *EvalConfig) {
+			c.Cases.RetryPolicy = RetryPolicy{MaxRetries: 1, RetryOn: []string{"timeout", "timeouts"}}
+		}, wantErr: `cases.retry_policy.retry_on[1] "timeouts" must be one of: timeout, error`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := base()
+			tc.edit(cfg)
+			err := NewValidator().ValidateEvalConfig(cfg)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ValidateEvalConfig() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("ValidateEvalConfig() error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateCasesParallelism(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		parallelism int
+		wantErr     bool
+	}{{0, false}, {1, false}, {256, false}, {257, true}, {-3, true}} {
+		err := ValidateCasesParallelism(tc.parallelism)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("ValidateCasesParallelism(%d) error = %v, wantErr %t", tc.parallelism, err, tc.wantErr)
+		}
+	}
+	// validate checks the file value through ValidateAll.
+	result := &EvalResult{Eval: &EvalConfig{
+		SchemaVersion: "v1alpha1",
+		Environment:   Environment{Type: "none"},
+		Engine:        EngineConfig{Name: "claude_code"},
+		Cases:         CasesConfig{Files: []string{"evals/cases/test.yaml"}, Parallelism: 5000},
+	}}
+	if err := NewValidator().ValidateAll(result); err == nil || !strings.Contains(err.Error(), "cases.parallelism must be between 1 and 256, got 5000") {
+		t.Fatalf("ValidateAll() error = %v, want a parallelism error", err)
 	}
 }

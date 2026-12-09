@@ -192,7 +192,7 @@ func (e *defaultEvaluator) executeConfiguredTurn(ctx context.Context, rt runtime
 	turnOpts := opts
 	if step.incremental {
 		var err error
-		turnOpts, err = turnScopedExecOptions(turnOpts, turnNum)
+		turnOpts, err = e.turnScopedExecOptions(turnOpts, turnNum)
 		if err != nil {
 			state.turnResults = append(state.turnResults, TurnResult{TurnNumber: turnNum, Content: step.content, Source: step.source, Status: TurnError, Reason: err.Error()})
 			return nil, false, err
@@ -328,12 +328,12 @@ func sessionResumerCapabilities(runAgent agent.Agent) (requireSessionID, increme
 	return requireSessionID, incrementalResults
 }
 
-func turnScopedExecOptions(opts agent.ExecOptions, turnNum int) (agent.ExecOptions, error) {
+func (e *defaultEvaluator) turnScopedExecOptions(opts agent.ExecOptions, turnNum int) (agent.ExecOptions, error) {
 	if opts.ArtifactDir == "" {
 		return opts, nil
 	}
 	opts.ArtifactDir = filepath.Join(opts.ArtifactDir, fmt.Sprintf("turn-%d", turnNum))
-	if err := os.MkdirAll(opts.ArtifactDir, 0o755); err != nil {
+	if err := e.ensureArtifactDir(opts.ArtifactDir); err != nil {
 		return opts, fmt.Errorf("create turn %d artifact directory: %w", turnNum, err)
 	}
 	return opts, nil

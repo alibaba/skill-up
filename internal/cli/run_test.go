@@ -91,6 +91,49 @@ func newRunPhaseTestCommand(t *testing.T) *cobra.Command {
 	return cmd
 }
 
+// Exercise the run command path with the same input for both selections,
+// without starting an agent or making a paid model call.
+func TestRunAutoDuplicateEvalIDs(t *testing.T) {
+	root := t.TempDir()
+	writeAutoModeSkill(t, root)
+	writeSkillFile(t, root, "evals/evals.json", makeEvalsJSON(t, "example", []int{1, 2, 2}))
+
+	run := func(t *testing.T, caseID string) (string, error) {
+		t.Helper()
+		outputDir := filepath.Join(t.TempDir(), "output")
+		cmd := newRunPhaseTestCommand(t)
+		cmd.RunE = runCmd.RunE
+		cmd.SetArgs([]string{"--auto", "--dry-run", "--include-case-name", caseID, "--output-dir", outputDir, root})
+
+		stdout, err := captureStdout(t, cmd.Execute)
+		if _, statErr := os.Stat(outputDir); !os.IsNotExist(statErr) {
+			t.Fatalf("dry run created output directory or could not check it: %v", statErr)
+		}
+		return stdout, err
+	}
+
+	t.Run("selected duplicate", func(t *testing.T) {
+		const wantErr = "duplicate eval ID 2: both entries map to case-2"
+		stdout, err := run(t, "case-2")
+		if err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("run --auto error = %v, want %q", err, wantErr)
+		}
+		if strings.Contains(stdout, "Would run") {
+			t.Fatalf("run --auto planned cases after rejecting a duplicate: %q", stdout)
+		}
+	})
+	t.Run("unselected duplicate", func(t *testing.T) {
+		stdout, err := run(t, "case-1")
+		if err != nil {
+			t.Fatalf("run --auto with only a unique case selected: %v", err)
+		}
+		if !strings.Contains(stdout, "Would run 1 case(s)") ||
+			!strings.Contains(stdout, "  - case-1\n") || strings.Contains(stdout, "  - case-2\n") {
+			t.Fatalf("run --auto plan = %q, want only case-1", stdout)
+		}
+	})
+}
+
 func TestRunEvalDryRunLoadsFiltersAndSkipsAgentSetup(t *testing.T) {
 	cmd := newRunPhaseTestCommand(t)
 	cmd.SetOut(io.Discard)
@@ -1666,6 +1709,106 @@ func TestApplyRunConfigOverrides_Workspace(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
 				t.Fatalf("error = %v, want substring %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+// run checks the parallelism it will use: a valid --parallelism replaces an
+// out-of-range file value, and without one the file value is rejected.
+func TestApplyRunConfigOverrides_ChecksEffectiveParallelism(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name      string
+		flag      string
+		wantError string
+	}{
+		{name: "override replaces the file value", flag: "4"},
+		{name: "file value without override", wantError: "cases.parallelism must be between 1 and 256, got 257"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := &cobra.Command{}
+			cmd.SetContext(context.Background())
+			cmd.Flags().Int("parallelism", 0, "")
+			if tt.flag != "" {
+				if err := cmd.Flags().Set("parallelism", tt.flag); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := config.DefaultEvalConfig()
+			cfg.Cases.Parallelism = 257
+
+			err := applyRunConfigOverrides(cfg, cmd)
+			if tt.wantError == "" {
+				if err != nil || cfg.Cases.Parallelism != 4 {
+					t.Fatalf("applyRunConfigOverrides: err=%v parallelism=%d", err, cfg.Cases.Parallelism)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("error = %v, want substring %q", err, tt.wantError)
+			}
+		})
+	}
+}
+
+// One eval file with cases.parallelism 257 through the real commands: validate
+// checks the file value, and run checks the value left after --parallelism.
+func TestCommandsCheckParallelismFromOutOfRangeFile(t *testing.T) {
+	root := t.TempDir()
+	writeAutoModeSkill(t, root)
+	casesDir := filepath.Join(root, "evals", "cases")
+	if err := os.MkdirAll(casesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	evalPath := filepath.Join(root, "evals", "eval.yaml")
+	evalYAML := "schema_version: v1alpha1\nenvironment: {type: none}\nengine: {name: claude_code}\ncases:\n  parallelism: 257\n  files: [evals/cases/basic.yaml]\n"
+	if err := os.WriteFile(evalPath, []byte(evalYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(casesDir, "basic.yaml"), []byte("id: basic\ninput:\n  prompt: hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origUIOutput := ui.Output
+	ui.Output = io.Discard
+	t.Cleanup(func() { ui.Output = origUIOutput })
+
+	const rangeError = "cases.parallelism must be between 1 and 256, got 257"
+	for _, tc := range []struct {
+		name        string
+		run         func(*cobra.Command) error
+		parallelism string
+		wantErr     string
+	}{
+		{name: "validate", run: func(cmd *cobra.Command) error { return validateCmd.RunE(cmd, []string{evalPath}) }, wantErr: rangeError},
+		{name: "run without override", run: func(cmd *cobra.Command) error { return runEval(cmd, []string{root}) }, wantErr: rangeError},
+		{name: "run with override", run: func(cmd *cobra.Command) error { return runEval(cmd, []string{root}) }, parallelism: "4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newRunPhaseTestCommand(t)
+			// --dry-run stops run after config preparation, before any agent is built.
+			if err := cmd.Flags().Set("dry-run", testFlagBoolTrue); err != nil {
+				t.Fatal(err)
+			}
+			if tc.parallelism != "" {
+				if err := cmd.Flags().Set("parallelism", tc.parallelism); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stdout, err := captureStdout(t, func() error { return tc.run(cmd) })
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("error = %v, want config preparation to pass", err)
+			}
+			if !strings.Contains(stdout, "Would run 1 case(s)") {
+				t.Fatalf("stdout = %q, want the dry-run plan", stdout)
 			}
 		})
 	}

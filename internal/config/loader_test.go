@@ -911,6 +911,130 @@ input:
 	}
 }
 
+func TestLoader_RejectsCaseFilePathEscape(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skill")
+	if err := os.MkdirAll(filepath.Join(skillDir, "evals", "cases"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("# skill\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := NewLoader(filepath.Join(skillDir, "evals", "eval.yaml"))
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "parent", path: "../outside.yaml"},
+		{name: "nested parent", path: "evals/cases/../../outside.yaml"},
+		{name: "absolute", path: filepath.Join(root, "outside.yaml")},
+		{name: "windows absolute", path: `C:\outside.yaml`},
+		{name: "windows drive relative", path: `C:outside.yaml`},
+		{name: "windows parent", path: `..\outside.yaml`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := loader.LoadCaseConfig(tt.path); err == nil || !strings.Contains(err.Error(), "invalid case file path") {
+				t.Fatalf("LoadCaseConfig(%q) error = %v, want path validation error", tt.path, err)
+			}
+		})
+	}
+}
+
+func TestLoader_AllowsCaseFileWithinSkillDir(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skill")
+	casePath := filepath.Join(skillDir, "evals", "cases", "inside.yaml")
+	if err := os.MkdirAll(filepath.Dir(casePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("# skill\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(casePath, []byte("id: inside\ninput:\n  prompt: hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := NewLoader(filepath.Join(skillDir, "evals", "eval.yaml")).LoadCaseConfig("evals/cases/inside.yaml")
+	if err != nil {
+		t.Fatalf("LoadCaseConfig returned error: %v", err)
+	}
+	if cfg.ID != "inside" {
+		t.Fatalf("case ID = %q, want inside", cfg.ID)
+	}
+}
+
+// TestLoader_CaseFileSymlinks covers case files reached through symbolic
+// links. The file outside the skill directory is a loadable case, so a link
+// that was followed would return that case instead of an error.
+func TestLoader_CaseFileSymlinks(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	skillDir := filepath.Join(base, "skill")
+	outsideDir := filepath.Join(base, "outside")
+	for path, content := range map[string]string{
+		filepath.Join(skillDir, "SKILL.md"):                      "# skill\n",
+		filepath.Join(skillDir, "evals", "cases", "inside.yaml"): "id: inside\ninput:\n  prompt: hello\n",
+		filepath.Join(outsideDir, "outside.yaml"):                "id: outside\ninput:\n  prompt: hello\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tests := []struct {
+		name   string
+		link   string // symbolic link to create, relative to the skill directory
+		target string // what the link points to
+		path   string // cases.files entry
+		wantID string // empty when the entry must not load
+	}{
+		{name: "file link with an absolute target outside", link: "evals/cases/abs.yaml", target: filepath.Join(outsideDir, "outside.yaml"), path: "evals/cases/abs.yaml"},
+		{name: "file link with a relative target outside", link: "evals/cases/rel.yaml", target: "../../../outside/outside.yaml", path: "evals/cases/rel.yaml"},
+		{name: "link chain ending outside", link: "evals/cases/chain.yaml", target: "rel.yaml", path: "evals/cases/chain.yaml"},
+		{name: "directory link outside", link: "evals/linked", target: outsideDir, path: "evals/linked/outside.yaml"},
+		{name: "file link inside", link: "evals/cases/alias.yaml", target: "inside.yaml", path: "evals/cases/alias.yaml", wantID: "inside"},
+		{name: "directory link inside", link: "evals/alias", target: "cases", path: "evals/alias/inside.yaml", wantID: "inside"},
+	}
+	for _, tt := range tests {
+		if err := os.Symlink(tt.target, filepath.Join(skillDir, filepath.FromSlash(tt.link))); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	loader := NewLoader(filepath.Join(skillDir, "evals", "eval.yaml"))
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := loader.LoadCaseConfig(tt.path)
+			if tt.wantID != "" {
+				if err != nil || cfg.ID != tt.wantID {
+					t.Fatalf("LoadCaseConfig(%q) = %+v, %v; want case %q", tt.path, cfg, err, tt.wantID)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("LoadCaseConfig(%q) loaded case %q through a link that leaves the skill directory", tt.path, cfg.ID)
+			}
+			// The read itself must fail: nothing outside reaches the YAML decoder.
+			if !strings.Contains(err.Error(), "failed to read case file") {
+				t.Fatalf("LoadCaseConfig(%q) error = %v, want a read error", tt.path, err)
+			}
+		})
+	}
+}
+
 func TestLoader_EvalDir(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()
