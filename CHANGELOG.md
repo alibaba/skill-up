@@ -188,6 +188,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `parallelism` outside the documented range of 1 to 256 passed `validate`,
   and so did a misspelled retry reason such as `timeouts`, which never
   matched. `run --parallelism` still replaces an out-of-range file value.
+- Show the opening turn in `list-cases` for multi-turn cases and keep multiline
+  prompt previews on a single row. A simulated opening turn is labelled.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
 - Reject duplicate selected IDs in Anthropic `evals.json` before import writes
