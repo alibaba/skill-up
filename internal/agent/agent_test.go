@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
@@ -389,6 +390,51 @@ func TestExcludeInstallTarget_UnresolvableWorkspaceFallsBackToLexicalPath(t *tes
 	want := []string{"private/**", ".git", ".git/**", relTarget, relTarget + "/**"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("excludeInstallTarget exclusions = %v, want %v", got, want)
+	}
+}
+
+func TestInstallSkill_WindowsJunctionToSourceSubdirDoesNotRecurse(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != platform.GOOSWindows {
+		t.Skip("Windows NTFS directory junction requires Windows")
+	}
+
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	subdir := filepath.Join(source, "scratch")
+	if err := os.MkdirAll(subdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("# Skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	junction := filepath.Join(root, "ws-junction")
+	cmd := exec.Command("cmd", "/c", "mklink", "/J", junction, subdir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J %s %s failed: %v\n%s", junction, subdir, err, out)
+	}
+
+	rt, err := runtime.NewRuntime(runtime.Config{Type: "none", WorkspaceDir: junction})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Create(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rt.Close() }()
+
+	const target = ".codex/skills/test-skill"
+	for range 2 {
+		if err := installSkill(context.Background(), rt, source, target, nil, nil); err != nil {
+			t.Fatalf("installSkill failed: %v", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(subdir, filepath.FromSlash(target), "SKILL.md")); err != nil {
+		t.Fatalf("installed skill missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(subdir, filepath.FromSlash(target), "scratch")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recursive install copied source subdir into target: %v", err)
 	}
 }
 

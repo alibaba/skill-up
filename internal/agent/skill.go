@@ -213,11 +213,18 @@ func excludeInstallTarget(workspace, source, target string, exclude []string) ([
 	if err != nil {
 		return nil, false, fmt.Errorf("resolve skill target: %w", err)
 	}
+	targetResolved := false
 	if resolved, resolveErr := resolvePotentialInstallPath(targetPath); resolveErr == nil {
 		targetPath = resolved
+		targetResolved = true
 	}
 	if relTarget, found := relativePathByIdentity(sourcePath, targetPath); found {
 		return installTargetExclusions(exclude, relTarget)
+	}
+	if !targetResolved {
+		if relTarget, found := relativeDescendantPathByIdentity(sourcePath, targetPath); found {
+			return installTargetExclusions(exclude, relTarget)
+		}
 	}
 	relTarget, err := filepath.Rel(sourcePath, targetPath)
 	if err != nil {
@@ -279,6 +286,64 @@ func relativePathByIdentity(parent, child string) (string, bool) {
 			return "", false
 		}
 		parts = append(parts, filepath.Base(current))
+		current = next
+	}
+}
+
+func relativeDescendantPathByIdentity(parent, child string) (string, bool) {
+	missing, existingInfo, ok := deepestExistingDir(child)
+	if !ok {
+		return "", false
+	}
+	var matchedRel string
+	found := false
+	walkErr := filepath.WalkDir(parent, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		info, statErr := os.Stat(path)
+		if statErr != nil || !os.SameFile(info, existingInfo) {
+			return nil
+		}
+		rel, relErr := filepath.Rel(parent, path)
+		if relErr != nil {
+			return nil
+		}
+		matchedRel = rel
+		found = true
+		return filepath.SkipAll
+	})
+	if walkErr != nil || !found {
+		return "", false
+	}
+	parts := make([]string, 0, len(missing)+1)
+	if matchedRel != "." {
+		parts = append(parts, matchedRel)
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		parts = append(parts, missing[i])
+	}
+	if len(parts) == 0 {
+		return ".", true
+	}
+	return filepath.Join(parts...), true
+}
+
+func deepestExistingDir(path string) ([]string, os.FileInfo, bool) {
+	current := filepath.Clean(path)
+	missing := make([]string, 0)
+	for {
+		if info, err := os.Stat(current); err == nil {
+			if !info.IsDir() {
+				return nil, nil, false
+			}
+			return missing, info, true
+		}
+		next := filepath.Dir(current)
+		if next == current {
+			return nil, nil, false
+		}
+		missing = append(missing, filepath.Base(current))
 		current = next
 	}
 }
