@@ -421,6 +421,69 @@ func TestRunner_Evaluate_SingleRunOutputUnchanged(t *testing.T) {
 	}
 }
 
+func TestRunner_Evaluate_ReusedOutputDirInvalidatesStaleStabilityArtifact(t *testing.T) {
+	evalDir := t.TempDir()
+	evalsDir := filepath.Join(evalDir, "evals")
+	if err := os.MkdirAll(evalsDir, 0o755); err != nil {
+		t.Fatalf("mkdir evals: %v", err)
+	}
+
+	loader := config.NewLoader(filepath.Join(evalsDir, "eval.yaml"))
+	r := NewRunner(&config.EvalConfig{
+		Environment: config.Environment{Type: "none"},
+		Cases:       config.CasesConfig{Parallelism: 1},
+	}, loader, nil, credential.ResolvedAgentConfig{})
+
+	origNewEvaluator := newEvaluator
+	t.Cleanup(func() { newEvaluator = origNewEvaluator })
+
+	newEvaluator = func(opts evaluator.EvalOptions) evaluator.Evaluator {
+		return evaluatorStub{
+			evaluateAll: func(_ context.Context, cases []*config.CaseConfig) ([]evaluator.EvalResult, error) {
+				results := make([]evaluator.EvalResult, 0, len(cases))
+				for _, c := range cases {
+					results = append(results, evaluator.EvalResult{
+						CaseID:        c.ID,
+						CaseName:      c.Title,
+						Status:        judge.StatusPass,
+						Configuration: "with_skill",
+						SessionResult: &agent.SessionResult{FinalMessage: "ok", ExitCode: 0},
+						Grading:       &judge.Result{Status: judge.StatusPass},
+					})
+				}
+				return results, nil
+			},
+		}
+	}
+
+	workspaceRoot := filepath.Join(evalDir, "workspace")
+	twoCases := []*config.CaseConfig{
+		{ID: "case_a", Title: "Case A"},
+		{ID: "case_b", Title: "Case B"},
+	}
+	if _, err := r.Evaluate(context.Background(), twoCases, &runnerTestAgent{}, EvaluateOptions{
+		OutputDir:       workspaceRoot,
+		Iteration:       2,
+		DeleteWorkspace: false,
+	}); err != nil {
+		t.Fatalf("multi-iteration Evaluate failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspaceRoot, "stability.json")); err != nil {
+		t.Fatalf("expected stability.json after multi-iteration run: %v", err)
+	}
+
+	if _, err := r.Evaluate(context.Background(), []*config.CaseConfig{{ID: "case_a", Title: "Case A"}}, &runnerTestAgent{}, EvaluateOptions{
+		OutputDir:       workspaceRoot,
+		Iteration:       1,
+		DeleteWorkspace: false,
+	}); err != nil {
+		t.Fatalf("single-iteration Evaluate failed: %v", err)
+	}
+	if err := assertFileAbsentUnder(t, workspaceRoot, "stability.json"); err != nil {
+		t.Fatalf("stale stability.json must be removed when output-dir is reused: %v", err)
+	}
+}
+
 func TestRunner_Evaluate_AutoIterationAppendsWithoutStabilitySummary(t *testing.T) {
 	evalDir := t.TempDir()
 	evalsDir := filepath.Join(evalDir, "evals")

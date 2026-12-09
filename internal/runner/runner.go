@@ -125,6 +125,9 @@ func (r *Runner) setupWorkspace(ctx context.Context, outputDir, skillName string
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := report.RemoveStability(outputDir); err != nil {
+		return fmt.Errorf("failed to invalidate stale stability summary: %w", err)
+	}
 	if err := os.RemoveAll(ws.IterationDir()); err != nil {
 		return fmt.Errorf("failed to clean iteration workspace: %w", err)
 	}
