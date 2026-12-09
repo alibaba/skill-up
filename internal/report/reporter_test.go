@@ -412,6 +412,39 @@ func TestHTMLReporter_EmbedsPerConfigurationMetrics(t *testing.T) {
 	}
 }
 
+func TestHTMLReporter_RendersBenchmarkTokenStatistics(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js required to execute HTML report renderer")
+	}
+	input := Input{Benchmark: ComputeBenchmark(
+		[]CaseMetrics{{InputTokens: 10, OutputTokens: 4}, {InputTokens: 14, OutputTokens: 2}},
+		[]CaseMetrics{{InputTokens: 20, OutputTokens: 1}},
+	)}
+	data, err := (&HTMLReporter{}).buildTemplateData(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", `
+ const assert = require('node:assert/strict');
+ const template = require('node:fs').readFileSync(0, 'utf8');
+ const start = template.indexOf('function renderBenchmark()');
+ const end = template.indexOf('function showToast(', start);
+ const table = {};
+ const DATA = JSON.parse(process.argv[1]);
+ require('node:vm').runInNewContext(template.slice(start, end) + '\nrenderBenchmark();',
+   {DATA, document: {getElementById: () => table}});
+ const rows = table.innerHTML.match(/<tr>.*?<\/tr>/g).map(row => row.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '));
+ assert.ok(rows.includes('Input Tokens 12.0 ± 2.0 20.0 ± 0.0 -8.0'), rows.join('\n'));
+ assert.ok(rows.includes('Output Tokens 3.0 ± 1.0 1.0 ± 0.0 +2.0'), rows.join('\n'));
+ `, string(data.EmbeddedDataJSON))
+	cmd.Stdin = strings.NewReader(htmlTemplate)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("renderer: %v\n%s", err, output)
+	}
+}
+
 func TestHTMLReporter_ContainsAssertionDetails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "result.html")
