@@ -4,7 +4,47 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestNegativeCaseExecutionLimits(t *testing.T) {
+	t.Parallel()
+	for _, value := range []int{-1, 0, 1} {
+		cfg := DefaultEvalConfig()
+		cfg.Cases.Files = []string{"case.yaml"}
+		cfg.Cases.Defaults.MaxTurns, cfg.Cases.Defaults.TimeoutSeconds = value, value
+		if err := NewValidator().ValidateEvalConfig(cfg); err != nil {
+			t.Errorf("cases.defaults limit %d rejected; -1 must stay the opt-out: %v", value, err)
+		}
+		c := &CaseConfig{Input: Input{Prompt: "read"}, Constraints: Constraints{MaxTurns: value, TimeoutSeconds: value}}
+		err := NewValidator().ValidateCaseConfig(c)
+		switch {
+		case value >= 0 && err != nil:
+			t.Errorf("constraints limit %d rejected: %v", value, err)
+		case value < 0 && (err == nil || !strings.Contains(err.Error(), "constraints.max_turns") || !strings.Contains(err.Error(), "constraints.timeout_seconds")):
+			t.Errorf("negative constraints accepted or field missing: %v", err)
+		}
+	}
+}
+
+func TestNegativeCaseLimitReportsOnlyItsOwnField(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		constraints   Constraints
+		want, notWant string
+	}{
+		{Constraints{MaxTurns: -1, TimeoutSeconds: 30}, "constraints.max_turns", "constraints.timeout_seconds"},
+		{Constraints{MaxTurns: 3, TimeoutSeconds: -1}, "constraints.timeout_seconds", "constraints.max_turns"},
+	}
+	for _, tt := range tests {
+		c := &CaseConfig{Input: Input{Prompt: "read"}, Constraints: tt.constraints}
+		err := NewValidator().ValidateCaseConfig(c)
+		if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), tt.notWant) {
+			t.Errorf("constraints %+v: error = %v, want only %s", tt.constraints, err, tt.want)
+		}
+	}
+}
 
 func TestEnvironmentAgentHome(t *testing.T) {
 	for _, kind := range []string{runtimeTypeNone, runtimeTypeDocker, runtimeTypeOpenSandbox} {
@@ -1794,6 +1834,20 @@ func TestValidator_ValidateAll(t *testing.T) {
 			t.Error("ValidateAll() expected error for invalid case")
 		}
 	})
+}
+
+func TestValidateEvalConfigRejectsNaNPassThreshold(t *testing.T) {
+	t.Parallel()
+	cfg := DefaultEvalConfig()
+	cfg.Cases.Files = []string{"case.yaml"}
+	cfg.Judge = JudgeConfig{Type: judgeTypeAgentJudge, Model: "test-model", Criteria: []string{"check"}}
+	if err := yaml.Unmarshal([]byte("pass_threshold: .nan"), &cfg.Judge); err != nil {
+		t.Fatal(err)
+	}
+	err := NewValidator().ValidateEvalConfig(cfg)
+	if err == nil || !strings.Contains(err.Error(), "judge.pass_threshold") {
+		t.Fatalf("ValidateEvalConfig() error = %v, want invalid pass_threshold", err)
+	}
 }
 
 func TestValidator_JudgeSkills(t *testing.T) {
