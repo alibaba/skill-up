@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
+- `skill-up compare --max-token-increase-percent` no longer fails a token
+  increase that equals the limit. Going from 100 to 107 tokens with a limit
+  of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
+  rounding.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
