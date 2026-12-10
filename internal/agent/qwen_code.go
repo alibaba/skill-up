@@ -258,6 +258,7 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	var trans transcript.Transcript
 	var finalMsg string
 	var inputTokens, outputTokens int
+	responses := -1
 
 	cleanupCtx, cleanupCancel := sessionCleanupContext(ctx)
 	defer cleanupCancel()
@@ -273,10 +274,11 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	generatedFiles, cleanupSession = withDownloadedSession(
 		cleanupCtx, rt, opts.ArtifactDir, findQwenCodeSessionFile(cleanupCtx, rt), generatedFiles,
 		func(artifactPath string) {
-			t, f, inTok, outTok := parseQwenSessionFile(artifactPath)
+			t, f, inTok, outTok, n := parseQwenSessionFile(artifactPath)
 			if len(t) > 0 {
 				trans = t
 				finalMsg = f
+				responses = n
 			}
 			inputTokens, outputTokens = inTok, outTok
 		},
@@ -298,12 +300,16 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	if finalMsg == "" {
 		finalMsg = trans.FinalAssistantMessage()
 	}
+	turns := responses
+	if turns < 0 {
+		turns = countTurns(trans)
+	}
 
 	return &SessionResult{
 		Engine:       a.Name(),
 		ExitCode:     result.ExitCode,
 		DurationMs:   time.Since(start).Milliseconds(),
-		Turns:        countTurns(trans),
+		Turns:        turns,
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
 		FinalMessage: finalMsg,
@@ -375,13 +381,15 @@ type qwenUsageMetadata struct {
 }
 
 // parseQwenSessionFile reads qwen's chat JSONL and returns the transcript, the
-// final assistant message, and high-water token counts. Token semantics follow
-// the other agents: max input (promptTokenCount) and max output
-// (candidatesTokenCount + thoughtsTokenCount) across assistant lines.
-func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg string, inputTokens, outputTokens int) { //nolint:nonamedreturns // named returns document the four positional results
+// final assistant message, high-water token counts, and the number of
+// assistant lines with visible text. Token semantics follow the other agents:
+// max input (promptTokenCount) and max output (candidatesTokenCount +
+// thoughtsTokenCount) across assistant lines. The response count is taken per
+// line because one line can split into several transcript entries.
+func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg string, inputTokens, outputTokens, responses int) { //nolint:nonamedreturns // named returns document the five positional results
 	file, err := os.Open(sf)
 	if err != nil {
-		return nil, "", 0, 0
+		return nil, "", 0, 0, 0
 	}
 	defer file.Close() //nolint:errcheck
 
@@ -409,6 +417,7 @@ func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg stri
 		}
 		if final := appendQwenMessageParts(&messages, ev, max(turn, 1)); final != "" {
 			finalMsg = final
+			responses++
 		}
 		if ev.Type == qwenTypeAssistant && ev.UsageMetadata != nil {
 			inputTokens = max(inputTokens, ev.UsageMetadata.PromptTokenCount)
@@ -419,20 +428,29 @@ func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg stri
 	if finalMsg == "" {
 		finalMsg = transcript.Transcript(messages).FinalAssistantMessage()
 	}
-	return messages, finalMsg, inputTokens, outputTokens
+	return messages, finalMsg, inputTokens, outputTokens, responses
 }
 
 // appendQwenMessageParts projects one session line's parts into transcript
 // messages (text → user/assistant, functionCall → tool_call, functionResponse
-// → tool_result) and returns the assistant text when the line is an assistant
-// turn, so the caller can track the final message.
+// → tool_result). For an assistant line it returns the last visible text
+// fragment, matching Transcript.FinalAssistantMessage. If the line ends in a
+// tool event, this is the last text before that event.
 func appendQwenMessageParts(messages *[]transcript.Message, ev qwenSessionEvent, turn int) string {
 	role := transcript.RoleAssistant
 	if ev.Type == qwenTypeUser {
 		role = transcript.RoleUser
 	}
 
-	var textParts []string
+	var pending []string
+	var last string
+	flushText := func() {
+		if len(pending) > 0 {
+			last = strings.Join(pending, "\n\n")
+			*messages = append(*messages, transcript.Message{Role: role, Content: last, Turn: turn})
+			pending = nil
+		}
+	}
 	for _, p := range ev.Message.Parts {
 		switch {
 		case p.Thought:
@@ -441,6 +459,7 @@ func appendQwenMessageParts(messages *[]transcript.Message, ev qwenSessionEvent,
 			// FinalMessage while preserving tool calls and the final answer.
 			continue
 		case p.FunctionCall != nil:
+			flushText()
 			*messages = append(*messages, transcript.Message{
 				Role: transcript.RoleToolCall,
 				ToolCall: &transcript.ToolCallInfo{
@@ -451,6 +470,7 @@ func appendQwenMessageParts(messages *[]transcript.Message, ev qwenSessionEvent,
 				Turn: turn,
 			})
 		case p.FunctionResponse != nil:
+			flushText()
 			*messages = append(*messages, transcript.Message{
 				Role: transcript.RoleToolResult,
 				ToolResult: &transcript.ToolResultInfo{
@@ -461,17 +481,13 @@ func appendQwenMessageParts(messages *[]transcript.Message, ev qwenSessionEvent,
 				Turn: turn,
 			})
 		case p.Text != "":
-			textParts = append(textParts, p.Text)
+			pending = append(pending, p.Text)
 		}
 	}
 
-	if len(textParts) == 0 {
-		return ""
-	}
-	content := strings.Join(textParts, "\n\n")
-	*messages = append(*messages, transcript.Message{Role: role, Content: content, Turn: turn})
+	flushText()
 	if role == transcript.RoleAssistant {
-		return content
+		return last
 	}
 	return ""
 }

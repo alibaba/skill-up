@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
+- `skill-up compare --max-token-increase-percent` no longer fails a token
+  increase that equals the limit. Going from 100 to 107 tokens with a limit
+  of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
+  rounding.
+
 - `skill-up init` now rejects positional arguments. `skill-up init team.yaml`
   used to ignore the file name and write the default template; the source
   file is selected with `--config`.
@@ -150,6 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--dangerously-bypass-approvals-and-sandbox`, on the host. Resumed turns now
   use the first turn's choice, including `bypass_sandbox`, and keep the
   approvals for the MCP servers skill-up installed.
+- Preserve text and tool event order within a Qwen session message. Judges see
+  the last visible assistant text fragment rather than concatenated fragments.
+  If the transcript ends with a tool event, the final message is the last
+  visible text before it. Splitting text around a tool call still counts as
+  one turn.
 - Use prompt-file delivery for resumed Claude Code and Qoder turns when the
   prompt exceeds the inline limit or the target is Windows, preserving prompt
   delivery metadata and failing before execution if the file cannot be uploaded.
