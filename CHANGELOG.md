@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
   rounding.
 
+- `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
+  run already did. It used to print the plan and exit 0.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security

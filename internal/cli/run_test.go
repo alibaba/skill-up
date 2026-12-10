@@ -226,6 +226,7 @@ cases:
 		{name: "baseline and iterations", flags: map[string]string{"baseline": testFlagBoolTrue, "iteration": "5"}, want: "Planned case executions: 30 (3 case(s) x 2 configuration(s) [with_skill, without_skill] x 5 iteration(s))"},
 		{name: "filtered cases", flags: map[string]string{"include-case-name": "t*", "iteration": "2"}, want: "Planned case executions: 4 (2 case(s) x 1 configuration(s) [with_skill] x 2 iteration(s))"},
 		{name: "negative iteration", flags: map[string]string{"iteration": "-1"}, wantErr: "invalid --iteration -1: must be >= 0"},
+		{name: "unsupported format", flags: map[string]string{"format": "typo"}, wantErr: `unsupported --format "typo"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := newRunPhaseTestCommand(t)
