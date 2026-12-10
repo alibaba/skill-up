@@ -229,6 +229,29 @@ func TestCompareFailsTokenGateWhenOldTotalTokensAreZero(t *testing.T) {
 	}
 }
 
+func TestCompareTokenGateAllowsIncreaseEqualToLimit(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		oldTokens, newTokens int
+		limit                float64
+		wantPass             bool
+	}{
+		{100, 106, 7, true},
+		{100, 107, 7, true},
+		{100, 108, 7, false},
+		{1000, 1071, 7.1, true},
+		{1000, 1072, 7.1, false},
+	}
+	for _, tt := range tests {
+		oldInput := report.Input{TotalTokens: tt.oldTokens}
+		newInput := report.Input{TotalTokens: tt.newTokens}
+		got := Compare(oldInput, newInput, Options{MaxTokenIncreasePercent: &tt.limit}).Gates
+		if got.Passed != tt.wantPass {
+			t.Errorf("%d -> %d tokens with limit %v%%: passed = %v, want %v (%v)", tt.oldTokens, tt.newTokens, tt.limit, got.Passed, tt.wantPass, got.Failures)
+		}
+	}
+}
+
 func TestCompareTokenGateUsesTotalTokens(t *testing.T) {
 	t.Parallel()
 	limit := 10.0
