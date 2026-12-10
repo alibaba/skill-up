@@ -24,7 +24,9 @@ func EvaluateGates(result Result, options Options) GateResult {
 		case oldTokens == 0 && newTokens > 0:
 			failures = append(failures, "token increase exceeds limit: old total tokens is 0")
 		case oldTokens > 0:
-			increasePercent := float64(newTokens-oldTokens) / float64(oldTokens) * 100
+			// Multiply before dividing. Dividing first rounds 7/100 up, so
+			// an increase equal to the limit read as just above it.
+			increasePercent := float64(newTokens-oldTokens) * 100 / float64(oldTokens)
 			if increasePercent > *options.MaxTokenIncreasePercent {
 				failures = append(failures, fmt.Sprintf("token increase %.2f%% exceeds limit %.2f%%", increasePercent, *options.MaxTokenIncreasePercent))
 			}
