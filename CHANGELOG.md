@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
   rounding.
 
+- Keep previously collected artifacts and download readable matches when the
+  workspace file listing is incomplete.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
