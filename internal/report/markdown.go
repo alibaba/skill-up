@@ -296,7 +296,7 @@ func markdownTableCell(s string) string {
 // span, the table's own escape is enough because the renderer removes it
 // before the span is read. GitHub and goldmark render both forms the same way.
 func markdownBenchmarkCell(s string) string {
-	s = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(s))
+	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		switch c := s[i]; c {
@@ -330,9 +330,6 @@ func markdownBenchmarkCell(s string) string {
 			b.WriteByte(c)
 			i++
 		}
-	}
-	if b.Len() == 0 {
-		return "-"
 	}
 	return b.String()
 }

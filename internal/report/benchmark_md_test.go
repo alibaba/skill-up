@@ -67,6 +67,7 @@ func TestBenchmarkMarkdownCellsShowTheirTextInThreeCells(t *testing.T) {
 		{"code span with backslash and pipe", "check `C:\\tmp\\|tail`", "saw ``x`y\\|z``", `check C:\tmp\|tail`, "saw x`y\\|z"},
 		{"code span with HTML characters", "runs `make 2>&1 | tee out`", "`<b>&amp;</b>`", "runs make 2>&1 | tee out", "<b>&amp;</b>"},
 		{"existing Markdown escapes", `\*literal asterisks*`, "a \\_b\\_ \\`not code`", "*literal asterisks*", "a _b_ `not code`"},
+		{"empty evidence", "-", "", "-", ""},
 		{"links", `see [guide](docs.md "setup steps")`, "[notes](<setup notes.md>) [log](a`b) `make 2>&1`", "see guide", "notes log make 2>&1"},
 	}
 	for _, tt := range tests {
