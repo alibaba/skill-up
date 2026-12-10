@@ -410,7 +410,7 @@ func TestInstallSkill_WindowsJunctionToSourceSubdirDoesNotRecurse(t *testing.T) 
 	}
 
 	junction := filepath.Join(root, "ws-junction")
-	cmd := exec.Command("cmd", "/c", "mklink", "/J", junction, subdir)
+	cmd := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", junction, subdir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("mklink /J %s %s failed: %v\n%s", junction, subdir, err, out)
 	}

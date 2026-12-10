@@ -298,16 +298,18 @@ func relativeDescendantPathByIdentity(parent, child string) (string, bool) {
 	var matchedRel string
 	found := false
 	walkErr := filepath.WalkDir(parent, func(path string, d os.DirEntry, err error) error {
+		// Best-effort identity walk: unreadable entries just fail to match,
+		// and the caller falls back to filepath.Rel.
 		if err != nil || !d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // skip unreadable entries; absence is reported via found
 		}
 		info, statErr := os.Stat(path)
 		if statErr != nil || !os.SameFile(info, existingInfo) {
-			return nil
+			return nil //nolint:nilerr // an unstat-able path cannot have a verified identity
 		}
 		rel, relErr := filepath.Rel(parent, path)
 		if relErr != nil {
-			return nil
+			return nil //nolint:nilerr // unmatchable path; caller falls back to filepath.Rel
 		}
 		matchedRel = rel
 		found = true
