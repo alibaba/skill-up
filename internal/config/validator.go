@@ -25,6 +25,8 @@ const (
 	maxRetryPolicyRetries = 10
 )
 
+var caseIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
 // Runtime type constants.
 const (
 	runtimeTypeNone        = "none"
@@ -100,13 +102,12 @@ func (v *Validator) ValidateEvalConfig(cfg *EvalConfig) error {
 	if len(cfg.Cases.Files) == 0 {
 		errs = append(errs, "cases.files must contain at least one case file")
 	}
-	if cfg.Cases.RetryPolicy.MaxRetries > maxRetryPolicyRetries {
-		errs = append(errs, fmt.Sprintf("cases.retry_policy.max_retries must be <= %d", maxRetryPolicyRetries))
-	}
+	errs = append(errs, validateCasesExecution(cfg.Cases)...)
 
 	errs = append(errs, validateCollectArtifacts("cases.defaults.collect_artifacts", cfg.Cases.Defaults.CollectArtifacts)...)
 	errs = append(errs, validateExpect("cases.defaults.expect", cfg.Cases.Defaults.Expect)...)
 	errs = append(errs, validateSkillRefs("skills", cfg.Skills)...)
+	errs = append(errs, validateEvalMCP(cfg.MCP)...)
 	errs = append(errs, validateConfiguredJudges(judgeFields{single: cfg.Judge, singleSet: cfg.JudgeSet, members: cfg.Judges, membersSet: cfg.JudgesSet})...)
 	if cfg.UserSimulator != (UserSimulatorModel{}) {
 		if strings.TrimSpace(cfg.UserSimulator.Provider) == "" || strings.TrimSpace(cfg.UserSimulator.Model) == "" {
@@ -131,8 +132,12 @@ func (v *Validator) ValidateEvalConfig(cfg *EvalConfig) error {
 func (v *Validator) ValidateCaseConfig(cfg *CaseConfig) error {
 	var errs []string
 
-	// id is optional - Loader auto-generates from filename if not specified
-	// See loader.go:LoadCaseConfig for the fallback logic
+	// id is optional here because Loader auto-generates it from the filename
+	// when it is not specified. Any non-empty effective ID must be safe to use
+	// as a path component before the evaluator creates or removes output dirs.
+	if cfg.ID != "" && !caseIDPattern.MatchString(cfg.ID) {
+		errs = append(errs, "id must start with an ASCII letter or digit and contain only ASCII letters, digits, '_' or '-' with a maximum length of 64")
+	}
 
 	// input.prompt or input.turns is required, but not both. Presence for
 	// mutual exclusion deliberately stays byte-based so a whitespace-only
@@ -173,6 +178,7 @@ func (v *Validator) ValidateCaseConfig(cfg *CaseConfig) error {
 	errs = append(errs, validateExpect("expect", cfg.Expect)...)
 
 	errs = append(errs, validateCaseMCP(cfg.MCP)...)
+	errs = append(errs, validateConstraintLimits(cfg.Constraints)...)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("validation errors:\n  - %s", strings.Join(errs, "\n  - "))
@@ -234,6 +240,44 @@ func validateExpect(prefix string, expect Expect) []string {
 	return errs
 }
 
+// validateCasesExecution checks the retry policy of a suite.
+func validateCasesExecution(cases CasesConfig) []string {
+	var errs []string
+	if cases.RetryPolicy.MaxRetries > maxRetryPolicyRetries {
+		errs = append(errs, fmt.Sprintf("cases.retry_policy.max_retries must be <= %d", maxRetryPolicyRetries))
+	}
+	errs = append(errs, validateRetryOn(cases.RetryPolicy.RetryOn)...)
+	return errs
+}
+
+// MaxCasesParallelism is the highest cases.parallelism and run --parallelism
+// value.
+const MaxCasesParallelism = 256
+
+// ValidateCasesParallelism checks the parallelism a run will use. It is not
+// part of ValidateEvalConfig because run --parallelism replaces the file
+// value: run checks the effective value after its overrides, and validate
+// checks the file value. 0 means unset; the loader fills in the default.
+func ValidateCasesParallelism(parallelism int) error {
+	if parallelism < 0 || parallelism > MaxCasesParallelism {
+		return fmt.Errorf("cases.parallelism must be between 1 and %d, got %d", MaxCasesParallelism, parallelism)
+	}
+	return nil
+}
+
+// validateRetryOn rejects retry reasons the evaluator never produces. It
+// matches reasons without case, so a misspelled entry ("timeouts") never
+// matches anything.
+func validateRetryOn(reasons []string) []string {
+	var errs []string
+	for i, reason := range reasons {
+		if !strings.EqualFold(reason, "timeout") && !strings.EqualFold(reason, "error") {
+			errs = append(errs, fmt.Sprintf("cases.retry_policy.retry_on[%d] %q must be one of: timeout, error", i, reason))
+		}
+	}
+	return errs
+}
+
 // validateCaseMCP validates case-level MCP overrides. The MVP restricts
 // case-level servers to mocked fixture variation: every server needs a name,
 // must use mode: mocked, must be unique within the case, and must not declare
@@ -271,6 +315,29 @@ func validateCaseMCP(mcpCfg MCPConfig) []string {
 	return errs
 }
 
+// validateEvalMCP checks the eval-level server list. Servers are installed
+// and merged with case overrides by name: without a case override, duplicate
+// entries reach the agent adapter, and with one, the merge rejects them and
+// blank names. The mode check matches the one MCP provisioning applies when a
+// run starts.
+func validateEvalMCP(mcpCfg MCPConfig) []string {
+	var errs []string
+	seen := make(map[string]struct{}, len(mcpCfg.Servers))
+	for i, server := range mcpCfg.Servers {
+		if strings.TrimSpace(server.Name) == "" {
+			errs = append(errs, fmt.Sprintf("mcp.servers[%d].name is required", i))
+		} else if _, dup := seen[server.Name]; dup {
+			errs = append(errs, fmt.Sprintf("mcp.servers[%d].name %q is duplicated", i, server.Name))
+		} else {
+			seen[server.Name] = struct{}{}
+		}
+		if server.Mode != mcpModeMocked && server.Mode != mcpModeReal {
+			errs = append(errs, fmt.Sprintf("mcp.servers[%d].mode must be one of: mocked, real", i))
+		}
+	}
+	return errs
+}
+
 // validateJudgeTypeAndLocalFields validates judge fields that do not depend on inheritance.
 func validateJudgeTypeAndLocalFields(judge JudgeConfig) []string {
 	var errs []string
@@ -303,6 +370,12 @@ func validateJudgeTypeAndLocalFields(judge JudgeConfig) []string {
 	errs = append(errs, validateOutputMatchesRules("judge.failure", judge.Failure)...)
 	errs = append(errs, validateRecognizableRules("judge.success", judge.Success)...)
 	errs = append(errs, validateRecognizableRules("judge.failure", judge.Failure)...)
+	// Only the rule_based judge evaluates these rules; other judge types
+	// ignore them, so their matcher count does not matter.
+	if judge.Type == judgeTypeRuleBased {
+		errs = append(errs, validateSingleMatcherRules("judge.success", judge.Success)...)
+		errs = append(errs, validateSingleMatcherRules("judge.failure", judge.Failure)...)
+	}
 	errs = append(errs, validateNonVacuousRules("judge.success", judge.Success)...)
 	errs = append(errs, validateNonVacuousRules("judge.failure", judge.Failure)...)
 
@@ -356,21 +429,54 @@ func validateRecognizableRules(field string, rules []Rule) []string {
 	return errs
 }
 
+// validateSingleMatcherRules rejects a rule that sets more than one matcher.
+// The rule_based judge evaluates exactly one matcher per rule and ignores the
+// rest, so an item holding output_contains, exit_code and files_exist checks
+// only the output and can pass with a failed exit and a missing file.
+func validateSingleMatcherRules(field string, rules []Rule) []string {
+	var errs []string
+	for i, rule := range rules {
+		if matchers := ruleMatcherNames(rule); len(matchers) > 1 {
+			errs = append(errs, fmt.Sprintf(
+				"%s[%d]: assertion sets more than one matcher (%s); use one matcher per rule item",
+				field, i, strings.Join(matchers, ", ")))
+		}
+	}
+	return errs
+}
+
+// ruleMatcherNames lists the matcher fields a rule sets, in the order the
+// runtime dispatcher checks them.
+func ruleMatcherNames(rule Rule) []string {
+	var names []string
+	for _, matcher := range []struct {
+		name string
+		set  bool
+	}{
+		{"output_contains", rule.OutputContains != nil},
+		{"output_matches", rule.OutputMatches != nil},
+		{"exit_code", rule.ExitCode != nil},
+		{"tool_called", rule.ToolCalled != nil},
+		{"files_exist", len(rule.FilesExist) > 0},
+		{"files_not_exist", len(rule.FilesNotExist) > 0},
+		{"turn_response_contains", rule.TurnResponseContains != nil},
+		{"turn_response_not_contains", rule.TurnResponseNotContains != nil},
+		{"tool_called_in_turn", rule.ToolCalledInTurn != nil},
+		{"tool_not_called_in_turn", rule.ToolNotCalledInTurn != nil},
+	} {
+		if matcher.set {
+			names = append(names, matcher.name)
+		}
+	}
+	return names
+}
+
 // ruleHasRecognizableField reports whether the rule sets at least one matcher
 // field that the runtime dispatcher in internal/judge can evaluate. The empty
 // collections (for example files_exist: []) mirror the runtime dispatch, which
 // treats them the same as absent fields.
 func ruleHasRecognizableField(rule Rule) bool {
-	return rule.OutputContains != nil ||
-		rule.OutputMatches != nil ||
-		rule.ExitCode != nil ||
-		rule.ToolCalled != nil ||
-		len(rule.FilesExist) > 0 ||
-		len(rule.FilesNotExist) > 0 ||
-		rule.TurnResponseContains != nil ||
-		rule.TurnResponseNotContains != nil ||
-		rule.ToolCalledInTurn != nil ||
-		rule.ToolNotCalledInTurn != nil
+	return len(ruleMatcherNames(rule)) > 0
 }
 
 // validateNonVacuousRules rejects matchers that are present but hold no values
@@ -558,11 +664,25 @@ func validateCollectArtifacts(field string, patterns []string) []string {
 	return errs
 }
 
+// validateConstraintLimits rejects negative per-case limits, which would
+// otherwise fall back to the defaults silently. Only cases.defaults accepts a
+// negative timeout, as the opt-out from the case deadline.
+func validateConstraintLimits(c Constraints) []string {
+	var errs []string
+	if c.MaxTurns < 0 {
+		errs = append(errs, "constraints.max_turns must be non-negative; 0 uses cases.defaults.max_turns")
+	}
+	if c.TimeoutSeconds < 0 {
+		errs = append(errs, "constraints.timeout_seconds must be non-negative; 0 uses cases.defaults.timeout_seconds, and cases.defaults.timeout_seconds: -1 disables the deadline")
+	}
+	return errs
+}
+
 func validatePassThreshold(threshold *float64) []string {
 	if threshold == nil {
 		return nil
 	}
-	if *threshold < 0.0 || *threshold > 1.0 {
+	if math.IsNaN(*threshold) || *threshold < 0.0 || *threshold > 1.0 {
 		return []string{"judge.pass_threshold must be between 0.0 and 1.0"}
 	}
 	return nil
@@ -640,6 +760,9 @@ func isValidJudgeContextMode(mode string) bool {
 // cli/validate.go both do this.
 func (v *Validator) ValidateAll(result *EvalResult) error {
 	if err := v.ValidateEvalConfig(result.Eval); err != nil {
+		return err
+	}
+	if err := ValidateCasesParallelism(result.Eval.Cases.Parallelism); err != nil {
 		return err
 	}
 	return v.ValidateCasesWithEvalDefaults(result.Eval, result.Cases)
