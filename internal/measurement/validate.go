@@ -70,7 +70,7 @@ func (p parser) parseObject(root map[string]any) (provenance Provenance, scalars
 	}
 	if !supportedSchemaVersion(root[fieldSchemaVersion]) {
 		return Provenance{}, nil, nil, rejectObject(CodeUnsupportedSchemaVersion, fieldSchemaVersion,
-			"schema_version must be "+strconv.Itoa(SchemaVersion))
+			"schema_version must be the integer "+strconv.Itoa(SchemaVersion))
 	}
 	provenance, rejection = p.parseProvenance(root[fieldProvenance])
 	if rejection != nil {
@@ -142,9 +142,13 @@ func hasUnknownField(object map[string]any, allowed map[string]struct{}) bool {
 	return false
 }
 
+// supportedSchemaVersion reports whether value is the integer literal of the
+// supported version. The literal is compared as text: read as a float64,
+// 1.0000000000000001 rounds to 1 and an unsupported version would be stored as
+// version 1.
 func supportedSchemaVersion(value any) bool {
-	_, parsed, ok := finiteNumber(value)
-	return ok && parsed == SchemaVersion
+	number, ok := value.(json.Number)
+	return ok && number.String() == strconv.Itoa(SchemaVersion)
 }
 
 // parseProvenance validates the engine's provenance block. Length limits apply

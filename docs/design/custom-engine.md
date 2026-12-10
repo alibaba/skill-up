@@ -997,7 +997,7 @@ The `measurements` object of this example is also the test fixture
 
 | Field | Required | Description |
 | --- | --- | --- |
-| `schema_version` | yes | Must be `1` |
+| `schema_version` | yes | Must be the integer `1`, written exactly so; `1.0` and `1e0` are rejected |
 | `provenance` | yes | How the values were produced; see below |
 | `scalars` | no | Entries with one value each, for the whole session or for the turn that reported them |
 | `series` | no | Entries with an ordered list of points along a declared axis |
@@ -1088,7 +1088,7 @@ rejected instead.
 
 A **whole-object defect** rejects the entire `measurements` object:
 
-- `schema_version` is missing or not `1`;
+- `schema_version` is missing or is not the integer literal `1`;
 - the value is not a JSON object, or `scalars` / `series` is not an array;
 - a JSON object repeats a key, at any level;
 - a field outside this contract appears, at any level;
