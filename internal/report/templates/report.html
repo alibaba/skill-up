@@ -768,6 +768,13 @@
       document.getElementById("grades-arrow").classList.toggle("open");
     }
 
+    // A static file server answers the POST with an error status rather than
+    // failing the request, so treat any non-2xx response as not saved.
+    function postFeedback(body) {
+      return fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: body })
+        .then(function(r) { if (!r.ok) throw new Error("feedback not saved: HTTP " + r.status); return r; });
+    }
+
     function saveCurrentFeedback() {
       {{if .ComparisonRuns}}
       if (pairOpen) return;
@@ -783,9 +790,8 @@
       for (var rid in feedbackMap) {
         if (feedbackMap[rid].trim()) reviews.push({ run_id: rid, feedback: feedbackMap[rid], timestamp: new Date().toISOString() });
       }
-      fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviews: reviews, status: "in_progress" })
-      }).then(function() { document.getElementById("feedback-status").textContent = "Saved"; })
+      postFeedback(JSON.stringify({ reviews: reviews, status: "in_progress" }))
+       .then(function() { document.getElementById("feedback-status").textContent = "Saved"; })
        .catch(function() { document.getElementById("feedback-status").textContent = "Will download on submit"; });
     }
 
@@ -808,7 +814,7 @@
       document.getElementById('done-overlay').classList.add('visible');
       return;
       {{end}}
-      fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: payload })
+      postFeedback(payload)
         .then(function() { document.getElementById("done-overlay").classList.add("visible"); })
         .catch(function() {
           var blob = new Blob([payload], { type: "application/json" });

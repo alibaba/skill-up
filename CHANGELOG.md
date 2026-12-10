@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
   rounding.
 
+- The HTML report no longer says feedback was saved when the server rejects
+  it. Opened from a plain static file server, both the autosave and the
+  final submit got an HTTP error, yet the page showed "Saved" and downloaded
+  no copy. Any non-2xx response now takes the existing download fallback.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
