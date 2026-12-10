@@ -41,6 +41,9 @@ var importCmd = &cobra.Command{
 		if evalsData.SkillName == "" {
 			return errors.New("evals.json missing required field: skill_name")
 		}
+		if len(evalsData.Evals) == 0 {
+			return errors.New("evals.json must contain at least one eval")
+		}
 
 		// Convert every eval, files included, before writing anything, so a
 		// missing file leaves earlier output untouched.
