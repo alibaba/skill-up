@@ -43,6 +43,19 @@ func renderBenchmarkRows(t *testing.T, expectations ...AnthropicExpectation) [][
 
 var htmlTag = regexp.MustCompile(`<[^>]*>`)
 
+func renderBenchmarkHTML(t *testing.T, text string) string {
+	t.Helper()
+	var output, rendered bytes.Buffer
+	bm := &AnthropicBenchmark{Runs: []BenchmarkRun{{Expectations: []AnthropicExpectation{{Text: text, Passed: true}}}}}
+	if err := WriteBenchmarkMarkdown(&output, bm); err != nil {
+		t.Fatal(err)
+	}
+	if err := goldmark.New(goldmark.WithExtensions(extension.GFM)).Convert(output.Bytes(), &rendered); err != nil {
+		t.Fatal(err)
+	}
+	return rendered.String()
+}
+
 func TestBenchmarkMarkdownCellsShowTheirTextInThreeCells(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -50,12 +63,11 @@ func TestBenchmarkMarkdownCellsShowTheirTextInThreeCells(t *testing.T) {
 		wantText, wantEvidence string
 	}{
 		{"pipes and newlines", "read | write", "first line\nsecond | part", "read | write", "first line second | part"},
-		{"regex escaped pipe", `output matches count \| wc`, `C:\tmp`, `output matches count \| wc`, `C:\tmp`},
+		{"regex escaped pipe", `output matches count \| wc`, `C:\tmp and a\\|b`, `output matches count \| wc`, `C:\tmp and a\\|b`},
 		{"code span with backslash and pipe", "check `C:\\tmp\\|tail`", "saw ``x`y\\|z``", `check C:\tmp\|tail`, "saw x`y\\|z"},
 		{"code span with HTML characters", "runs `make 2>&1 | tee out`", "`<b>&amp;</b>`", "runs make 2>&1 | tee out", "<b>&amp;</b>"},
-		{"existing Markdown escapes", `\*literal asterisks*`, `a \_b\_ \<tag>`, "*literal asterisks*", "a _b_ <tag>"},
-		{"HTML outside code", "<script>x</script> & co", "a < b", "<script>x</script> & co", "a < b"},
-		{"link with a quoted title", `see [guide](docs.md "setup steps")`, `it's "quoted"`, "see guide", `it's "quoted"`},
+		{"existing Markdown escapes", `\*literal asterisks*`, "a \\_b\\_ \\`not code`", "*literal asterisks*", "a _b_ `not code`"},
+		{"links", `see [guide](docs.md "setup steps")`, "[notes](<setup notes.md>) [log](a`b) `make 2>&1`", "see guide", "notes log make 2>&1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,6 +76,9 @@ func TestBenchmarkMarkdownCellsShowTheirTextInThreeCells(t *testing.T) {
 			want := []string{tt.wantText, "✅", tt.wantEvidence}
 			if len(rows) != 1 || !slices.Equal(rows[0], want) {
 				t.Fatalf("rendered rows = %q, want one row %q", rows, want)
+			}
+			if raw := tt.text + tt.evidence; strings.Contains(raw, "](") && !strings.Contains(renderBenchmarkHTML(t, raw), `href="`) {
+				t.Fatalf("link in %q no longer renders as a link", raw)
 			}
 		})
 	}
