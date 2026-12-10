@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
+- Show the recorded reason for a skipped case in the HTML report's grading details.
+
 - Show `prompt changed` in text comparisons when a shared case's recorded
   prompts differ, even if its pass/fail status stayed the same.
 

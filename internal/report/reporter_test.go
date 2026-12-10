@@ -920,6 +920,21 @@ func TestInput_TotalDuration(t *testing.T) {
 	}
 }
 
+func TestHTMLReporter_PreservesSkipReason(t *testing.T) {
+	t.Parallel()
+	const reason = "post-condition not met"
+	input := Input{CaseResults: []CaseResult{{
+		CaseID: "skipped", Status: judge.StatusSkip, Grading: judge.NewSkipResult(reason, 1, 2),
+	}}}
+	data, err := (&HTMLReporter{}).buildTemplateData(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data.EmbeddedDataJSON), `"skip_reason":"`+reason+`"`) {
+		t.Fatalf("embedded case grading lost skip reason %q", reason)
+	}
+}
+
 func TestHTMLReporter_PreservesSkippedAssertions(t *testing.T) {
 	t.Parallel()
 	grading := judge.NewResult([]judge.AssertionResult{{Text: "gate failed"}, {Text: "judge not run", Skipped: true}}, 1, 1)
@@ -952,7 +967,7 @@ func TestHTMLReporter_RendersSkippedAssertions(t *testing.T) {
  const assert = require('node:assert/strict');
  const vm = require('node:vm');
  const template = require('node:fs').readFileSync(0, 'utf8');
- const start = template.indexOf('function renderGradingBlock(g)');
+ const start = template.indexOf('function renderCaseGrading(c)');
  const end = template.indexOf('function toggleGrades()', start);
  const context = {esc: text => text};
  vm.createContext(context);
@@ -968,6 +983,8 @@ func TestHTMLReporter_RendersSkippedAssertions(t *testing.T) {
  assert.match(mixed, /a-skip[^<]*SKIP<[^>]*><span>skipped check/);
  const skipped = context.renderGradingBlock({summary: {passed: 0, failed: 1, total: 1, pass_rate: 0}, expectations: [{text: 'unexecuted', passed: false, skipped: true}]});
  assert.match(skipped, /0 passed, 0 failed, 1 skipped of 1/);
+ const skippedCase = context.renderCaseGrading({grading: {summary: {passed: 0, failed: 0, total: 0, pass_rate: 0}, expectations: [], skip_reason: 'precondition unmet'}});
+ assert.match(skippedCase, /precondition unmet/);
  const legacy = context.renderGradingBlock({summary: {passed: 0, failed: 1, total: 1, pass_rate: 0}, expectations: [{text: 'executed', passed: false}]});
  assert.match(legacy, /0 passed, 1 failed of 1/);
  assert.doesNotMatch(legacy, /a-skip/);
