@@ -7,7 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Show input and output token statistics in the HTML benchmark table, including
+  the delta when a baseline is present.
+
+- Show the recorded reason for a skipped case in the HTML report's grading details.
+
+## [0.17.0] - 2026-12-08
+
+### Security
+
+- Upgrade the pinned Claude Code CLI to 2.1.251 in model E2E dependencies
+  and the GitHub Action runner image to address CVE-2026-88968
+  (GHSA-5xjx-9qx6-jcrv).
+
 ### Added
+
+- Add opt-in named metrics for script judges on the local `none` runtime.
+  A `judge.metrics` registry declares required scores, minimum thresholds and
+  evidence requirements; scripts return invocation-bound JSON through
+  `EVAL_METRICS_RESULT_PATH`. Validate payloads and individual metric slots,
+  retain independently valid scores, and persist metrics and execution
+  metadata in JSON reports and per-case evaluation records for single and
+  grouped judges. Missing scores are not fabricated as zero, and timeout
+  provenance remains visible when valid scores are recovered (#347).
 
 - A mocked MCP tool in a fixture's `tools` map can return a failed tool call.
   `is_error: true` sends the tool's `response` with MCP's `isError: true`, so
@@ -58,6 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in both agent home modes. The workspace's parent is now a run directory,
   instead of the system temporary directory. Runtime cleanup removes that
   whole run directory; explicit `--workspace` paths remain unchanged.
+- Update the OpenAI Go SDK to 3.105.0, OpenSandbox Go SDK to 1.2.0,
+  doublestar to 4.10.7, and goldmark to 1.8.7.
 
 ### Fixed
 
@@ -72,6 +98,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   times configurations times iterations. A benchmark over four cases with
   `--iteration 5` previously reported only `Would run 4 case(s)` for 40
   executions. A negative `--iteration` is now rejected in a dry run as well.
+- Reject a negative `constraints.timeout_seconds` or `constraints.max_turns`
+  in a case. Both silently fell back to the eval defaults.
+  `cases.defaults.timeout_seconds: -1` still disables the case deadline.
 - Warn when a selected case has no judge rule, no `expect` check and no turn
   `post_condition`. Such a case can pass without anything checking the
   agent's output, and its report read the same as a case that passed its
@@ -98,6 +127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `output_contains`, `exit_code` and `files_exist` checked only the output and
   could pass with a failed exit and a missing file. Separate success items
   must all pass. Each matching failure item independently fails the case.
+- Reject YAML `.nan` as a judge pass threshold during validation. No pass
+  rate can meet that threshold.
 - Reject a `rule_based` matcher that is present but holds no values to match.
   `output_contains: {all: []}`, `output_matches: {}`, `turn_response_contains`
   without `contains_all`/`contains_any`, and `turn_response_not_contains`
@@ -118,6 +149,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use prompt-file delivery for resumed Claude Code and Qoder turns when the
   prompt exceeds the inline limit or the target is Windows, preserving prompt
   delivery metadata and failing before execution if the file cannot be uploaded.
+- Keep the complete model ID for the `qwen_code` engine when `--model
+  provider/name` names a configured provider: the credential layer still splits
+  the prefix to select provider-scoped credentials, but now only records that a
+  legacy split happened, and the `qwen_code` adapter itself rejoins
+  `provider + "/" + name` and forwards it to `-m` and `OPENAI_MODEL`. Qwen
+  Code's own `modelProviders` lookup therefore still matches the registered id
+  (for example `zcode/GLM-5.3-Flash`) instead of receiving a bare name and
+  falling back to `OPENAI_API_KEY`. A model ID written without a prefix is
+  passed through unchanged, `opencode` keeps such IDs opaque as before, and a
+  model replaced wholesale by a provider env or credential file clears the
+  flag, so the replacement is forwarded as written. The applied model reported
+  for the run is the value the adapter materializes, so the report, `-m` and
+  `OPENAI_MODEL` cannot disagree.
 - Validate the eval-level `mcp.servers` list the way case-level servers are
   validated. An empty or duplicated server name and a missing or misspelled
   `mode` (such as `mock`) passed `validate`. Without case overrides, duplicate
@@ -127,6 +171,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when it exposes `Exists` and `ReadFile` accessors. Docker and OpenSandbox
   cases now grade the actual sandbox workspace instead of host paths, while
   path confinement prevents these checks from escaping the workspace.
+- Include gate and turn failure details in JUnit output when grading data is
+  absent. Omit skipped assertions from the list of failed assertions.
 - Exclude the framework's prompt file from workspace diffs when an engine
   receives its prompt through a file. Other files in the same directory
   remain visible to the judge.
@@ -136,20 +182,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values now always override the runtime configuration, which overrides the
   process environment, whatever case each one uses. Unix hosts keep
   case-sensitive names.
+- Use the shell exit status in GitHub Action outputs when a signal stops the CLI.
 - Count Codex input tokens once. Codex reports cached tokens as part of
   `input_tokens`, and skill-up added them again, so a run with a high cache
   hit rate showed close to twice its real input. Codex `input_tokens` in
   results and reports now match what Codex reports. Earlier versions
   overcounted runs with cache hits, so a stored baseline from them can hide a
   later increase in `compare`.
+- Check every requested offline report format before writing any output files.
 - Count primary cases consistently in Markdown and CLI summaries for benchmark
   runs, without counting baseline rows as extra cases or discarding their details.
 - Validate `cases.parallelism` and `cases.retry_policy.retry_on`.
   `parallelism` outside the documented range of 1 to 256 passed `validate`,
   and so did a misspelled retry reason such as `timeouts`, which never
   matched. `run --parallelism` still replaces an out-of-range file value.
+- Show the opening turn in `list-cases` for multi-turn cases and keep multiline
+  prompt previews on a single row. A simulated opening turn is labelled.
 - Reject malformed `--include-case-name` and `--exclude-case-name` glob patterns
   before loading cases, including in auto mode, instead of silently ignoring them.
+- Reject duplicate selected IDs in Anthropic `evals.json` before import writes
+  any files or auto mode runs the cases. Duplicate IDs mapped to the same case.
 - Keep case files and case outputs inside their directories. A case `id`,
   written in the case file or taken from its file name, must be a single safe
   path segment: ASCII letters, digits, `_` and `-`, starting with a letter or
@@ -167,6 +219,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `collect_artifacts` stay under `outputs/workspace/` whatever names the
   workspace listing returns, and a downloaded artifact that is not a regular
   file is skipped with a warning (#441).
+
+### Upgrade notes and known limitations
+
+- **Stricter validation:** run `skill-up validate` on existing suites before
+  upgrading. Case IDs must be safe ASCII path segments of at most 64 characters,
+  starting with a letter or digit and containing only letters, digits, `_`
+  and `-`. Case file references must remain inside the Skill directory.
+  Correct empty or multi-matcher rules, invalid MCP server declarations,
+  out-of-range parallelism, unknown retry reasons and NaN pass thresholds;
+  these now fail validation instead of being silently accepted.
+- **Codex sandbox:** resumed turns now honor the same sandbox setting as the
+  first turn. Suites that relied on the unintended sandbox bypass may need
+  adjustment; `engine.kwargs.bypass_sandbox` remains an explicit opt-in.
+- **Token comparisons:** Codex input token totals no longer double-count cached
+  tokens. Regenerate baselines before using token-growth gates across this
+  upgrade, since older results overstate input usage.
+- **Named metrics:** collection currently supports local script judges only.
+  Agent-judge numeric output, sandboxed collection, HTML/Markdown rendering,
+  per-metric comparisons and benchmark statistics are not included. The JSONL
+  evaluation-event schema and Anthropic `grading.json` shape are unchanged.
+- **Temporary agent homes:** isolation is opt-in and currently requires local
+  Claude Code or Codex with explicit API credentials, not personal-login-only
+  authentication. Automatically created workspaces now sit inside a per-run
+  directory; explicit `--workspace` paths are unchanged.
+- **GitHub Action availability:** the official Action's pinned runner image
+  includes the Claude Code security update but still bundles skill-up `0.7.0`.
+  Its `skill-up-version` input does not override the preinstalled binary. Using
+  these CLI features in the Action requires a separately updated or custom image.
 
 ## [0.16.0] - 2026-11-17
 
@@ -219,20 +299,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   silently skipped by the runner, which still printed that the reports were
   saved, so a typo produced no report at all. The runner now also returns an
   error if an unsupported format reaches it without going through validation.
-
-- Keep the complete model ID for the `qwen_code` engine when `--model
-  provider/name` names a configured provider: the credential layer still splits
-  the prefix to select provider-scoped credentials, but now only records that a
-  legacy split happened, and the `qwen_code` adapter itself rejoins
-  `provider + "/" + name` and forwards it to `-m` and `OPENAI_MODEL`. Qwen
-  Code's own `modelProviders` lookup therefore still matches the registered id
-  (for example `zcode/GLM-5.3-Flash`) instead of receiving a bare name and
-  falling back to `OPENAI_API_KEY`. A model ID written without a prefix is
-  passed through unchanged, `opencode` keeps such IDs opaque as before, and a
-  model replaced wholesale by a provider env or credential file clears the
-  flag, so the replacement is forwarded as written. The applied model reported
-  for the run is the value the adapter materializes, so the report, `-m` and
-  `OPENAI_MODEL` cannot disagree.
 - Stop reporting a successful Claude Code answer as a provider rate-limit or
   authentication failure when its text mentions phrases such as "rate limit" or
   "authentication error". Answer text is scanned for these failures only when
@@ -1133,7 +1199,8 @@ The `v0.5.0` release tag is available at
   project and delivers the end-to-end capability to declare eval environments,
   run cases and emit structured reports as described in [README.md](README.md).
 
-[Unreleased]: https://github.com/alibaba/skill-up/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/alibaba/skill-up/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/alibaba/skill-up/releases/tag/v0.17.0
 [0.16.0]: https://github.com/alibaba/skill-up/releases/tag/v0.16.0
 [0.15.0]: https://github.com/alibaba/skill-up/releases/tag/v0.15.0
 [0.14.0]: https://github.com/alibaba/skill-up/releases/tag/v0.14.0

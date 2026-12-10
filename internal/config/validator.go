@@ -178,6 +178,7 @@ func (v *Validator) ValidateCaseConfig(cfg *CaseConfig) error {
 	errs = append(errs, validateExpect("expect", cfg.Expect)...)
 
 	errs = append(errs, validateCaseMCP(cfg.MCP)...)
+	errs = append(errs, validateConstraintLimits(cfg.Constraints)...)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("validation errors:\n  - %s", strings.Join(errs, "\n  - "))
@@ -663,11 +664,25 @@ func validateCollectArtifacts(field string, patterns []string) []string {
 	return errs
 }
 
+// validateConstraintLimits rejects negative per-case limits, which would
+// otherwise fall back to the defaults silently. Only cases.defaults accepts a
+// negative timeout, as the opt-out from the case deadline.
+func validateConstraintLimits(c Constraints) []string {
+	var errs []string
+	if c.MaxTurns < 0 {
+		errs = append(errs, "constraints.max_turns must be non-negative; 0 uses cases.defaults.max_turns")
+	}
+	if c.TimeoutSeconds < 0 {
+		errs = append(errs, "constraints.timeout_seconds must be non-negative; 0 uses cases.defaults.timeout_seconds, and cases.defaults.timeout_seconds: -1 disables the deadline")
+	}
+	return errs
+}
+
 func validatePassThreshold(threshold *float64) []string {
 	if threshold == nil {
 		return nil
 	}
-	if *threshold < 0.0 || *threshold > 1.0 {
+	if math.IsNaN(*threshold) || *threshold < 0.0 || *threshold > 1.0 {
 		return []string{"judge.pass_threshold must be between 0.0 and 1.0"}
 	}
 	return nil

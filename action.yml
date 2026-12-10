@@ -70,8 +70,8 @@ outputs:
 # NOTE: Docker container actions run on Linux runners only.
 runs:
   using: docker
-  # skill-up 0.7.0 / QoderCLI 1.1.41; QoderCLI self-eval passed in run 35971524657.
-  image: docker://ghcr.io/alibaba/skill-up-runner@sha256:9c8b81434c655ccf58d43926e6e1cb955fe3548157f18e3cbb9b30962b396d62
+  # skill-up 0.7.0 / Claude Code 2.1.251 / QoderCLI 1.1.41; built in run 47791472932.
+  image: docker://ghcr.io/alibaba/skill-up-runner@sha256:bdd8a62673ce25abd759bb300c477aaa946d36b76b72359cb123b92bb0dfd603
   args:
     - --engine
     - ${{ inputs.engine }}
