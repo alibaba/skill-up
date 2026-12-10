@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
   rounding.
 
+- `skill-up debug judge` now applies a script judge's `timeout_seconds`. The
+  debug command dropped it, so a script that ran past its deadline still
+  passed.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
