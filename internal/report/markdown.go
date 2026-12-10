@@ -260,6 +260,26 @@ func markdownDuration(ms int64) string {
 	return fmt.Sprintf("%.1fs", float64(ms)/1000.0)
 }
 
+// markdownCodeSpanEnd returns the end of a span delimited by equal-sized runs.
+func markdownCodeSpanEnd(s string, width int) int {
+	if width == 0 {
+		return 0
+	}
+	for end := width; end < len(s); {
+		i := strings.IndexByte(s[end:], '`')
+		if i < 0 {
+			break
+		}
+		i += end
+		n := len(s[i:]) - len(strings.TrimLeft(s[i:], "`"))
+		end = i + n
+		if n == width {
+			return end
+		}
+	}
+	return 0
+}
+
 func markdownTableCell(s string) string {
 	s = markdownText(s)
 	s = strings.ReplaceAll(s, "|", `\|`)
@@ -267,6 +287,51 @@ func markdownTableCell(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// markdownBenchmarkCell keeps s inside one GFM table cell and changes nothing
+// else: inline Markdown, links and HTML render as they would unescaped. Only
+// pipes are escaped. Outside code spans, the backslashes before a pipe are
+// doubled so a regex such as `a\|b` still shows its backslash; inside a code
+// span, the table's own escape is enough because the renderer removes it
+// before the span is read. GitHub and goldmark render both forms the same way.
+func markdownBenchmarkCell(s string) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		switch c := s[i]; c {
+		case '`':
+			width := len(s[i:]) - len(strings.TrimLeft(s[i:], "`"))
+			end := markdownCodeSpanEnd(s[i:], width)
+			if end == 0 {
+				end = width
+			}
+			b.WriteString(strings.ReplaceAll(s[i:i+end], "|", `\|`))
+			i += end
+		case '\\':
+			run := len(s[i:]) - len(strings.TrimLeft(s[i:], `\`))
+			if i+run < len(s) && s[i+run] == '|' {
+				b.WriteString(strings.Repeat(`\`, 2*run) + `\|`)
+				i += run + 1
+				continue
+			}
+			// A backslash pair is one escape, so an escaped backtick is
+			// copied with it and never opens a code span.
+			b.WriteString(s[i : i+run])
+			i += run
+			if run%2 == 1 && i < len(s) {
+				b.WriteByte(s[i])
+				i++
+			}
+		case '|':
+			b.WriteString(`\|`)
+			i++
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
 }
 
 func markdownText(s string) string {

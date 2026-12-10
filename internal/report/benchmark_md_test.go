@@ -2,11 +2,88 @@ package report
 
 import (
 	"bytes"
+	"html"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
+
+// renderBenchmarkRows renders benchmark.md with GFM and returns the visible
+// text of each body cell, so tests check what a reader sees, not the source.
+func renderBenchmarkRows(t *testing.T, expectations ...AnthropicExpectation) [][]string {
+	t.Helper()
+	var output, rendered bytes.Buffer
+	bm := &AnthropicBenchmark{Runs: []BenchmarkRun{{Expectations: expectations}}}
+	if err := WriteBenchmarkMarkdown(&output, bm); err != nil {
+		t.Fatal(err)
+	}
+	if err := goldmark.New(goldmark.WithExtensions(extension.GFM)).Convert(output.Bytes(), &rendered); err != nil {
+		t.Fatal(err)
+	}
+	body := rendered.String()
+	body = body[strings.LastIndex(body, "<tbody>"):strings.LastIndex(body, "</tbody>")]
+	var rows [][]string
+	for _, row := range strings.Split(body, "<tr>")[1:] {
+		var cells []string
+		for _, cell := range strings.Split(row, "<td>")[1:] {
+			cell, _, _ = strings.Cut(cell, "</td>")
+			cells = append(cells, html.UnescapeString(htmlTag.ReplaceAllString(cell, "")))
+		}
+		rows = append(rows, cells)
+	}
+	t.Logf("markdown:\n%s", output.String())
+	return rows
+}
+
+var htmlTag = regexp.MustCompile(`<[^>]*>`)
+
+func renderBenchmarkHTML(t *testing.T, text string) string {
+	t.Helper()
+	var output, rendered bytes.Buffer
+	bm := &AnthropicBenchmark{Runs: []BenchmarkRun{{Expectations: []AnthropicExpectation{{Text: text, Passed: true}}}}}
+	if err := WriteBenchmarkMarkdown(&output, bm); err != nil {
+		t.Fatal(err)
+	}
+	if err := goldmark.New(goldmark.WithExtensions(extension.GFM)).Convert(output.Bytes(), &rendered); err != nil {
+		t.Fatal(err)
+	}
+	return rendered.String()
+}
+
+func TestBenchmarkMarkdownCellsShowTheirTextInThreeCells(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, text, evidence   string
+		wantText, wantEvidence string
+	}{
+		{"pipes and newlines", "read | write", "first line\nsecond | part", "read | write", "first line second | part"},
+		{"regex escaped pipe", `output matches count \| wc`, `C:\tmp and a\\|b`, `output matches count \| wc`, `C:\tmp and a\\|b`},
+		{"code span with backslash and pipe", "check `C:\\tmp\\|tail`", "saw ``x`y\\|z``", `check C:\tmp\|tail`, "saw x`y\\|z"},
+		{"code span with HTML characters", "runs `make 2>&1 | tee out`", "`<b>&amp;</b>`", "runs make 2>&1 | tee out", "<b>&amp;</b>"},
+		{"existing Markdown escapes", `\*literal asterisks*`, "a \\_b\\_ \\`not code`", "*literal asterisks*", "a _b_ `not code`"},
+		{"empty evidence", "-", "", "-", ""},
+		{"links", `see [guide](docs.md "setup steps")`, "[notes](<setup notes.md>) [log](a`b) `make 2>&1`", "see guide", "notes log make 2>&1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rows := renderBenchmarkRows(t, AnthropicExpectation{Text: tt.text, Passed: true, Evidence: tt.evidence})
+			want := []string{tt.wantText, "✅", tt.wantEvidence}
+			if len(rows) != 1 || !slices.Equal(rows[0], want) {
+				t.Fatalf("rendered rows = %q, want one row %q", rows, want)
+			}
+			if raw := tt.text + tt.evidence; strings.Contains(raw, "](") && !strings.Contains(renderBenchmarkHTML(t, raw), `href="`) {
+				t.Fatalf("link in %q no longer renders as a link", raw)
+			}
+		})
+	}
+}
 
 func TestWriteBenchmarkMarkdown_WithBaseline(t *testing.T) {
 	bm := &AnthropicBenchmark{
