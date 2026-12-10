@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
   rounding.
 
+- Use the sole unnamed regex group for a multi-turn capture when another named
+  group precedes it and no group is named `value`.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security

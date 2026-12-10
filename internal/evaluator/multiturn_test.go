@@ -244,6 +244,12 @@ func TestCaptureVariables(t *testing.T) {
 			want:     map[string]string{"id": "42"},
 		},
 		{
+			name:     "unnamed_group_after_named_group",
+			rules:    []config.CaptureRule{{Variable: "id", Pattern: `(?P<prefix>order)-([0-9]+)`}},
+			response: "order-742",
+			want:     map[string]string{"id": "742"},
+		},
+		{
 			name:     "first_capture_group",
 			rules:    []config.CaptureRule{{Variable: "version", Pattern: `v(\d+\.\d+\.\d+)`}},
 			response: "Version is v1.2.3",
