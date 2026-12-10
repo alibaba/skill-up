@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
+- Show the recorded reason for a skipped case in the HTML report's grading details.
+
 - `skill-up init` now rejects positional arguments. `skill-up init team.yaml`
   used to ignore the file name and write the default template; the source
   file is selected with `--config`.
