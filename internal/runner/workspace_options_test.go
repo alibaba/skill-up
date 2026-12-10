@@ -437,23 +437,8 @@ func TestRunner_Evaluate_ReusedOutputDirInvalidatesStaleStabilityArtifact(t *tes
 	origNewEvaluator := newEvaluator
 	t.Cleanup(func() { newEvaluator = origNewEvaluator })
 
-	newEvaluator = func(opts evaluator.EvalOptions) evaluator.Evaluator {
-		return evaluatorStub{
-			evaluateAll: func(_ context.Context, cases []*config.CaseConfig) ([]evaluator.EvalResult, error) {
-				results := make([]evaluator.EvalResult, 0, len(cases))
-				for _, c := range cases {
-					results = append(results, evaluator.EvalResult{
-						CaseID:        c.ID,
-						CaseName:      c.Title,
-						Status:        judge.StatusPass,
-						Configuration: "with_skill",
-						SessionResult: &agent.SessionResult{FinalMessage: "ok", ExitCode: 0},
-						Grading:       &judge.Result{Status: judge.StatusPass},
-					})
-				}
-				return results, nil
-			},
-		}
+	newEvaluator = func(evaluator.EvalOptions) evaluator.Evaluator {
+		return passAllEvaluatorStub()
 	}
 
 	workspaceRoot := filepath.Join(evalDir, "workspace")
@@ -500,23 +485,8 @@ func TestRunner_Evaluate_ReusedOutputDirLeavesStabilityDirectoryUntouched(t *tes
 	origNewEvaluator := newEvaluator
 	t.Cleanup(func() { newEvaluator = origNewEvaluator })
 
-	newEvaluator = func(opts evaluator.EvalOptions) evaluator.Evaluator {
-		return evaluatorStub{
-			evaluateAll: func(_ context.Context, cases []*config.CaseConfig) ([]evaluator.EvalResult, error) {
-				results := make([]evaluator.EvalResult, 0, len(cases))
-				for _, c := range cases {
-					results = append(results, evaluator.EvalResult{
-						CaseID:        c.ID,
-						CaseName:      c.Title,
-						Status:        judge.StatusPass,
-						Configuration: "with_skill",
-						SessionResult: &agent.SessionResult{FinalMessage: "ok", ExitCode: 0},
-						Grading:       &judge.Result{Status: judge.StatusPass},
-					})
-				}
-				return results, nil
-			},
-		}
+	newEvaluator = func(evaluator.EvalOptions) evaluator.Evaluator {
+		return passAllEvaluatorStub()
 	}
 
 	workspaceRoot := filepath.Join(evalDir, "workspace")
@@ -742,6 +712,27 @@ func TestRunner_Evaluate_AutoIncrementsIteration(t *testing.T) {
 
 type evaluatorStub struct {
 	evaluateAll func(context.Context, []*config.CaseConfig) ([]evaluator.EvalResult, error)
+}
+
+// passAllEvaluatorStub returns an evaluatorStub that reports every case as
+// passed with a successful session result.
+func passAllEvaluatorStub() evaluatorStub {
+	return evaluatorStub{
+		evaluateAll: func(_ context.Context, cases []*config.CaseConfig) ([]evaluator.EvalResult, error) {
+			results := make([]evaluator.EvalResult, 0, len(cases))
+			for _, c := range cases {
+				results = append(results, evaluator.EvalResult{
+					CaseID:        c.ID,
+					CaseName:      c.Title,
+					Status:        judge.StatusPass,
+					Configuration: "with_skill",
+					SessionResult: &agent.SessionResult{FinalMessage: "ok", ExitCode: 0},
+					Grading:       &judge.Result{Status: judge.StatusPass},
+				})
+			}
+			return results, nil
+		},
+	}
 }
 
 func (s evaluatorStub) EvaluateAll(ctx context.Context, cases []*config.CaseConfig) ([]evaluator.EvalResult, error) {
