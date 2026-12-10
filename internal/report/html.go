@@ -177,6 +177,7 @@ type embeddedTurn struct {
 }
 
 type embeddedGrading struct {
+	SkipReason   *string                `json:"skip_reason,omitempty"`
 	Expectations []embeddedExpectation  `json:"expectations"`
 	Summary      embeddedGradingSummary `json:"summary"`
 }
@@ -234,6 +235,7 @@ func caseResultToEmbeddedCase(cr CaseResult) embeddedCase {
 	}
 	if cr.Grading != nil {
 		eg := &embeddedGrading{
+			SkipReason:   cr.Grading.SkipReason,
 			Expectations: make([]embeddedExpectation, 0, len(cr.Grading.AssertionResults)),
 			Summary: embeddedGradingSummary{
 				Passed:   cr.Grading.Summary.Passed,
