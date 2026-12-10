@@ -17,8 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep multiline evidence and literal pipes inside their cells in the
   `benchmark.md` expectations table. Regex assertions keep a visible `\|`,
   inline code such as `` `make 2>&1` `` shows its characters as written, and
-  existing Markdown escapes such as `\*` keep working. Case titles in the
-  Markdown report get the same code-span handling.
+  existing Markdown escapes such as `\*` keep working.
 
 ## [0.17.0] - 2026-12-08
 

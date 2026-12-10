@@ -280,12 +280,21 @@ func markdownCodeSpanEnd(s string, width int) int {
 	return 0
 }
 
-// markdownTableCell renders s as one GFM table cell and keeps its inline
+func markdownTableCell(s string) string {
+	s = markdownText(s)
+	s = strings.ReplaceAll(s, "|", `\|`)
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// markdownBenchmarkCell renders s as one GFM table cell and keeps its inline
 // Markdown. Code spans are copied literally, apart from the pipe escape the
 // table needs, because HTML entities and backslash escapes do not work inside
 // them. Elsewhere existing backslash escapes are kept and HTML is escaped. A
 // backslash before a pipe stays visible, so regex assertions read as written.
-func markdownTableCell(s string) string {
+func markdownBenchmarkCell(s string) string {
 	s = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(s))
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -305,8 +314,11 @@ func markdownTableCell(s string) string {
 		case c == '|':
 			b.WriteString(`\|`)
 			i++
-		default:
+		case c == '<' || c == '>' || c == '&':
 			b.WriteString(html.EscapeString(s[i : i+1]))
+			i++
+		default:
+			b.WriteByte(c)
 			i++
 		}
 	}
@@ -321,7 +333,7 @@ func writeMarkdownEscape(b *strings.Builder, c byte) {
 	switch c {
 	case '|':
 		b.WriteString(`\\\|`)
-	case '<', '>', '&', '"', '\'':
+	case '<', '>', '&':
 		// The entity shows the same character as the escape.
 		b.WriteString(html.EscapeString(string(c)))
 	default:

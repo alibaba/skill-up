@@ -55,6 +55,7 @@ func TestBenchmarkMarkdownCellsShowTheirTextInThreeCells(t *testing.T) {
 		{"code span with HTML characters", "runs `make 2>&1 | tee out`", "`<b>&amp;</b>`", "runs make 2>&1 | tee out", "<b>&amp;</b>"},
 		{"existing Markdown escapes", `\*literal asterisks*`, `a \_b\_ \<tag>`, "*literal asterisks*", "a _b_ <tag>"},
 		{"HTML outside code", "<script>x</script> & co", "a < b", "<script>x</script> & co", "a < b"},
+		{"link with a quoted title", `see [guide](docs.md "setup steps")`, `it's "quoted"`, "see guide", `it's "quoted"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
