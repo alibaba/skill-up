@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
+- Keep multiline evidence and literal pipes inside their cells in the
+  `benchmark.md` expectations table. Regex assertions keep a visible `\|`,
+  inline code such as `` `make 2>&1` `` shows its characters as written, and
+  existing Markdown escapes such as `\*` keep working. Case titles in the
+  Markdown report get the same code-span handling.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
@@ -282,9 +288,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   existing fallback behavior; omitted, empty and null blocks inherit without
   a warning. Explicitly typed overrides and validation against an eval-level
   `judges` list are unchanged.
-- Keep multiline evidence and literal pipes inside their cells in the
-  `benchmark.md` expectations table, including the backslash-escaped pipes in
-  regex assertions. Inline code spans preserve their literal backslashes.
 - Stop writing mocked MCP servers into the user's global Codex config. The
   `codex` engine now defines each mocked server on the `codex exec` command,
   including resumed turns, with `-c mcp_servers.<name>...` overrides, instead

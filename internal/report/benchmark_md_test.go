@@ -2,8 +2,11 @@ package report
 
 import (
 	"bytes"
+	"html"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,43 +14,57 @@ import (
 	"github.com/yuin/goldmark/extension"
 )
 
-func TestBenchmarkMarkdownKeepsEvidenceInOneCell(t *testing.T) {
-	t.Parallel()
-	bm := &AnthropicBenchmark{Runs: []BenchmarkRun{{Expectations: []AnthropicExpectation{
-		{Text: "read | write", Passed: true, Evidence: "first line\nsecond | part"},
-		{Text: `output matches count \| wc`, Passed: true, Evidence: `C:\tmp`},
-	}}}}
-	var output bytes.Buffer
+// renderBenchmarkRows renders benchmark.md with GFM and returns the visible
+// text of each body cell, so tests check what a reader sees, not the source.
+func renderBenchmarkRows(t *testing.T, expectations ...AnthropicExpectation) [][]string {
+	t.Helper()
+	var output, rendered bytes.Buffer
+	bm := &AnthropicBenchmark{Runs: []BenchmarkRun{{Expectations: expectations}}}
 	if err := WriteBenchmarkMarkdown(&output, bm); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(output.String(), "| read \\| write | ✅ | first line second \\| part |") {
-		t.Fatalf("malformed expectation row in:\n%s", output.String())
+	if err := goldmark.New(goldmark.WithExtensions(extension.GFM)).Convert(output.Bytes(), &rendered); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(output.String(), `| output matches count \\\| wc | ✅ | C:\\tmp |`) {
-		t.Fatalf("backslash before a pipe was lost or split the row in:\n%s", output.String())
+	body := rendered.String()
+	body = body[strings.LastIndex(body, "<tbody>"):strings.LastIndex(body, "</tbody>")]
+	var rows [][]string
+	for _, row := range strings.Split(body, "<tr>")[1:] {
+		var cells []string
+		for _, cell := range strings.Split(row, "<td>")[1:] {
+			cell, _, _ = strings.Cut(cell, "</td>")
+			cells = append(cells, html.UnescapeString(htmlTag.ReplaceAllString(cell, "")))
+		}
+		rows = append(rows, cells)
 	}
+	t.Logf("markdown:\n%s", output.String())
+	return rows
 }
 
-func TestBenchmarkMarkdownRendersInlineCodeInThreeCells(t *testing.T) {
+var htmlTag = regexp.MustCompile(`<[^>]*>`)
+
+func TestBenchmarkMarkdownCellsShowTheirTextInThreeCells(t *testing.T) {
 	t.Parallel()
-	bm := &AnthropicBenchmark{Runs: []BenchmarkRun{{Expectations: []AnthropicExpectation{{
-		Text:     "check `C:\\tmp\\|tail`",
-		Passed:   true,
-		Evidence: "saw ``x`y\\|z``",
-	}}}}}
-	var output, rendered bytes.Buffer
-	if err := WriteBenchmarkMarkdown(&output, bm); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name, text, evidence   string
+		wantText, wantEvidence string
+	}{
+		{"pipes and newlines", "read | write", "first line\nsecond | part", "read | write", "first line second | part"},
+		{"regex escaped pipe", `output matches count \| wc`, `C:\tmp`, `output matches count \| wc`, `C:\tmp`},
+		{"code span with backslash and pipe", "check `C:\\tmp\\|tail`", "saw ``x`y\\|z``", `check C:\tmp\|tail`, "saw x`y\\|z"},
+		{"code span with HTML characters", "runs `make 2>&1 | tee out`", "`<b>&amp;</b>`", "runs make 2>&1 | tee out", "<b>&amp;</b>"},
+		{"existing Markdown escapes", `\*literal asterisks*`, `a \_b\_ \<tag>`, "*literal asterisks*", "a _b_ <tag>"},
+		{"HTML outside code", "<script>x</script> & co", "a < b", "<script>x</script> & co", "a < b"},
 	}
-	md := goldmark.New(goldmark.WithExtensions(extension.GFM))
-	if err := md.Convert(output.Bytes(), &rendered); err != nil {
-		t.Fatal(err)
-	}
-	const row = "<tr>\n<td>check <code>C:\\tmp\\|tail</code></td>\n<td>✅</td>\n" +
-		"<td>saw <code>x`y\\|z</code></td>\n</tr>"
-	if !strings.Contains(rendered.String(), row) {
-		t.Fatalf("expected a three-cell row with literal code contents, got:\n%s", rendered.String())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rows := renderBenchmarkRows(t, AnthropicExpectation{Text: tt.text, Passed: true, Evidence: tt.evidence})
+			want := []string{tt.wantText, "✅", tt.wantEvidence}
+			if len(rows) != 1 || !slices.Equal(rows[0], want) {
+				t.Fatalf("rendered rows = %q, want one row %q", rows, want)
+			}
+		})
 	}
 }
 

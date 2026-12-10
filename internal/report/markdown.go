@@ -280,45 +280,59 @@ func markdownCodeSpanEnd(s string, width int) int {
 	return 0
 }
 
-func writeMarkdownTableText(w *strings.Builder, s string) {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	w.WriteString(strings.ReplaceAll(s, "|", `\|`))
-}
-
+// markdownTableCell renders s as one GFM table cell and keeps its inline
+// Markdown. Code spans are copied literally, apart from the pipe escape the
+// table needs, because HTML entities and backslash escapes do not work inside
+// them. Elsewhere existing backslash escapes are kept and HTML is escaped. A
+// backslash before a pipe stays visible, so regex assertions read as written.
 func markdownTableCell(s string) string {
-	s = markdownText(s)
-	// Preserve inline Markdown. Backslashes inside a code span are already
-	// literal; only the pipe needs the table escape there.
-	var escaped strings.Builder
-	for {
-		i := strings.IndexByte(s, '`')
-		if i < 0 {
-			writeMarkdownTableText(&escaped, s)
-			break
+	s = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(s))
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '\\' && i+1 < len(s) && isMarkdownEscapable(s[i+1]):
+			writeMarkdownEscape(&b, s[i+1])
+			i += 2
+		case c == '`':
+			width := len(s[i:]) - len(strings.TrimLeft(s[i:], "`"))
+			end := markdownCodeSpanEnd(s[i:], width)
+			if end == 0 {
+				end = width
+			}
+			b.WriteString(strings.ReplaceAll(s[i:i+end], "|", `\|`))
+			i += end
+		case c == '|':
+			b.WriteString(`\|`)
+			i++
+		default:
+			b.WriteString(html.EscapeString(s[i : i+1]))
+			i++
 		}
-		// An odd trailing backslash escapes the first backtick in the run.
-		text, ticks := s[:i], s[i:]
-		if (len(text)-len(strings.TrimRight(text, `\`)))%2 != 0 {
-			writeMarkdownTableText(&escaped, text[:len(text)-1])
-			escaped.WriteString(`\` + "`")
-			ticks = ticks[1:]
-		} else {
-			writeMarkdownTableText(&escaped, text)
-		}
-		width := len(ticks) - len(strings.TrimLeft(ticks, "`"))
-		if end := markdownCodeSpanEnd(ticks, width); end > 0 {
-			escaped.WriteString(strings.ReplaceAll(ticks[:end], "|", `\|`))
-			s = ticks[end:]
-			continue
-		}
-		escaped.WriteString(ticks[:width])
-		s = ticks[width:]
 	}
-	s = escaped.String()
-	if s == "" {
+	if b.Len() == 0 {
 		return "-"
 	}
-	return s
+	return b.String()
+}
+
+// writeMarkdownEscape writes an escaped ASCII punctuation character.
+func writeMarkdownEscape(b *strings.Builder, c byte) {
+	switch c {
+	case '|':
+		b.WriteString(`\\\|`)
+	case '<', '>', '&', '"', '\'':
+		// The entity shows the same character as the escape.
+		b.WriteString(html.EscapeString(string(c)))
+	default:
+		b.WriteByte('\\')
+		b.WriteByte(c)
+	}
+}
+
+// isMarkdownEscapable reports whether a backslash before c is a Markdown escape.
+func isMarkdownEscapable(c byte) bool {
+	return c < 0x80 && strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", c) >= 0
 }
 
 func markdownText(s string) string {
