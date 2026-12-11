@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Use the sole unnamed regex group for a multi-turn capture when another named
+  group precedes it and no group is named `value`.
+
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
