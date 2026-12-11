@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
+- Reject empty Anthropic imports before creating output directories or replacing `eval.yaml`.
+
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
 - `skill-up compare --max-token-increase-percent` no longer fails a token
@@ -19,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
   rounding.
 
-- Reject empty Anthropic imports before creating output directories or replacing `eval.yaml`.
+- `skill-up init` now rejects positional arguments. `skill-up init team.yaml`
+  used to ignore the file name and write the default template; the source
+  file is selected with `--config`.
 
 ## [0.17.0] - 2026-12-08
 
