@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
+- Reject empty Anthropic imports before creating output directories or replacing `eval.yaml`.
+
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
 - `skill-up compare --max-token-increase-percent` no longer fails a token

@@ -342,6 +342,31 @@ func makeEvalsJSON(t *testing.T, skillName string, ids []int) string {
 	return string(data)
 }
 
+func TestImportCmdRejectsEmptyEvalsBeforeWriting(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeSkillFile(t, root, "SKILL.md", "# Example")
+	writeSkillFile(t, root, "evals/evals.json", makeEvalsJSON(t, "example", nil))
+	const original = "cases:\n  files: [evals/existing.yaml]\n"
+	writeSkillFile(t, root, "evals/eval.yaml", original)
+	evalsDir := filepath.Join(root, "evals")
+	cmd := newImportCmd()
+	cmd.SetArgs([]string{filepath.Join(evalsDir, "evals.json")})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "at least one eval") {
+		t.Errorf("import error = %v, want at least one eval", err)
+	}
+	got, err := os.ReadFile(filepath.Join(evalsDir, "eval.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != original {
+		t.Error("empty import changed eval.yaml")
+	}
+	if _, err := os.Stat(filepath.Join(evalsDir, "cases")); !os.IsNotExist(err) {
+		t.Errorf("cases directory after empty import: stat error = %v, want not found", err)
+	}
+}
+
 func TestImportCmdRejectsDuplicateIDsBeforeWriting(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
