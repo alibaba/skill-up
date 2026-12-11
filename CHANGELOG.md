@@ -7,10 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Changed
 
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
   run already did. It used to print the plan and exit 0.
+
+### Fixed
 
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
