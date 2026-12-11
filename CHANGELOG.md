@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
   rounding.
 
+- Show `prompt changed` in text comparisons when a shared case's recorded
+  prompts differ, even if its pass/fail status stayed the same.
+
 - `skill-up init` now rejects positional arguments. `skill-up init team.yaml`
   used to ignore the file name and write the default template; the source
   file is selected with `--config`.
