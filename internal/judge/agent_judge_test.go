@@ -214,6 +214,23 @@ func TestAgentJudge_RecoveryLogsWarning(t *testing.T) {
 	}
 }
 
+func TestAgentJudge_RecoveryOmitsAgentErrorText(t *testing.T) {
+	for _, label := range []string{"agent call", "correction call"} {
+		t.Run(label, func(t *testing.T) {
+			j := &AgentJudge{TimeoutSeconds: 17}
+			session := &agent.SessionResult{FinalMessage: "available"}
+			logs := captureLogOutput(t, func() {
+				_, err := j.agentCallError(context.Background(), errors.New("private-agent-detail"), session, nil, label, true)
+				assertNoError(t, err)
+			})
+			if strings.Contains(logs, "private-agent-detail") || !strings.Contains(logs, "judge.timeout_seconds=17") ||
+				!strings.Contains(logs, "reason="+agentJudgeRecoveryReason(label)) {
+				t.Fatalf("unexpected recovery warning: %q", logs)
+			}
+		})
+	}
+}
+
 func TestAgentJudge_CanceledSessionDoesNotRecover(t *testing.T) {
 	output := buildMockAgentOutput([]CriterionResult{
 		testCriterionResult(0, true, "yes"),
