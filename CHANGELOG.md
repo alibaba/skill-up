@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
+  run already did. It used to print the plan and exit 0.
+
 ### Fixed
 
 - Use the sole unnamed regex group for a multi-turn capture when another named
