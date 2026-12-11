@@ -233,6 +233,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `collect_artifacts` stay under `outputs/workspace/` whatever names the
   workspace listing returns, and a downloaded artifact that is not a regular
   file is skipped with a warning (#441).
+- Install skills into workspaces whose path cannot be resolved by
+  `filepath.EvalSymlinks`, such as a workspace under a Windows NTFS directory
+  junction. The runtime target is now classified against the lexical workspace
+  root, the same bound the custom engine uses, instead of failing with
+  "resolve runtime workspace: The system cannot find the path specified.".
 
 ### Upgrade notes and known limitations
 
