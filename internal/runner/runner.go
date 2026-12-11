@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -123,6 +124,9 @@ func (r *Runner) setupWorkspace(ctx context.Context, outputDir, skillName string
 
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if err := report.RemoveStability(outputDir); err != nil {
+		return fmt.Errorf("failed to invalidate stale stability summary: %w", err)
 	}
 	if err := os.RemoveAll(ws.IterationDir()); err != nil {
 		return fmt.Errorf("failed to clean iteration workspace: %w", err)
@@ -272,7 +276,11 @@ func (r *Runner) EvaluatePlan(ctx context.Context, plan ExecutionPlan, ag agent.
 		}
 	}
 	if runCount > 1 {
-		printIterationStabilitySummary(allResults)
+		summaries := buildIterationStabilitySummaries(allResults)
+		printIterationStabilitySummary(summaries)
+		if err := writeStabilityArtifact(plan.WorkspaceDir, plan.ReportName, runCount, summaries); err != nil {
+			logging.WarnContextf(ctx, "Runner: failed to write stability.json: %v", err)
+		}
 	}
 	return allResults, nil
 }
@@ -361,8 +369,7 @@ type stabilityCaseSummary struct {
 	counts map[string]int
 }
 
-func printIterationStabilitySummary(results []evaluator.EvalResult) {
-	summaries := buildIterationStabilitySummaries(results)
+func printIterationStabilitySummary(summaries []stabilityCaseSummary) {
 	if len(summaries) == 0 {
 		return
 	}
@@ -372,6 +379,30 @@ func printIterationStabilitySummary(results []evaluator.EvalResult) {
 	for _, summary := range summaries {
 		ui.Status("", "  "+formatIterationStabilitySummary(summary))
 	}
+}
+
+// writeStabilityArtifact persists the per-case k/n counts next to the
+// iteration directories, so a later compare run can read them from disk
+// instead of re-deriving them from a terminal summary.
+func writeStabilityArtifact(rootDir, skillName string, iterations int, summaries []stabilityCaseSummary) error {
+	cases := make([]report.StabilityCase, 0, len(summaries))
+	for _, summary := range summaries {
+		statusCounts := make(map[string]int, len(summary.counts))
+		maps.Copy(statusCounts, summary.counts)
+		cases = append(cases, report.StabilityCase{
+			CaseID:       summary.caseID,
+			Passes:       summary.counts[string(judge.StatusPass)],
+			Trials:       summary.trials,
+			StatusCounts: statusCounts,
+		})
+	}
+
+	return report.WriteStability(rootDir, &report.StabilitySummary{
+		SchemaVersion: report.StabilitySchemaVersion,
+		SkillName:     skillName,
+		Iterations:    iterations,
+		Cases:         cases,
+	})
 }
 
 func buildIterationStabilitySummaries(results []evaluator.EvalResult) []stabilityCaseSummary {

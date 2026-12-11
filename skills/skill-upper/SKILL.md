@@ -310,7 +310,9 @@ skill-up run <skill-root>/evals/eval.yaml
 Exit `0` = all passed; `1` = failure or error — suitable for CI. When
 an explicit positive `--iteration N` runs more than one sample, inspect the
 terminal's simple current-command summary for lines like
-`case_a: 3 trials, 2 PASS, 1 FAIL -> flaky`.
+`case_a: 3 trials, 2 PASS, 1 FAIL -> flaky`. The same per-case counts are
+also written to `stability.json` in the workspace root, next to the
+`iteration-N/` directories.
 
 ### Step 7: Interpret the report
 
@@ -318,6 +320,8 @@ Artifacts under `<skill-root>/<skill-name>-workspace/iteration-N/`:
 
 - `result.json`, `benchmark.json`, optional `report.html`
 - `<case-id>/with_skill/grading.json`, `outputs/`
+- `stability.json` in the workspace root (only when `--iteration N` ran more
+  than one sample): per-case PASS counts across that command's samples
 
 Summarize: pass rate and timing; for failures, case id, assertion `text`, and `evidence`; benchmark deltas if enabled; offer HTML path or `skill-up report result.json --format html`.
 For simulated cases, inspect each turn's `source` and any `stop_reason` alongside the transcript. Hitting `max_turns` is an execution error; a simulator stop does not itself mean PASS, because the configured judge still grades the result.
