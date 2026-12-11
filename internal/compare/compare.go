@@ -195,8 +195,8 @@ func metadataDiff(oldInput, newInput report.Input) MetadataDiff {
 		SchemaVersion:          fieldDiff(oldInput.SchemaVersion, newInput.SchemaVersion),
 		EngineName:             fieldDiff(oldInput.EngineName, newInput.EngineName),
 		ModelName:              fieldDiff(oldInput.ModelName, newInput.ModelName),
-		StartTime:              fieldDiff(oldInput.StartTime, newInput.StartTime),
-		EndTime:                fieldDiff(oldInput.EndTime, newInput.EndTime),
+		StartTime:              timeDiff(oldInput.StartTime, newInput.StartTime),
+		EndTime:                timeDiff(oldInput.EndTime, newInput.EndTime),
 	}
 }
 
@@ -209,6 +209,12 @@ func configurationText(configuration *report.AgentConfiguration) string {
 		return ""
 	}
 	return string(data)
+}
+
+// timeDiff compares instants. == on time.Time also compares the Location
+// pointer, which can differ between two parses of the same timestamp.
+func timeDiff(oldValue, newValue time.Time) FieldDiff[time.Time] {
+	return FieldDiff[time.Time]{Old: oldValue, New: newValue, Changed: !oldValue.Equal(newValue)}
 }
 
 func fieldDiff[T comparable](oldValue, newValue T) FieldDiff[T] {

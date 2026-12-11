@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
+- `skill-up compare` no longer reports identical start and end times as
+  changed. Timestamps whose UTC offset is not a whole number of hours, such
+  as `+05:30` or `+05:45`, could be marked `"changed": true` even when a
+  result file was compared with itself. Timestamps are now compared as
+  instants in every output format.
+
 - `skill-up compare --max-token-increase-percent` no longer fails a token
   increase that equals the limit. Going from 100 to 107 tokens with a limit
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
