@@ -372,6 +372,45 @@ HTTP specifics:
 - Credentials must be referenced from `headers` (or `request_body`), never from `http.url` — a URL that renders `${api_key}` is rejected to keep the key out of request logs.
 - A non-2xx response is treated as an invocation error. Artifacts the agent returns under `artifacts.files[].url` are GET-downloaded (http/https only, no redirects, size/time bounded) into the report directory.
 
+**Reporting runtime measurements.** With `response_format: session_result`, the
+`SessionResult` may carry an optional `measurements` object for numbers the fixed
+fields cannot hold, such as decode speed at given context lengths or time to first
+token. Every value has a name and a unit. Both transports accept it:
+
+```json
+{
+  "exit_code": 0,
+  "final_message": "Decay sweep finished.",
+  "measurements": {
+    "schema_version": 1,
+    "provenance": {"producer": "dsh-eval-harness", "producer_version": "e90c255"},
+    "scalars": [
+      {"id": "half_speed_context", "unit": "token", "value": 67000}
+    ],
+    "series": [
+      {
+        "id": "decode_tps",
+        "unit": "tok/s",
+        "axis": {"id": "requested_context_tokens", "unit": "token"},
+        "points": [
+          {"at": 8192, "value": 178.2},
+          {"at": 131072, "value": 67.7},
+          {"at": 262144, "availability": "MISSING", "reason": "request_timed_out"}
+        ]
+      }
+    ]
+  }
+}
+```
+
+- `scalars` entries hold one value each. `series` entries hold ordered points along a declared `axis`; `at` must increase from one point to the next.
+- A value that could not be measured is reported as `"availability": "MISSING"` with a `reason` code. It is never stored as `0`.
+- skill-up validates the object and writes it to `result.json` and `report.json` as `engine_measurements`: on the case for a single-turn case, and on each turn for a multi-turn one. Whatever it rejects is listed in `engine_measurement_diagnostics`.
+- Measurements are informational. They never change PASS/FAIL, pass rates or the benchmark, and an invalid `measurements` object never fails the case.
+- JSON cannot express `NaN` or `Infinity`. A serializer that writes them as bare tokens (Python's `json.dumps` does by default) makes the whole `SessionResult` unparseable, and the case then errors. Serialize with `allow_nan=False` and report such a value as `MISSING`.
+
+The field rules, unit spellings, size limits and diagnostic codes are in the [Measurements contract](../design/custom-engine.md#measurements-contract).
+
 See `docs/design/custom-engine.md` for the full SessionInput / SessionResult schema your agent must conform to.
 
 ### MCP configuration

@@ -16,6 +16,7 @@ import (
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/customengine"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/measurement"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
 	"github.com/alibaba/skill-up/internal/runtime"
@@ -72,6 +73,14 @@ type SessionResult struct {
 	Transcript        transcript.Transcript   `json:"transcript,omitempty"`
 	Artifacts         *SessionArtifacts       `json:"artifacts,omitempty"`
 	PromptDelivery    *PromptDeliveryMetadata `json:"prompt_delivery,omitempty"`
+	// Measurements holds the runtime measurements a Custom Engine reported,
+	// after validation and masking. They are informational: nothing in grading
+	// reads them. Both measurement fields stay out of the SessionResult JSON
+	// form, so the validating parser is the only way to populate them.
+	Measurements *measurement.Set `json:"-"`
+	// MeasurementDiagnostics records every measurement object or entry that
+	// validation rejected.
+	MeasurementDiagnostics []measurement.Diagnostic `json:"-"`
 }
 
 // SessionResumer is an optional interface that agents may implement to support

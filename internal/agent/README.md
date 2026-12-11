@@ -119,6 +119,8 @@ type SessionResult struct {
     Stderr         string
     Transcript     transcript.Transcript
     Artifacts      *SessionArtifacts
+    Measurements           *measurement.Set         // Custom Engine only: validated runtime measurements, never graded
+    MeasurementDiagnostics []measurement.Diagnostic // every measurement object or entry that validation rejected
 }
 ```
 

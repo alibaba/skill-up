@@ -965,6 +965,10 @@ func buildAggregateResult(state *multiTurnState, lastResult *agent.SessionResult
 		}
 	}
 	agg := *lastResult
+	// Engine measurements belong to the turn that reported them. The copy above
+	// would otherwise present the last turn's measurements as the whole case's.
+	agg.Measurements = nil
+	agg.MeasurementDiagnostics = nil
 	agg.Transcript = state.transcript
 	agg.InputTokens = state.inputTokens
 	agg.OutputTokens = state.outputTokens
