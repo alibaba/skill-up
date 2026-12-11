@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Omit potentially sensitive agent error text from `agent_judge` recovery
+  warnings while retaining the recovery reason and timeout details.
+
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 

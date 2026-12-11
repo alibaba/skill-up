@@ -263,25 +263,16 @@ func (j *AgentJudge) agentCallError(ctx context.Context, err error, sessionResul
 	if !recoverable {
 		return nil, fmt.Errorf("agent_judge %s failed: %w", callLabel, err)
 	}
-	if callLabel == "agent call" {
-		logging.WarnContextf(
-			ctx,
-			"agent_judge recovering judge output despite agent error: %v (judge.timeout_seconds=%d, parent_ctx_expired=%t)",
-			err,
-			j.TimeoutSeconds,
-			parentErr != nil,
-		)
-	} else {
-		logging.WarnContextf(
-			ctx,
-			"agent_judge recovering output from %s despite agent error: %v (judge.timeout_seconds=%d, parent_ctx_expired=%t)",
-			callLabel,
-			err,
-			j.TimeoutSeconds,
-			parentErr != nil,
-		)
-	}
-	return &RecoveryMetadata{Recovered: true, Reason: agentJudgeRecoveryReason(callLabel)}, nil
+	// Agent errors can include credentials from rendered templates.
+	reason := agentJudgeRecoveryReason(callLabel)
+	logging.WarnContextf(
+		ctx,
+		"agent_judge recovering judge output despite agent error (reason=%s, judge.timeout_seconds=%d, parent_ctx_expired=%t)",
+		reason,
+		j.TimeoutSeconds,
+		parentErr != nil,
+	)
+	return &RecoveryMetadata{Recovered: true, Reason: reason}, nil
 }
 
 func agentJudgeRecoveryReason(callLabel string) string {
