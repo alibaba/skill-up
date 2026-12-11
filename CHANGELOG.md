@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to ignore the file name and write the default template; the source
   file is selected with `--config`.
 
+- `skill-up debug judge` now applies a script judge's `timeout_seconds`. The
+  debug command dropped it, so a script that ran past its deadline still
+  passed.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security

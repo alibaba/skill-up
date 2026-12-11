@@ -305,10 +305,14 @@ func buildJudgeFromConfig(cfg config.JudgeConfig, mockResults []judge.CriterionR
 		if cfg.ScriptPath == "" {
 			return nil, errors.New("script judge requires script_path")
 		}
-		return &judge.ScriptJudge{
+		sj := &judge.ScriptJudge{
 			ScriptPath:     cfg.ScriptPath,
 			TranscriptPath: transcriptPath,
-		}, nil
+		}
+		if cfg.TimeoutSeconds != nil {
+			sj.TimeoutSeconds = *cfg.TimeoutSeconds
+		}
+		return sj, nil
 	case "agent_judge":
 		return buildMockAgentJudge(cfg, mockResults)
 	default:
