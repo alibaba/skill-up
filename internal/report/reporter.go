@@ -175,6 +175,38 @@ type CaseTurnResult struct {
 	StopReason string `json:"stop_reason,omitempty"`
 }
 
+// RegradeAvailability reports whether a stored case result carries the replay
+// inputs a regrade needs: the normalized transcript and the exit code that
+// tool-call and exit-code rules read. A missing input means judges that need it
+// must be marked unsupported for this run rather than graded on missing data.
+type RegradeAvailability struct {
+	CaseID              string `json:"case_id"`
+	Configuration       string `json:"configuration,omitempty"`
+	TranscriptAvailable bool   `json:"transcript_available"`
+	ExitCodeAvailable   bool   `json:"exit_code_available"`
+}
+
+// RegradeAvailability reports whether this stored case result can be replayed
+// through the current judges without rerunning the agent.
+func (cr CaseResult) RegradeAvailability() RegradeAvailability {
+	return RegradeAvailability{
+		CaseID:              cr.CaseID,
+		Configuration:       cr.Configuration,
+		TranscriptAvailable: len(cr.TurnResults) > 0 || cr.Response != "",
+		ExitCodeAvailable:   cr.Execution != nil,
+	}
+}
+
+// RegradeAvailability reports replay availability for every stored case result,
+// preserving order so a regrade report can be diffed against the original run.
+func (in Input) RegradeAvailability() []RegradeAvailability {
+	out := make([]RegradeAvailability, 0, len(in.CaseResults))
+	for _, cr := range in.CaseResults {
+		out = append(out, cr.RegradeAvailability())
+	}
+	return out
+}
+
 // BenchmarkResult is the top-level structure for benchmark.json.
 type BenchmarkResult struct {
 	RunSummary BenchmarkRunSummary `json:"run_summary"`
