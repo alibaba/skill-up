@@ -79,8 +79,12 @@ func TestBenchmarkMarkdownCellsShowTheirTextInThreeCells(t *testing.T) {
 			if len(rows) != 1 || !slices.Equal(rows[0], want) {
 				t.Fatalf("rendered rows = %q, want one row %q", rows, want)
 			}
-			if raw := tt.text + tt.evidence; strings.Contains(raw, "](") && !strings.Contains(renderBenchmarkHTML(t, raw), `href="`) {
-				t.Fatalf("link in %q no longer renders as a link", raw)
+			for _, cell := range []string{tt.text, tt.evidence} {
+				if want := strings.Count(cell, "]("); want > 0 {
+					if got := strings.Count(renderBenchmarkHTML(t, cell), `href="`); got != want {
+						t.Fatalf("%q renders %d links, want %d", cell, got, want)
+					}
+				}
 			}
 		})
 	}
