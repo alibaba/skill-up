@@ -96,8 +96,8 @@ func newComparisonView(result Result) comparisonView {
 	view.Metadata = []comparisonRow{
 		metadataRow("Skill", m.SkillName), metadataRow("Schema version", m.SchemaVersion),
 		metadataRow("Engine", m.EngineName), metadataRow("Model", m.ModelName),
-		metadataRow("Start time", fieldDiff(formatTime(m.StartTime.Old), formatTime(m.StartTime.New))),
-		metadataRow("End time", fieldDiff(formatTime(m.EndTime.Old), formatTime(m.EndTime.New))),
+		metadataRow("Start time", timeTextDiff(m.StartTime)),
+		metadataRow("End time", timeTextDiff(m.EndTime)),
 		metadataRow("Requested configuration", m.RequestedConfiguration),
 		metadataRow("Applied configuration", m.AppliedConfiguration),
 		metadataRow("Observed configuration", m.ObservedConfiguration),
@@ -113,6 +113,12 @@ func promptChange(changed *bool) string {
 		return "changed"
 	}
 	return "unchanged"
+}
+
+// timeTextDiff keeps the instant comparison made by Compare, so two spellings
+// of one instant are not reported as a change.
+func timeTextDiff(diff FieldDiff[time.Time]) FieldDiff[string] {
+	return FieldDiff[string]{Old: formatTime(diff.Old), New: formatTime(diff.New), Changed: diff.Changed}
 }
 
 func formatTime(t time.Time) string {

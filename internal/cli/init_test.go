@@ -51,6 +51,26 @@ func TestInit_Print(t *testing.T) {
 	}
 }
 
+func TestInit_RejectsPositionalArgsBeforeWriting(t *testing.T) {
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	if initCmd.Args == nil {
+		t.Fatal("init accepts positional arguments it never reads")
+	}
+	cmd := newInitCmdForTest()
+	cmd.Args = initCmd.Args
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"team.yaml", "--local"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "team.yaml") {
+		t.Fatalf("init team.yaml --local error = %v, want the unexpected argument named", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, ".skill-up.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("init wrote project defaults despite the rejected argument (stat error %v)", err)
+	}
+}
+
 func TestInit_LocalWritesTemplate(t *testing.T) {
 	tmp := t.TempDir()
 	t.Chdir(tmp)
