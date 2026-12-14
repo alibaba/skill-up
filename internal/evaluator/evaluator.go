@@ -91,6 +91,10 @@ type EvalResult struct {
 	// FinalMessage/InputTokens/Turns without mirroring them in EvalResult.
 	*agent.SessionResult
 
+	// ExitCodeRecorded reports whether SessionResult.ExitCode was captured from
+	// an actual agent execution rather than left at the zero-value placeholder.
+	ExitCodeRecorded bool
+
 	// CaseID is the unique identifier of the case.
 	CaseID string
 
@@ -594,6 +598,7 @@ func (e *defaultEvaluator) executeCaseOnce(ctx context.Context, caseCfg *config.
 	agentSpan.End()
 	finalizeArtifacts(sessionResult)
 	result.SessionResult = normalizeSessionResult(sessionResult)
+	result.ExitCodeRecorded = sessionResult != nil
 	result.Version = observation.Version
 	if sessionResult != nil && sessionResult.Artifacts != nil && len(sessionResult.Artifacts.GeneratedFiles) > 0 {
 		e.ensureArtifactsInOutputDir(ctx, rt, configName, caseCfg.ID, "agent/run", agentArtifactDir, sessionResult)

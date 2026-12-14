@@ -1072,6 +1072,7 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 
 	finalizeArtifacts(aggregateSession)
 	result.SessionResult = normalizeSessionResult(aggregateSession)
+	result.ExitCodeRecorded = aggregateSession != nil && multiTurnExitCodeRecorded(turnResults)
 
 	// Collect glob artifacts unconditionally.
 	e.collectGlobArtifacts(ctx, rt, configName, caseCfg)
@@ -1115,4 +1116,14 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 	// that still produced judgeable data) — proceed to judge evaluation.
 	turnsTotal := len(turnResults)
 	return e.evaluateCaseSession(ctx, rt, caseCfg, configName, judgeCfg, turnsTotal, runAgent, aggregateSession, result)
+}
+
+func multiTurnExitCodeRecorded(turns []TurnResult) bool {
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].Status == TurnSkipped {
+			continue
+		}
+		return turns[i].SessionResult != nil
+	}
+	return false
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/report"
 	"github.com/alibaba/skill-up/internal/ui"
+	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
 var newEvaluator = evaluator.NewEvaluator
@@ -831,6 +832,13 @@ func evalResultToCaseResult(res *evaluator.EvalResult) report.CaseResult {
 		ObservedVersion: res.Version,
 		TurnResults:     evalTurnResultsToReport(res.TurnResults),
 	}
+	if res.SessionResult != nil && len(res.Transcript) > 0 {
+		cr.Transcript = append(transcript.Transcript(nil), res.Transcript...)
+	}
+	if res.ExitCodeRecorded && res.SessionResult != nil {
+		exitCode := res.ExitCode
+		cr.ExitCode = &exitCode
+	}
 	judgeSession := res.JudgeSession
 	if judgeSession == nil && res.Grading != nil {
 		judgeSession = res.Grading.JudgeSession
@@ -862,11 +870,16 @@ func evalTurnResultsToReport(turns []evaluator.TurnResult) []report.CaseTurnResu
 	}
 	out := make([]report.CaseTurnResult, len(turns))
 	for i, tr := range turns {
+		var turnTranscript transcript.Transcript
+		if len(tr.Transcript) > 0 {
+			turnTranscript = append(transcript.Transcript(nil), tr.Transcript...)
+		}
 		out[i] = report.CaseTurnResult{
 			TurnNumber: tr.TurnNumber,
 			Content:    tr.Content,
 			Source:     tr.Source,
 			Response:   tr.Response,
+			Transcript: turnTranscript,
 			Status:     string(tr.Status),
 			Reason:     tr.Reason,
 			StopReason: tr.StopReason,

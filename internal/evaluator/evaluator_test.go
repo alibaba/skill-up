@@ -4708,3 +4708,46 @@ func TestExecuteCaseReportsWhyRequestedSessionCleanupDidNotRun(t *testing.T) {
 		})
 	}
 }
+
+func TestExecuteCaseRecordsExitCodeOnlyWhenAgentReturnedSession(t *testing.T) {
+	newEval := func(ag agent.Agent) *defaultEvaluator {
+		return newTestEvaluator(EvalOptions{
+			SkillDir: t.TempDir(),
+			Agent:    ag,
+			EvalCfg: &config.EvalConfig{
+				Environment: config.Environment{Type: "none"},
+				Judge: config.JudgeConfig{
+					Type:    "rule_based",
+					Success: []config.Rule{{OutputContains: &config.OutputContainsRule{All: []string{"ok"}}}},
+				},
+			},
+		})
+	}
+	caseCfg := &config.CaseConfig{ID: "exit-recorded", Input: config.Input{Prompt: "hi"}}
+
+	t.Run("non-nil session with exit code 0", func(t *testing.T) {
+		ag := &mockAgent{
+			name: "test",
+			runFunc: func(_ context.Context, _ runtime.Runtime, _ agent.ExecOptions, _ []transcript.Message) (*agent.SessionResult, error) {
+				return &agent.SessionResult{FinalMessage: "ok", ExitCode: 0}, nil
+			},
+		}
+		res := newEval(ag).executeCase(context.Background(), caseCfg, "with_skill", &mockRuntime{workspace: t.TempDir()}, ag)
+		if !res.ExitCodeRecorded || res.ExitCode != 0 {
+			t.Fatalf("ExitCodeRecorded=%v ExitCode=%d, want true and 0", res.ExitCodeRecorded, res.ExitCode)
+		}
+	})
+
+	t.Run("nil session on fatal error leaves ExitCodeRecorded false", func(t *testing.T) {
+		ag := &mockAgent{
+			name: "test",
+			runFunc: func(_ context.Context, _ runtime.Runtime, _ agent.ExecOptions, _ []transcript.Message) (*agent.SessionResult, error) {
+				return nil, errors.New("process failed to start")
+			},
+		}
+		res := newEval(ag).executeCase(context.Background(), caseCfg, "with_skill", &mockRuntime{workspace: t.TempDir()}, ag)
+		if res.ExitCodeRecorded {
+			t.Fatalf("ExitCodeRecorded=true, want false when agent returned nil SessionResult")
+		}
+	})
+}

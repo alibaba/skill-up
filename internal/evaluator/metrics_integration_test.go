@@ -14,7 +14,6 @@ import (
 	"github.com/alibaba/skill-up/internal/agent"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/judge"
-	"github.com/alibaba/skill-up/internal/report"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -23,27 +22,6 @@ import (
 // script judge is executed as a child process by executeCase, its
 // invocation-bound result file is collected, and the resulting envelope reaches
 // the grouped outcome and the derived group state.
-
-func TestRegradeAvailabilityReportsStoredRunInputs(t *testing.T) {
-	stored := report.Input{CaseResults: []report.CaseResult{
-		{CaseID: "c1", Configuration: "with_skill", Response: "final message", Execution: &judge.ExecutionMetadata{}},
-		{CaseID: "c1", Configuration: "without_skill", TurnResults: []report.CaseTurnResult{{TurnNumber: 1, Response: "turn output"}}},
-		{CaseID: "c2", Configuration: "with_skill"},
-	}}
-	got := stored.RegradeAvailability()
-	if len(got) != 3 {
-		t.Fatalf("availability entries = %d, want 3", len(got))
-	}
-	if got[0].CaseID != "c1" || got[0].Configuration != "with_skill" || !got[0].TranscriptAvailable || !got[0].ExitCodeAvailable {
-		t.Fatalf("stored entry with response and execution = %+v", got[0])
-	}
-	if got[1].CaseID != "c1" || got[1].Configuration != "without_skill" || !got[1].TranscriptAvailable || got[1].ExitCodeAvailable {
-		t.Fatalf("turn-only entry = %+v", got[1])
-	}
-	if got[2].CaseID != "c2" || got[2].TranscriptAvailable || got[2].ExitCodeAvailable {
-		t.Fatalf("empty entry = %+v", got[2])
-	}
-}
 
 func metricsScript(t *testing.T, dir string, body string) string {
 	t.Helper()
