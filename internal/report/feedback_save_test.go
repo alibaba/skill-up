@@ -73,3 +73,41 @@ setTimeout(() => {
 		}
 	}
 }
+
+// TestComparisonFeedbackDialogNamesTheDownload checks that the comparison
+// view, which only downloads feedback, does not claim it was saved.
+func TestComparisonFeedbackDialogNamesTheDownload(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js required to execute HTML report feedback script")
+	}
+	page, err := RenderComparisonHTML([]ComparisonRun{{Label: "first", Input: sampleInput()}, {Label: "second", Input: sampleInput()}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", `
+const page = require('node:fs').readFileSync(0, 'utf8');
+const script = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'));
+const start = script.indexOf('function showDoneDialog()');
+const end = script.indexOf('function closeDoneDialog()');
+const elements = {'comparison-run': {value: '1'}};
+const el = id => elements[id] || (elements[id] = {value: '', textContent: '', classList: {add() {}, remove() {}}});
+let downloads = 0;
+const context = {
+  DATA: {cases: [{id: 'case-1'}]}, currentIndex: 0, feedbackMap: {}, comparisonRuns: [{label: 'first'}, {label: 'second'}],
+  document: {getElementById: el, createElement: () => ({click() { downloads++; }})},
+  Blob: function() {}, URL: {createObjectURL: () => 'blob:x', revokeObjectURL() {}},
+};
+require('node:vm').runInNewContext(script.slice(start, end) + '\nshowDoneDialog();', context);
+process.stdout.write(downloads + '|' + el('done-message').textContent);
+`)
+	cmd.Stdin = strings.NewReader(string(page))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got, want := string(out), "1|A download of feedback-2.json was requested."; got != want {
+		t.Errorf("downloads|dialog = %q, want %q", got, want)
+	}
+}

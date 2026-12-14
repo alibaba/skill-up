@@ -811,6 +811,7 @@
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a'); a.href = url; a.download = 'feedback-' + (runIndex + 1) + '.json'; a.click();
       URL.revokeObjectURL(url);
+      document.getElementById('done-message').textContent = 'A download of ' + a.download + ' was requested.';
       document.getElementById('done-overlay').classList.add('visible');
       return;
       {{end}}
