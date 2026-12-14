@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -73,18 +74,15 @@ func (e *defaultEvaluator) collectGlobArtifacts(ctx context.Context, rt runtime.
 	dctx, cancel := context.WithTimeout(dctx, collectArtifactsTimeout)
 	defer cancel()
 
-	files, err := listWorkspaceFiles(dctx, rt)
-	if err != nil {
-		logging.WarnContextf(ctx, "Evaluator: collect_artifacts: failed to list workspace for case %s: %v", caseCfg.ID, err)
-		return
-	}
-
-	matched := make([]string, 0, len(files))
-	for _, rel := range files {
-		if matchesAnyGlob(patterns, rel) {
-			matched = append(matched, rel)
+	files, listErr := listWorkspaceFiles(dctx, rt)
+	if listErr != nil {
+		logging.WarnContextf(ctx, "Evaluator: collect_artifacts: incomplete workspace listing for case %s: %v", caseCfg.ID, listErr)
+		if len(files) == 0 {
+			return
 		}
 	}
+
+	matched := matchingFiles(files, patterns)
 
 	targetRel := filepath.Join(caseCfg.ID, configName, "outputs", collectArtifactsSubdir)
 	targetRoot := filepath.Join(e.outputDir, targetRel)
@@ -94,13 +92,11 @@ func (e *defaultEvaluator) collectGlobArtifacts(ctx context.Context, rt runtime.
 		return
 	}
 	defer root.Close() //nolint:errcheck
-	// Clear the subtree before downloading so a reused --output-dir or a retry
-	// attempt cannot leave stale artifacts from an earlier run that the current
-	// workspace no longer produces or matches (mirrors prepareOutputDir for
-	// agent/run). Only done after listing succeeds, so a transient list failure
-	// preserves whatever was collected previously.
-	if err := root.RemoveAll(targetRel); err != nil {
-		logging.WarnContextf(ctx, "Evaluator: collect_artifacts: failed to clear %s for case %s: %v", targetRoot, caseCfg.ID, err)
+	// Only a complete listing can tell us which previously collected files are stale.
+	if listErr == nil {
+		if err := root.RemoveAll(targetRel); err != nil {
+			logging.WarnContextf(ctx, "Evaluator: collect_artifacts: failed to clear %s for case %s: %v", targetRoot, caseCfg.ID, err)
+		}
 	}
 	downloaded := 0
 	if len(matched) > 0 {
@@ -127,7 +123,8 @@ func (e *defaultEvaluator) collectGlobArtifacts(ctx context.Context, rt runtime.
 // listWorkspaceFiles returns the workspace-relative paths (slash-separated, no
 // leading "./") of every regular file in the runtime workspace. It uses a
 // portable `find . -type f` so it works uniformly across the none, docker, and
-// opensandbox runtimes.
+// opensandbox runtimes. If find exits unsuccessfully, it returns any paths
+// already listed along with the error.
 //
 // The `.git` directory is excluded: agent_judge runs commit a baseline into the
 // workspace (see prepareWorkspaceDiffState), and doublestar's `**`/`*` match
@@ -150,16 +147,21 @@ func listWorkspaceFiles(ctx context.Context, rt runtime.Runtime) ([]string, erro
 		}
 		files = append(files, rel)
 	}
+	if result.ExitCode != 0 {
+		return files, fmt.Errorf("find exited with code %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
 	return files, nil
 }
 
-// matchesAnyGlob reports whether rel (a slash-separated relative path) matches
-// any of the doublestar glob patterns.
-func matchesAnyGlob(patterns []string, rel string) bool {
-	for _, p := range patterns {
-		if ok, err := doublestar.Match(p, rel); err == nil && ok {
-			return true
+func matchingFiles(files, patterns []string) []string {
+	var matched []string
+	for _, rel := range files {
+		for _, p := range patterns {
+			if ok, err := doublestar.Match(p, rel); err == nil && ok {
+				matched = append(matched, rel)
+				break
+			}
 		}
 	}
-	return false
+	return matched
 }
