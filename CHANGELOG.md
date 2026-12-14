@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show `prompt changed` in text comparisons when a shared case's recorded
   prompts differ, even if its pass/fail status stayed the same.
 
+- `skill-up run --runtime docker` or `--runtime opensandbox` now rejects
+  `environment.agent_home: temporary`, as the same setting in `eval.yaml`
+  already did. A dry run with the override used to accept it, and the real
+  run failed later in the runtime.
+
 - `skill-up init` now rejects positional arguments. `skill-up init team.yaml`
   used to ignore the file name and write the default template; the source
   file is selected with `--config`.
@@ -46,10 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   debug command dropped it, so a script that ran past its deadline still
   passed.
 
-- `skill-up run --runtime docker` or `--runtime opensandbox` now rejects
-  `environment.agent_home: temporary`, as the same setting in `eval.yaml`
-  already did. A dry run with the override used to accept it, and the real
-  run failed later in the runtime.
+- Keep previously collected artifacts and download readable matches when the
+  workspace file listing is incomplete.
 
 ## [0.17.0] - 2026-12-08
 
