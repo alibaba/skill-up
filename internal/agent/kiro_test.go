@@ -26,6 +26,9 @@ func TestKiroConfiguration(t *testing.T) {
 		}
 		cfg := credential.ResolveRunnerConfig(config.EngineConfig{Name: name}, nil, credential.CLIOverrides{Model: "openai/example", APIKey: "unused"})
 		params := ResolveAdapterConfig(cfg, nil)
+		if !strings.Contains(strings.Join(params.Warnings, " "), "KIRO_API_KEY") {
+			t.Fatal("missing native authentication warning")
+		}
 		ag, err := DetectAgentWithResolvedConfig(params)
 		if err != nil {
 			t.Fatal(err)
@@ -55,6 +58,9 @@ func TestKiroRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r.Turns != 1 {
+		t.Fatalf("turns = %d, want 1", r.Turns)
+	}
 	if r.FinalMessage != "kiro answer" || r.SessionID != "s1" || len(r.Transcript) != 4 || r.Transcript[3].Content != "kiro answer" {
 		t.Fatalf("result: %+v", r)
 	}
@@ -65,7 +71,13 @@ func TestKiroRun(t *testing.T) {
 	if rt.lastCommand != "kiro-cli chat --no-interactive --output-format stream-json --model "+shellQuote("a'b")+" -- "+shellQuote(msg.Content) {
 		t.Fatal(rt.lastCommand)
 	}
-	_, err = k.RunTurn(context.Background(), rt, opts, msg, "s1")
+}
+
+func TestKiroResume(t *testing.T) {
+	t.Parallel()
+	rt := &qwenTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: kiroFinished}}
+	k := NewKiroAgent(Config{})
+	_, err := k.RunTurn(context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()}, transcript.Message{Content: "continue"}, "s1")
 	if err != nil || !strings.Contains(rt.lastCommand, "--resume-id 's1'") {
 		t.Fatalf("resume: %s, %v", rt.lastCommand, err)
 	}
@@ -76,22 +88,23 @@ func TestKiroFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, stdout, session string
 		exit                  int
+		want                  string
 	}{
-		{"missing terminal", `{"type":"runStarted"}`, "", 0},
-		{"invalid JSON", "{", "", 0},
-		{"error", `{"type":"runError","data":{"message":"unavailable"}}`, "", 0},
-		{"failed", `{"type":"runFinished","data":{"status":"failed","finalText":"partial"}}`, "", 0},
-		{"empty", `{"type":"runFinished","data":{"status":"success","finalText":" "}}`, "", 0},
-		{"truncated", `{"type":"runFinished","data":{"status":"success","finalText":"partial","finalTextTruncated":true}}`, "", 0},
-		{"changed session", `{"type":"runStarted","data":{"sessionId":"s2"}}` + "\n" + kiroFinished, "", 0},
-		{"wrong session", kiroFinished, "other", 0},
-		{"process failed", kiroFinished, "", 3},
+		{"missing terminal", `{"type":"runStarted"}`, "", 0, "without runFinished"},
+		{"invalid JSON", "{", "", 0, "invalid kiro event"},
+		{"error", `{"type":"runError","data":{"message":"unavailable"}}`, "", 0, "unavailable"},
+		{"failed", `{"type":"runFinished","data":{"status":"failed","finalText":"partial"}}`, "", 0, "status"},
+		{"empty", `{"type":"runFinished","data":{"status":"success","finalText":" "}}`, "", 0, "empty final text"},
+		{"truncated", `{"type":"runFinished","data":{"status":"success","finalText":"partial","finalTextTruncated":true}}`, "", 0, "truncated"},
+		{"changed session", `{"type":"runStarted","data":{"sessionId":"s2"}}` + "\n" + kiroFinished, "", 0, "session changed"},
+		{"wrong session", kiroFinished, "other", 0, "did not resume"},
+		{"process failed", kiroFinished, "", 3, "exited with code 3"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rt := &qwenTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: tc.stdout, ExitCode: tc.exit}}
 			r, err := NewKiroAgent(Config{}).RunTurn(context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()}, transcript.Message{Content: "hi"}, tc.session)
-			if err == nil || r.ExitCode == 0 || tc.exit != 0 && r.ExitCode != tc.exit {
+			if err == nil || !strings.Contains(err.Error(), tc.want) || r.ExitCode == 0 || tc.exit != 0 && r.ExitCode != tc.exit {
 				t.Fatalf("result=%+v err=%v", r, err)
 			}
 		})
@@ -143,5 +156,40 @@ echo '` + kiroFinished + `'
 	data, err := os.ReadFile(filepath.Join(opts.ArtifactDir, "stdout.jsonl"))
 	if err != nil || strings.TrimSpace(string(data)) != kiroFinished {
 		t.Fatalf("stdout artifact: %s, %v", data, err)
+	}
+}
+
+func TestKiroToolUpdates(t *testing.T) {
+	t.Parallel()
+	const events = `{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read"}}}
+{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call","toolCallId":"t2","title":"search"}}}
+{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","rawInput":{"path":"a"}}}}
+{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"failed","title":"Reading a","content":[{"type":"content"}]}}}
+`
+	r := &SessionResult{}
+	if err := parseKiroEvents(events+kiroFinished, r); err != nil {
+		t.Fatal(err)
+	}
+	first, second := r.Transcript[0].ToolCall, r.Transcript[1].ToolCall
+	if first.Arguments["path"] != "a" || first.Name != "read" || second.Arguments != nil {
+		t.Fatalf("tool calls: %+v %+v", first, second)
+	}
+	if got := r.Transcript[2].ToolResult; got.CallID != "t1" || got.Status != toolStatusError {
+		t.Fatalf("tool result: %+v", got)
+	}
+}
+
+func TestKiroScopedTrust(t *testing.T) {
+	t.Parallel()
+	const tools = "read,grep"
+	params := ResolveAdapterConfig(credential.ResolvedAgentConfig{Engine: agentkind.Kiro, Kwargs: map[string]string{"trust_tools": tools}}, nil)
+	ag, err := DetectAgentWithResolvedConfig(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &qwenTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: kiroFinished}}
+	_, err = ag.Run(context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()}, []transcript.Message{{Role: transcript.RoleUser, Content: "hi"}})
+	if err != nil || !strings.Contains(rt.lastCommand, "--trust-tools='read,grep'") {
+		t.Fatalf("command %q: %v", rt.lastCommand, err)
 	}
 }

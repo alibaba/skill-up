@@ -1565,6 +1565,14 @@ skill-up run ./evals/eval.yaml --engine kiro
 
 The adapter installs [workspace skills](https://kiro.dev/docs/cli/skills/) in
 `.kiro/skills/` and forwards `--model` unchanged. Kiro controls tool permissions.
+For [headless tool approval](https://kiro.dev/docs/cli/headless/), pass
+`--engine-kwarg trust_tools=read_file,grep_search` with tool IDs supported by
+your Kiro version. Trusted tools can act outside the workspace. On the
+`none` runtime they run with your host privileges.
+
+Use an authenticated runtime with a Bash shell. Generic provider, API key
+and endpoint overrides are ignored. The bundled GitHub Action image does
+not include Kiro.
 The adapter reads the final answer from `runFinished` and rejects truncated
 answers. It does not install MCP servers or select a CLI version.
 

@@ -76,7 +76,7 @@ func CapabilitiesForEngine(engineName string) Capabilities {
 			SupportedKwargs: slices.Clone(codexKwargs),
 		}
 	case agentkind.Kiro, agentkind.KiroCLIAlias:
-		return Capabilities{Protocol: ProtocolKiro, ModelPolicy: ModelPolicyPassthrough}
+		return Capabilities{Protocol: ProtocolKiro, ModelPolicy: ModelPolicyPassthrough, SupportedKwargs: []string{KwargTrustTools}}
 	case agentkind.OpenCode:
 		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
 	case agentkind.QoderCLI, agentkind.QoderAlias, agentkind.QoderCLIAlias:
@@ -242,6 +242,9 @@ func appliedModelConnection(
 }
 
 func resolveAppliedProvider(params *credential.ResolvedAgentConfig, capabilities Capabilities) string {
+	if capabilities.Protocol == ProtocolKiro && (params.Provider != "" || params.APIKey != "" || params.BaseURL != "") {
+		params.Warnings = appendUniqueWarning(params.Warnings, "Kiro ignores provider, API key and base URL overrides. Sign in to Kiro or set KIRO_API_KEY in the runtime.")
+	}
 	if capabilities.Protocol == ProtocolQoder || capabilities.Protocol == ProtocolKiro {
 		// These CLIs own routing and authentication.
 		params.AppliedAPIKey = ""

@@ -8,7 +8,7 @@ claim that every current precedence rule is ideal.
 
 | Term | Meaning |
 | --- | --- |
-| Engine | The CLI adapter skill-up executes, such as `claude_code`, `codex`, `qodercli`, `qwen_code`, or a custom engine. |
+| Engine | The CLI adapter skill-up executes, such as `claude_code`, `codex`, `kiro`, `qodercli`, `qwen_code`, or a custom engine. |
 | Protocol | The API protocol selected by the engine adapter. It is not selected by `provider`. |
 | Provider | The namespace used to look up model, credential, and endpoint configuration. |
 | Model name | The upstream model identifier. It may contain `/` when the upstream service uses an opaque slashed identifier. |

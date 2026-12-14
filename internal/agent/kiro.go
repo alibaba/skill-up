@@ -65,13 +65,7 @@ func (a *KiroAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, p
 	if err := requireBashTargetShell(rt); err != nil {
 		return nil, fmt.Errorf("kiro: %w", err)
 	}
-	base := "kiro-cli chat --no-interactive --output-format stream-json"
-	if a.Cfg.ModelName != "" {
-		base += " --model " + shellQuote(a.Cfg.ModelName)
-	}
-	if sessionID != "" {
-		base += " --resume-id " + shellQuote(sessionID)
-	}
+	base := a.chatCommand(sessionID)
 	cmd, delivery, err := deliverPrompt(ctx, rt, opts, prompt, promptCommandBuilder{
 		Inline:    func(s string) string { return base + " -- " + shellQuote(s) },
 		StdinFile: func(path string) string { return base + " < " + shellQuote(path) },
@@ -105,11 +99,27 @@ func (a *KiroAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, p
 		err = parseErr
 	case sessionID != "" && res.SessionID != sessionID:
 		err = errors.New("kiro did not resume the requested session")
+	default:
+		res.Turns = 1
 	}
 	if err != nil && res.ExitCode == 0 {
 		res.ExitCode = 1
 	}
 	return res, err
+}
+
+func (a *KiroAgent) chatCommand(sessionID string) string {
+	base := "kiro-cli chat --no-interactive --output-format stream-json"
+	if tools := strings.TrimSpace(a.Cfg.Kwargs[KwargTrustTools]); tools != "" {
+		base += " --trust-tools=" + shellQuote(tools)
+	}
+	if a.Cfg.ModelName != "" {
+		base += " --model " + shellQuote(a.Cfg.ModelName)
+	}
+	if sessionID != "" {
+		base += " --resume-id " + shellQuote(sessionID)
+	}
+	return base
 }
 
 type kiroEvent struct {
@@ -134,15 +144,25 @@ type kiroUpdate struct {
 	Content    json.RawMessage `json:"content"`
 }
 
-func (u kiroUpdate) appendToolEvent(res *SessionResult) {
+func (u kiroUpdate) appendToolEvent(res *SessionResult, calls map[string]*transcript.ToolCallInfo) {
 	switch u.Kind {
 	case "tool_call":
 		args, _ := u.RawInput.(map[string]any)
+		call := &transcript.ToolCallInfo{ID: u.ToolCallID, Name: u.Title, Arguments: args}
+		calls[u.ToolCallID] = call
 		res.Transcript = append(res.Transcript, transcript.Message{
 			Role: transcript.RoleToolCall, Turn: 1,
-			ToolCall: &transcript.ToolCallInfo{ID: u.ToolCallID, Name: u.Title, Arguments: args},
+			ToolCall: call,
 		})
 	case "tool_call_update":
+		if call := calls[u.ToolCallID]; call != nil {
+			if args, ok := u.RawInput.(map[string]any); ok {
+				call.Arguments = args
+			}
+			if call.Name == "" {
+				call.Name = u.Title
+			}
+		}
 		if u.Status != "completed" && u.Status != "failed" {
 			return
 		}
@@ -162,6 +182,7 @@ func (u kiroUpdate) appendToolEvent(res *SessionResult) {
 }
 
 func parseKiroEvents(output string, res *SessionResult) error {
+	calls := make(map[string]*transcript.ToolCallInfo)
 	for line := range strings.SplitSeq(output, "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -181,7 +202,7 @@ func parseKiroEvents(output string, res *SessionResult) error {
 		case "runError":
 			return fmt.Errorf("kiro run failed: %s", d.Message)
 		case "sessionUpdate":
-			d.Update.appendToolEvent(res)
+			d.Update.appendToolEvent(res, calls)
 		case "runFinished":
 			if d.Status != "success" {
 				return fmt.Errorf("kiro run ended with status %q", d.Status)

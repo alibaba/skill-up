@@ -1367,7 +1367,9 @@ skill-up run ./evals/eval.yaml --engine qodercli --provider qoder --model 'team/
 skill-up run ./evals/eval.yaml --engine kiro
 ```
 
-适配器将 [Skill](https://kiro.dev/docs/cli/skills/) 安装到工作区的 `.kiro/skills/`，原样传递 `--model`。工具权限由 Kiro 控制。适配器从 `runFinished` 读取最终回复，若回复被截断则报错。该适配器不安装 MCP 服务器，也不选择 CLI 版本。
+适配器将 [Skill](https://kiro.dev/docs/cli/skills/) 安装到工作区的 `.kiro/skills/`，原样传递 `--model`。工具权限由 Kiro 控制。[非交互模式](https://kiro.dev/docs/cli/headless/)下可传入 `--engine-kwarg trust_tools=read_file,grep_search`，工具 ID 以安装的 Kiro 版本为准。受信任的工具可以访问工作区之外的路径，在 `none` 环境中使用宿主用户权限。
+
+运行环境需要 Bash 和已认证的 Kiro CLI。通用 provider、API 密钥和端点覆盖参数会被忽略。GitHub Action 自带的镜像不包含 Kiro。适配器从 `runFinished` 读取最终回复，若回复被截断则报错。该适配器不安装 MCP 服务器，也不选择 CLI 版本。
 
 ### OpenCode 引擎
 
