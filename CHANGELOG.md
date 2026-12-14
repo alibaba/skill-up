@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   debug command dropped it, so a script that ran past its deadline still
   passed.
 
+- The Codex plugin now appends a case on its own line when `eval.yaml`
+  ends with a case path and has no final newline.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security

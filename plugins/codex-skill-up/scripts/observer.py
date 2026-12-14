@@ -458,6 +458,8 @@ def append_case_reference(eval_text: str, relative_path: str) -> str:
             break
         if stripped.startswith("-") and stripped[1:].strip().strip("'\"") == relative_path:
             raise FileExistsError(f"eval.yaml already references {relative_path}")
+    if insert_at == len(lines) and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] += "\n"
     lines.insert(insert_at, reference_line)
     return "".join(lines)
 
