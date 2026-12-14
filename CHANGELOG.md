@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
+- The Codex plugin now appends a case on its own line when `eval.yaml`
+  ends with a case path and has no final newline.
+
 - Reject empty Anthropic imports before creating output directories or replacing `eval.yaml`.
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
@@ -46,8 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   debug command dropped it, so a script that ran past its deadline still
   passed.
 
-- The Codex plugin now appends a case on its own line when `eval.yaml`
-  ends with a case path and has no final newline.
+- Keep previously collected artifacts and download readable matches when the
+  workspace file listing is incomplete.
 
 ## [0.17.0] - 2026-12-08
 
