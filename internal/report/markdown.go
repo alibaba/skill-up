@@ -7,6 +7,10 @@ import (
 	"io"
 	"strings"
 
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+
 	"github.com/alibaba/skill-up/internal/judge"
 )
 
@@ -260,26 +264,6 @@ func markdownDuration(ms int64) string {
 	return fmt.Sprintf("%.1fs", float64(ms)/1000.0)
 }
 
-// markdownCodeSpanEnd returns the end of a span delimited by equal-sized runs.
-func markdownCodeSpanEnd(s string, width int) int {
-	if width == 0 {
-		return 0
-	}
-	for end := width; end < len(s); {
-		i := strings.IndexByte(s[end:], '`')
-		if i < 0 {
-			break
-		}
-		i += end
-		n := len(s[i:]) - len(strings.TrimLeft(s[i:], "`"))
-		end = i + n
-		if n == width {
-			return end
-		}
-	}
-	return 0
-}
-
 func markdownTableCell(s string) string {
 	s = markdownText(s)
 	s = strings.ReplaceAll(s, "|", `\|`)
@@ -297,32 +281,19 @@ func markdownTableCell(s string) string {
 // before the span is read. GitHub and goldmark render both forms the same way.
 func markdownBenchmarkCell(s string) string {
 	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+	inCode := markdownCodeSpanBytes(s)
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		switch c := s[i]; c {
-		case '`':
-			width := len(s[i:]) - len(strings.TrimLeft(s[i:], "`"))
-			end := markdownCodeSpanEnd(s[i:], width)
-			if end == 0 {
-				end = width
-			}
-			b.WriteString(strings.ReplaceAll(s[i:i+end], "|", `\|`))
-			i += end
 		case '\\':
 			run := len(s[i:]) - len(strings.TrimLeft(s[i:], `\`))
-			if i+run < len(s) && s[i+run] == '|' {
+			if i+run < len(s) && s[i+run] == '|' && !inCode[i+run] {
 				b.WriteString(strings.Repeat(`\`, 2*run) + `\|`)
 				i += run + 1
 				continue
 			}
-			// A backslash pair is one escape, so an escaped backtick is
-			// copied with it and never opens a code span.
 			b.WriteString(s[i : i+run])
 			i += run
-			if run%2 == 1 && i < len(s) {
-				b.WriteByte(s[i])
-				i++
-			}
 		case '|':
 			b.WriteString(`\|`)
 			i++
@@ -332,6 +303,35 @@ func markdownBenchmarkCell(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// markdownCodeSpanBytes marks the bytes of s that a Markdown parser reads as
+// code span content. Parsing, rather than pairing backticks by hand, keeps a
+// backtick in a link destination or an escaped backtick from opening a span.
+func markdownCodeSpanBytes(s string) []bool {
+	inCode := make([]bool, len(s))
+	if !strings.Contains(s, "`") {
+		return inCode
+	}
+	// The leading letter keeps s in one paragraph, so indentation or a list
+	// marker at its start cannot turn it into another block.
+	const prefix = "a"
+	src := []byte(prefix + s)
+	doc := goldmark.New().Parser().Parse(text.NewReader(src))
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering || n.Kind() != ast.KindCodeSpan {
+			return ast.WalkContinue, nil
+		}
+		for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+			if t, ok := c.(*ast.Text); ok {
+				for i := t.Segment.Start; i < t.Segment.Stop; i++ {
+					inCode[i-len(prefix)] = true
+				}
+			}
+		}
+		return ast.WalkSkipChildren, nil
+	})
+	return inCode
 }
 
 func markdownText(s string) string {
