@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   debug command dropped it, so a script that ran past its deadline still
   passed.
 
+- A truncated judge context excerpt no longer ends in the middle of a UTF-8
+  character. With a byte limit that fell inside a multibyte character, the
+  judge prompt carried an invalid byte sequence that showed up as `�`.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
