@@ -347,6 +347,19 @@ func TestInstallMCPServersReportsBuilderAndExitErrors(t *testing.T) {
 	}
 }
 
+func TestMCPInstallCommandLeadingBracedEndpoint(t *testing.T) {
+	t.Parallel()
+
+	server := runtime.MCPServerConfig{Name: "remote", Endpoint: "${MCP_BASE}/tools"}
+	cmd, err := buildClaudeCompatibleMCPInstallCmd("claude", "claude", server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cmd, `"${MCP_BASE}"'/tools'`) {
+		t.Fatalf("unexpected endpoint in install command: %s", cmd)
+	}
+}
+
 func TestMCPCommandValidationHelpers(t *testing.T) {
 	t.Parallel()
 

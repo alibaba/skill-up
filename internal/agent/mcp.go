@@ -112,7 +112,7 @@ func shellExpandedValue(value string) (string, error) {
 	if name, ok := wholeShellEnvRef(value); ok {
 		return "\"${" + name + "}\"", nil
 	}
-	if strings.HasPrefix(value, "$") {
+	if !validShellEnvRefSyntax(value) {
 		return "", fmt.Errorf("invalid environment variable reference %q", value)
 	}
 
@@ -140,6 +140,15 @@ func shellExpandedValue(value string) (string, error) {
 		out.WriteString(shellQuote(value[pos:]))
 	}
 	return out.String(), nil
+}
+
+func validShellEnvRefSyntax(value string) bool {
+	name, leadingDollar := strings.CutPrefix(value, "$")
+	if !leadingDollar || shellEnvNamePattern.MatchString(name) {
+		return true
+	}
+	literals := shellEnvRefPattern.ReplaceAllString(value, "_")
+	return !strings.HasPrefix(literals, "$") && !strings.Contains(literals, "${")
 }
 
 func wholeShellEnvRef(value string) (string, bool) {

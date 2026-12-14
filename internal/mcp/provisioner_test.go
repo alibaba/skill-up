@@ -171,6 +171,30 @@ headers:
 	}
 }
 
+func TestProvisioner_LeadingBracedEndpoint(t *testing.T) {
+	t.Parallel()
+
+	const endpoint = "${MCP_BASE}/tools"
+	p := Provisioner{LookupEnv: func(name string) (string, bool) {
+		return "https://example.test", name == "MCP_BASE"
+	}}
+	cfg := config.MCPConfig{Servers: []config.MCPServer{{Name: "remote", Mode: "real", Endpoint: endpoint}}}
+	resolved, _, err := p.Provision(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := resolved.Servers[0]
+	if server.Endpoint != endpoint || server.Env["MCP_BASE"] != "https://example.test" {
+		t.Fatalf("endpoint = %q, env = %v", server.Endpoint, server.Env)
+	}
+	for _, invalid := range []string{"${BAD-NAME}/tools", "${MCP_BASE/${MCP_BASE}", "${MCP_BASE}/${BAD-NAME}"} {
+		cfg.Servers[0].Endpoint = invalid
+		if _, _, err := p.Provision(cfg); err == nil || !strings.Contains(err.Error(), "invalid environment variable reference") {
+			t.Errorf("endpoint %q: got %v, want invalid reference error", invalid, err)
+		}
+	}
+}
+
 func TestProvisioner_RejectsInvalidBareEnvRef(t *testing.T) {
 	t.Parallel()
 
