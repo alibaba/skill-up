@@ -305,7 +305,7 @@
   <div class="done-overlay" id="done-overlay">
     <div class="done-card">
       <h2>Review Complete</h2>
-      <p>Your feedback has been saved.</p>
+      <p id="done-message">Your feedback has been saved.</p>
       <div><button onclick="closeDoneDialog()">OK</button></div>
     </div>
   </div>
@@ -815,12 +815,16 @@
       return;
       {{end}}
       postFeedback(payload)
-        .then(function() { document.getElementById("done-overlay").classList.add("visible"); })
+        .then(function() {
+          document.getElementById("done-message").textContent = "Your feedback has been saved.";
+          document.getElementById("done-overlay").classList.add("visible");
+        })
         .catch(function() {
           var blob = new Blob([payload], { type: "application/json" });
           var url = URL.createObjectURL(blob);
           var a = document.createElement("a"); a.href = url; a.download = "feedback.json"; a.click();
           URL.revokeObjectURL(url);
+          document.getElementById("done-message").textContent = "The server couldn't save your feedback. A download of feedback.json was requested.";
           document.getElementById("done-overlay").classList.add("visible");
         });
     }

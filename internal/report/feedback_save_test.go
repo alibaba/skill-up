@@ -26,14 +26,17 @@ func TestHTMLReportFeedbackHandlesRejectedSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const saved = "Your feedback has been saved."
+	const notSaved = "The server couldn't save your feedback. A download of feedback.json was requested."
 	for _, tt := range []struct {
 		status        int
 		wantAutosave  string
 		wantDownloads string
+		wantDialog    string
 	}{
-		{200, "Saved", "0"},
-		{501, "Will download on submit", "1"},
-		{500, "Will download on submit", "1"},
+		{200, "Saved", "0", saved},
+		{501, "Will download on submit", "1", notSaved},
+		{500, "Will download on submit", "1", notSaved},
 	} {
 		cmd := exec.CommandContext(t.Context(), node, "-e", `
 const assert = require('node:assert/strict');
@@ -56,7 +59,7 @@ context.save();
 setTimeout(() => {
   context.done();
   setTimeout(() => {
-    process.stdout.write(el('feedback-status').textContent + '|' + downloads);
+    process.stdout.write(el('feedback-status').textContent + '|' + downloads + '|' + el('done-message').textContent);
   }, 10);
 }, 10);
 `, strconv.Itoa(tt.status))
@@ -65,8 +68,8 @@ setTimeout(() => {
 		if err != nil {
 			t.Fatalf("status %d: %v\n%s", tt.status, err, out)
 		}
-		if got, want := string(out), tt.wantAutosave+"|"+tt.wantDownloads; got != want {
-			t.Errorf("server status %d: autosave status|downloads = %q, want %q", tt.status, got, want)
+		if got, want := string(out), tt.wantAutosave+"|"+tt.wantDownloads+"|"+tt.wantDialog; got != want {
+			t.Errorf("server status %d: autosave status|downloads|dialog = %q, want %q", tt.status, got, want)
 		}
 	}
 }

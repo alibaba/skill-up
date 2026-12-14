@@ -49,7 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The HTML report no longer says feedback was saved when the server rejects
   it. Opened from a plain static file server, both the autosave and the
   final submit got an HTTP error, yet the page showed "Saved" and downloaded
-  no copy. Any non-2xx response now takes the existing download fallback.
+  no copy. Any non-2xx response now takes the existing download fallback, and
+  the closing dialog says the server couldn't save the feedback and that a
+  download of `feedback.json` was requested.
 
 ## [0.17.0] - 2026-12-08
 
