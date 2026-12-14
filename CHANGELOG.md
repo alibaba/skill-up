@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Reject empty Anthropic imports before creating output directories or replacing `eval.yaml`.
 
+- The HTML report no longer says feedback was saved when the server rejects
+  it. Opened from a plain static file server, both the autosave and the
+  final submit got an HTTP error, yet the page showed "Saved" and downloaded
+  no copy. Any non-2xx response now takes the existing download fallback, and
+  the closing dialog says the server couldn't save the feedback and that a
+  download of `feedback.json` was requested. The comparison view, which only
+  downloads feedback, names its download instead of saying it was saved.
+
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
 - `skill-up compare` no longer reports identical start and end times as
@@ -46,13 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   debug command dropped it, so a script that ran past its deadline still
   passed.
 
-- The HTML report no longer says feedback was saved when the server rejects
-  it. Opened from a plain static file server, both the autosave and the
-  final submit got an HTTP error, yet the page showed "Saved" and downloaded
-  no copy. Any non-2xx response now takes the existing download fallback, and
-  the closing dialog says the server couldn't save the feedback and that a
-  download of `feedback.json` was requested. The comparison view, which only
-  downloads feedback, names its download instead of saying it was saved.
+- Keep previously collected artifacts and download readable matches when the
+  workspace file listing is incomplete.
 
 ## [0.17.0] - 2026-12-08
 
