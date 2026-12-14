@@ -18,6 +18,8 @@ const (
 	ClaudeCode      = "claude_code"
 	ClaudeCodeAlias = "claude-code"
 	Codex           = "codex"
+	Kiro            = "kiro"
+	KiroCLIAlias    = "kiro-cli"
 	OpenCode        = "opencode"
 	QoderCLI        = "qodercli"
 	QoderAlias      = "qoder"
@@ -31,6 +33,8 @@ var builtinNames = map[string]struct{}{
 	ClaudeCode:      {},
 	ClaudeCodeAlias: {},
 	Codex:           {},
+	Kiro:            {},
+	KiroCLIAlias:    {},
 	OpenCode:        {},
 	QoderCLI:        {},
 	QoderAlias:      {},

@@ -1,0 +1,147 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
+	"testing"
+
+	"github.com/alibaba/skill-up/internal/agentkind"
+	"github.com/alibaba/skill-up/internal/config"
+	"github.com/alibaba/skill-up/internal/credential"
+	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/pkg/transcript"
+)
+
+const kiroFinished = `{"type":"runFinished","data":{"sessionId":"s1","status":"success","stopReason":"end_turn","finalText":"kiro answer","finalTextTruncated":false}}`
+
+func TestKiroConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"kiro", "kiro-cli"} {
+		if !agentkind.IsBuiltin(name) || agentkind.SupportsVersion(name) {
+			t.Fatalf("unexpected capabilities for %s", name)
+		}
+		cfg := credential.ResolveRunnerConfig(config.EngineConfig{Name: name}, nil, credential.CLIOverrides{Model: "openai/example", APIKey: "unused"})
+		params := ResolveAdapterConfig(cfg, nil)
+		ag, err := DetectAgentWithResolvedConfig(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, ok := ag.(*KiroAgent)
+		if !ok || k.SkillPath() != ".kiro/skills" || k.Cfg.CheckCmd != "command -v kiro-cli" || k.Cfg.VersionCmd != "kiro-cli --version" {
+			t.Fatalf("unexpected adapter for %s", name)
+		}
+		if k.Cfg.ModelName != "openai/example" || k.Cfg.APIKey != "" || k.Cfg.ModelProvider != "" || k.Cfg.Protocol != "kiro" {
+			t.Fatalf("unexpected model connection for %s", name)
+		}
+	}
+}
+
+func TestKiroRun(t *testing.T) {
+	t.Parallel()
+	const events = `{"type":"runStarted","data":{"sessionId":"s1"}}
+{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"progress"}}}}
+{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read","rawInput":{"path":"file"}}}}
+{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","rawOutput":{"text":"ok"}}}}
+`
+	rt := &qwenTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: events + kiroFinished}}
+	k := NewKiroAgent(Config{ModelName: "a'b"})
+	msg := transcript.Message{Role: transcript.RoleUser, Content: "--help 'quoted'"}
+	opts := ExecOptions{ArtifactDir: t.TempDir()}
+	r, err := k.Run(context.Background(), rt, opts, []transcript.Message{msg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.FinalMessage != "kiro answer" || r.SessionID != "s1" || len(r.Transcript) != 4 || r.Transcript[3].Content != "kiro answer" {
+		t.Fatalf("result: %+v", r)
+	}
+	call, result := r.Transcript[1].ToolCall, r.Transcript[2].ToolResult
+	if call == nil || result == nil || call.ID != "t1" || call.Arguments["path"] != "file" || result.CallID != call.ID || result.Status != toolStatusSuccess {
+		t.Fatalf("transcript: %+v", r.Transcript)
+	}
+	if rt.lastCommand != "kiro-cli chat --no-interactive --output-format stream-json --model "+shellQuote("a'b")+" -- "+shellQuote(msg.Content) {
+		t.Fatal(rt.lastCommand)
+	}
+	_, err = k.RunTurn(context.Background(), rt, opts, msg, "s1")
+	if err != nil || !strings.Contains(rt.lastCommand, "--resume-id 's1'") {
+		t.Fatalf("resume: %s, %v", rt.lastCommand, err)
+	}
+}
+
+func TestKiroFailures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, stdout, session string
+		exit                  int
+	}{
+		{"missing terminal", `{"type":"runStarted"}`, "", 0},
+		{"invalid JSON", "{", "", 0},
+		{"error", `{"type":"runError","data":{"message":"unavailable"}}`, "", 0},
+		{"failed", `{"type":"runFinished","data":{"status":"failed","finalText":"partial"}}`, "", 0},
+		{"empty", `{"type":"runFinished","data":{"status":"success","finalText":" "}}`, "", 0},
+		{"truncated", `{"type":"runFinished","data":{"status":"success","finalText":"partial","finalTextTruncated":true}}`, "", 0},
+		{"changed session", `{"type":"runStarted","data":{"sessionId":"s2"}}` + "\n" + kiroFinished, "", 0},
+		{"wrong session", kiroFinished, "other", 0},
+		{"process failed", kiroFinished, "", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := &qwenTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: tc.stdout, ExitCode: tc.exit}}
+			r, err := NewKiroAgent(Config{}).RunTurn(context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()}, transcript.Message{Content: "hi"}, tc.session)
+			if err == nil || r.ExitCode == 0 || tc.exit != 0 && r.ExitCode != tc.exit {
+				t.Fatalf("result=%+v err=%v", r, err)
+			}
+		})
+	}
+}
+
+func TestKiroWorkspace(t *testing.T) {
+	if goruntime.GOOS == platform.GOOSWindows {
+		t.Skip("POSIX CLI fixture")
+	}
+	t.Setenv(envPromptInlineMaxBytes, "1")
+	ctx := context.Background()
+	rt := &runtime.NoneRuntime{}
+	if err := rt.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rt.Close() }()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+set -eu
+test "$*" = "chat --no-interactive --output-format stream-json"
+test "$(cat)" = "long prompt"
+test -f .kiro/skills/sample/SKILL.md
+echo '` + kiroFinished + `'
+`
+	launcher := filepath.Join(bin, "kiro-cli")
+	if err := os.WriteFile(launcher, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(launcher, 0o700); err != nil { // #nosec G302 -- private test CLI must be executable
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "SKILL.md"), []byte("---\nname: sample\ndescription: fixture\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k := NewKiroAgent(Config{})
+	if err := k.InstallSkill(ctx, rt, runtime.SkillConfig{Source: src, Name: "sample"}); err != nil {
+		t.Fatal(err)
+	}
+	opts := ExecOptions{Cwd: rt.Workspace(), ArtifactDir: t.TempDir(), Env: map[string]string{"PATH": bin + ":/usr/bin:/bin"}}
+	result, err := k.Run(ctx, rt, opts, []transcript.Message{{Role: transcript.RoleUser, Content: "long prompt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.PromptDelivery.Mode != promptDeliveryModeFile {
+		t.Fatal(result.PromptDelivery)
+	}
+	data, err := os.ReadFile(filepath.Join(opts.ArtifactDir, "stdout.jsonl"))
+	if err != nil || strings.TrimSpace(string(data)) != kiroFinished {
+		t.Fatalf("stdout artifact: %s, %v", data, err)
+	}
+}

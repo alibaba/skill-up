@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Run skills with an installed Kiro CLI using `--engine kiro`, including
+  multi-turn conversations that resume by session ID.
+
 ### Changed
 
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real

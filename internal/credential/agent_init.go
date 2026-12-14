@@ -264,8 +264,9 @@ func applyCLIModelOverride(params *ResolvedAgentConfig, cliProvider, cliModel st
 	if cliModel == "" {
 		return
 	}
-	if params.Engine == agentkind.OpenCode {
-		// OpenCode must not infer a provider from a slashed model ID.
+	switch params.Engine {
+	case agentkind.OpenCode, agentkind.Kiro, agentkind.KiroCLIAlias:
+		// These CLIs accept opaque model IDs containing slashes.
 		params.Model = cliModel
 		params.ModelSplit = false
 		params.ModelSource = ValueSourceCLI

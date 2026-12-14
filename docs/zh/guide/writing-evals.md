@@ -88,7 +88,7 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # 可选的 CLI 具体版本；语义见下文
   # kwargs:
   #   edition: cn                 # qodercli 可选：global（默认）/ cn
@@ -226,7 +226,7 @@ workspace，因此 `collect_artifacts` 的 glob 不会（也不应）命中它�
 
 ### 自定义 Engine（Custom Engine）
 
-当 `engine.name` 不是内置引擎（`claude_code` / `codex` / `qodercli` / `qwen_code`）时，必须再写一个 `engine.custom` 段来告诉 skill-up 怎么调用你的 Agent。`transport: local`（在 runtime 内执行命令）和 `transport: http`（调用 HTTP agent 服务）均已支持。
+当 `engine.name` 不是内置引擎（`claude_code` / `codex` / `kiro` / `opencode` / `qodercli` / `qwen_code`）时，必须再写一个 `engine.custom` 段来告诉 skill-up 怎么调用你的 Agent。`transport: local`（在 runtime 内执行命令）和 `transport: http`（调用 HTTP agent 服务）均已支持。
 
 ```yaml
 engine:
@@ -779,6 +779,7 @@ input:
 | `claude_code` | 是 | `--resume` 标志 + 会话 ID |
 | `qodercli` | 是 | `-r <session-id>` 标志 |
 | `codex` | 是 | `codex resume <thread-id>` 命令 |
+| `kiro` | 是 | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | 是 | `opencode run --session <session-id>` |
 | `qwen_code` | 尚不支持 | 回退为批量模式 |
 | `custom` | 尚不支持 | 回退为批量模式 |
@@ -1357,6 +1358,16 @@ skill-up run ./evals/eval.yaml --engine qodercli --provider qoder --model 'team/
 ```
 
 这里的 provider 仅用于消除 CLI 解析歧义，路由和认证仍由 Qoder 管理。自定义模型需先在 Qoder 中配置。
+
+### Kiro CLI
+
+在运行环境中安装支持[非交互式 JSON 输出](https://kiro.dev/docs/cli/headless/)和 `--resume-id` 的 `kiro-cli`，登录或设置环境变量 `KIRO_API_KEY`。将 `engine.name` 设为 `kiro`（别名 `kiro-cli`），也可以直接运行：
+
+```bash
+skill-up run ./evals/eval.yaml --engine kiro
+```
+
+适配器将 [Skill](https://kiro.dev/docs/cli/skills/) 安装到工作区的 `.kiro/skills/`，原样传递 `--model`。工具权限由 Kiro 控制。适配器从 `runFinished` 读取最终回复，若回复被截断则报错。该适配器不安装 MCP 服务器，也不选择 CLI 版本。
 
 ### OpenCode 引擎
 

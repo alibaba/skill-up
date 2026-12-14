@@ -88,7 +88,7 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # Optional concrete CLI version; see version lifecycle below
   model:
     provider: dashscope
@@ -271,7 +271,7 @@ When the case deadline kills a custom engine before it writes its session result
 
 ### Custom Engine
 
-When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
+When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `kiro`, `opencode`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
 
 ```yaml
 engine:
@@ -917,6 +917,7 @@ Capture semantics:
 | `claude_code` | Yes | `--resume` flag with session ID |
 | `qodercli` | Yes | `-r <session-id>` flag |
 | `codex` | Yes | `codex resume <thread-id>` command |
+| `kiro` | Yes | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | Yes | `opencode run --session <session-id>` |
 | `qwen_code` | Not yet | Falls back to batch mode |
 | `custom` | Opt-in | `conversation_mode: stateful` with `SessionInput.session_id`; otherwise batch mode |
@@ -1551,6 +1552,21 @@ skill-up run ./evals/eval.yaml --engine qodercli --provider qoder --model 'team/
 
 The provider above only disambiguates CLI parsing; Qoder still owns routing and
 authentication. Configure any custom model in Qoder first.
+
+### Kiro CLI
+
+Install `kiro-cli` in the runtime and sign in there or set `KIRO_API_KEY` in
+its environment. Use a version that supports [headless JSON output](https://kiro.dev/docs/cli/headless/)
+and `--resume-id`. Set `engine.name` to `kiro` (alias `kiro-cli`) or run:
+
+```bash
+skill-up run ./evals/eval.yaml --engine kiro
+```
+
+The adapter installs [workspace skills](https://kiro.dev/docs/cli/skills/) in
+`.kiro/skills/` and forwards `--model` unchanged. Kiro controls tool permissions.
+The adapter reads the final answer from `runFinished` and rejects truncated
+answers. It does not install MCP servers or select a CLI version.
 
 ### OpenCode engine
 
