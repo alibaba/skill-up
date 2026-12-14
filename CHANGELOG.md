@@ -42,13 +42,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to ignore the file name and write the default template; the source
   file is selected with `--config`.
 
+- A truncated judge context excerpt no longer ends in the middle of a UTF-8
+  character. With a byte limit that fell inside a multibyte character, the
+  judge prompt carried an invalid byte sequence that showed up as `�`.
+
 - `skill-up debug judge` now applies a script judge's `timeout_seconds`. The
   debug command dropped it, so a script that ran past its deadline still
   passed.
 
-- A truncated judge context excerpt no longer ends in the middle of a UTF-8
-  character. With a byte limit that fell inside a multibyte character, the
-  judge prompt carried an invalid byte sequence that showed up as `�`.
+- Keep previously collected artifacts and download readable matches when the
+  workspace file listing is incomplete.
 
 ## [0.17.0] - 2026-12-08
 
