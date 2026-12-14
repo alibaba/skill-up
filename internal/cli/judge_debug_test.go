@@ -542,3 +542,24 @@ func TestRunJudgeDebug_ExpectConfiguredDenominator(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildJudgeFromConfigKeepsScriptTimeout(t *testing.T) {
+	timeout := 1
+	for _, tt := range []struct {
+		configured *int
+		want       int
+	}{{&timeout, 1}, {nil, 0}} {
+		cfg := config.JudgeConfig{Type: "script", ScriptPath: "judge.sh", TimeoutSeconds: tt.configured}
+		j, err := buildJudgeFromConfig(cfg, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sj, ok := j.(*judge.ScriptJudge)
+		if !ok {
+			t.Fatalf("got %T, want *judge.ScriptJudge", j)
+		}
+		if sj.TimeoutSeconds != tt.want {
+			t.Errorf("debug script judge timeout = %d, want %d", sj.TimeoutSeconds, tt.want)
+		}
+	}
+}

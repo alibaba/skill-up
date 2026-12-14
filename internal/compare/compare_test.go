@@ -118,6 +118,61 @@ func TestCompareIncludesMetadataDiff(t *testing.T) {
 	}
 }
 
+func TestCompareTimestampsEqualAcrossParsesAndOffsets(t *testing.T) {
+	t.Parallel()
+	// Parsing a timestamp whose offset is not a whole hour allocates a new
+	// time.Location each time, so one file read twice yields values that
+	// differ under ==. Build the locations here so the host zone cannot hide it.
+	at := func(offsetSeconds int) (start, end time.Time) {
+		zone := time.FixedZone("", offsetSeconds)
+		start = time.Date(2026, 4, 7, 10, 0, 0, 0, time.UTC).In(zone)
+		return start, start.Add(245 * time.Second)
+	}
+	const nepal = 5*3600 + 45*60
+	oldStart, oldEnd := at(nepal)
+	sameStart, sameEnd := at(nepal)
+	utcStart, utcEnd := at(0)
+	if oldStart.Location() == sameStart.Location() {
+		t.Fatal("fixture no longer has distinct locations for one instant")
+	}
+	oldInput := report.Input{StartTime: oldStart, EndTime: oldEnd}
+
+	for name, tt := range map[string]struct {
+		candidate report.Input
+		changed   bool
+	}{
+		"same file":    {report.Input{StartTime: sameStart, EndTime: sameEnd}, false},
+		"same instant": {report.Input{StartTime: utcStart, EndTime: utcEnd}, false},
+		"later":        {report.Input{StartTime: sameStart.Add(time.Second), EndTime: sameEnd.Add(time.Second)}, true},
+	} {
+		result := Compare(oldInput, tt.candidate, Options{})
+		if got := result.Metadata; got.StartTime.Changed != tt.changed || got.EndTime.Changed != tt.changed {
+			t.Errorf("%s: start changed = %t, end changed = %t, want %t", name, got.StartTime.Changed, got.EndTime.Changed, tt.changed)
+		}
+		text, err := Render(result, "text")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantDelta := "(unchanged)"
+		if tt.changed {
+			wantDelta = "(changed)"
+		}
+		rows := 0
+		for line := range strings.SplitSeq(string(text), "\n") {
+			if !strings.HasPrefix(line, "Start time:") && !strings.HasPrefix(line, "End time:") {
+				continue
+			}
+			rows++
+			if !strings.HasSuffix(line, wantDelta) {
+				t.Errorf("%s: text line %q, want %s", name, line, wantDelta)
+			}
+		}
+		if rows != 2 {
+			t.Errorf("%s: found %d timestamp rows in text output, want 2:\n%s", name, rows, text)
+		}
+	}
+}
+
 func TestCompareFailsRegressionAndTokenIncreaseGates(t *testing.T) {
 	t.Parallel()
 	limit := 20.0

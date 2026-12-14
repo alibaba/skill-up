@@ -32,6 +32,7 @@ Target selection:
 
 Project defaults are loaded automatically. To enable environment expansion in
 a project file after reviewing it, select it explicitly with --config ./.skill-up.yaml.`,
+	Args: usageOnError(cobra.NoArgs),
 	RunE: runInit,
 }
 
