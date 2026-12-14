@@ -128,6 +128,10 @@ func ResolveJudgeConfig(judgeCfg config.JudgeConfig, runner ResolvedAgentConfig,
 		})
 	}
 	provider, model := parseJudgeModel(judgeCfg.Model)
+	if runner.Engine == agentkind.Kiro || runner.Engine == agentkind.KiroCLIAlias {
+		// Kiro accepts opaque model IDs and has no provider namespace.
+		provider, model = "", judgeCfg.Model
+	}
 	// parseJudgeModel splits a legacy "provider/model" judge model; a judge
 	// model written as one field is the split that needs rejoining later.
 	modelSplit := provider != ""

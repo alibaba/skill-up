@@ -95,7 +95,7 @@ func TestKiroFailures(t *testing.T) {
 		{"error", `{"type":"runError","data":{"message":"unavailable"}}`, "", 0, "unavailable"},
 		{"failed", `{"type":"runFinished","data":{"status":"failed","finalText":"partial"}}`, "", 0, "status"},
 		{"empty", `{"type":"runFinished","data":{"status":"success","finalText":" "}}`, "", 0, "empty final text"},
-		{"truncated", `{"type":"runFinished","data":{"status":"success","finalText":"partial","finalTextTruncated":true}}`, "", 0, "truncated"},
+		{"truncated", `{"type":"runFinished","data":{"status":"success","finalText":"partial","finalTextTruncated":true}}`, "", 0, "truncated final text"},
 		{"changed session", `{"type":"runStarted","data":{"sessionId":"s2"}}` + "\n" + kiroFinished, "", 0, "session changed"},
 		{"wrong session", kiroFinished, "other", 0, "did not resume"},
 		{"process failed", kiroFinished, "", 3, "exited with code 3"},
@@ -164,7 +164,7 @@ func TestKiroToolUpdates(t *testing.T) {
 	const events = `{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read"}}}
 {"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call","toolCallId":"t2","title":"search"}}}
 {"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","rawInput":{"path":"a"}}}}
-{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"failed","title":"Reading a","content":[{"type":"content"}]}}}
+{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"failed","rawInput":{},"title":"Reading a","content":[{"type":"content"}]}}}
 `
 	r := &SessionResult{}
 	if err := parseKiroEvents(events+kiroFinished, r); err != nil {
@@ -181,7 +181,7 @@ func TestKiroToolUpdates(t *testing.T) {
 
 func TestKiroScopedTrust(t *testing.T) {
 	t.Parallel()
-	const tools = "read,grep"
+	const tools = "fs_read"
 	params := ResolveAdapterConfig(credential.ResolvedAgentConfig{Engine: agentkind.Kiro, Kwargs: map[string]string{"trust_tools": tools}}, nil)
 	ag, err := DetectAgentWithResolvedConfig(params)
 	if err != nil {
@@ -189,7 +189,19 @@ func TestKiroScopedTrust(t *testing.T) {
 	}
 	rt := &qwenTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: kiroFinished}}
 	_, err = ag.Run(context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()}, []transcript.Message{{Role: transcript.RoleUser, Content: "hi"}})
-	if err != nil || !strings.Contains(rt.lastCommand, "--trust-tools='read,grep'") {
+	if err != nil || !strings.Contains(rt.lastCommand, "--trust-tools='fs_read'") {
 		t.Fatalf("command %q: %v", rt.lastCommand, err)
+	}
+}
+
+func TestKiroLegacyJudgeModel(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{agentkind.Kiro, agentkind.KiroCLIAlias} {
+		runner := credential.ResolvedAgentConfig{Engine: name}
+		cfg := config.JudgeConfig{Type: "agent_judge", Model: "example/org/model"}
+		params := ResolveAdapterConfig(credential.ResolveJudgeConfig(cfg, runner, nil), nil)
+		if params.AppliedModel != cfg.Model || params.ModelSplit {
+			t.Errorf("%s judge model = %q, want %q", name, params.AppliedModel, cfg.Model)
+		}
 	}
 }

@@ -156,7 +156,7 @@ func (u kiroUpdate) appendToolEvent(res *SessionResult, calls map[string]*transc
 		})
 	case "tool_call_update":
 		if call := calls[u.ToolCallID]; call != nil {
-			if args, ok := u.RawInput.(map[string]any); ok {
+			if args, ok := u.RawInput.(map[string]any); ok && len(args) > 0 {
 				call.Arguments = args
 			}
 			if call.Name == "" {
@@ -207,8 +207,11 @@ func parseKiroEvents(output string, res *SessionResult) error {
 			if d.Status != "success" {
 				return fmt.Errorf("kiro run ended with status %q", d.Status)
 			}
-			if d.FinalTextTruncated || strings.TrimSpace(d.FinalText) == "" {
-				return errors.New("kiro returned truncated or empty final text")
+			if d.FinalTextTruncated {
+				return errors.New("kiro returned truncated final text")
+			}
+			if strings.TrimSpace(d.FinalText) == "" {
+				return errors.New("kiro returned empty final text")
 			}
 			res.FinalMessage = d.FinalText
 			res.Transcript = append(res.Transcript, transcript.Message{Role: transcript.RoleAssistant, Content: d.FinalText, Turn: 1})

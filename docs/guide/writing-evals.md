@@ -179,12 +179,13 @@ to an adapter and are now explicitly ignored with migration warnings. Use
 
 `engine.kwargs` is a free-form string map. Each agent reads only the keys it recognises; unknown keys are ignored. Unrecognised keys (typos like `bypas_sandbox`) emit a DEBUG log line — run with `-v` to surface them. CLI override: `--engine-kwarg key=value` (alias `--ek`), repeatable. Precedence: `--engine-kwarg` > `engine.kwargs` > default.
 
-| key | agent | `true` behaviour | unset / `false` |
+| key | agent | configured behaviour | default |
 | :---: | :---: | :--- | :--- |
 | `bypass_sandbox` | `codex` | Forces `--dangerously-bypass-approvals-and-sandbox`; overrides the runtime-derived choice. Use when the host kernel lacks Landlock support (e.g. some CI containers) | Default: `none` runtime → `--sandbox workspace-write`, with tool calls approved for the MCP servers skill-up installed whose names match `^[A-Za-z0-9_-]+$` (other names cannot be addressed by a Codex `-c` override, so Codex still rejects their calls); other runtimes already bypass |
 | `bypass_sandbox` | `claude_code` | No-op — claude already runs with `--permission-mode=bypassPermissions` | No-op |
 | `bypass_sandbox` | `qodercli` | No-op — no equivalent flag | No-op |
 | `bypass_sandbox` | `qwen_code` | No-op — `qwen_code` never imposes its own sandbox (`--yolo` only auto-approves tool calls; it does **not** isolate). Like `claude_code`/`qodercli`, isolation is the runtime's job | No-op |
+| `trust_tools` | `kiro` | Pass comma-separated tool IDs to `--trust-tools` for [headless approval](#kiro-cli) | Keep Kiro permissions |
 | `edition` | `qodercli` | Set to `cn` to use Qoder CLI CN (`qodercn`); switches the installer, credential env, user config/session root, MCP command, and run/resume command together | `global` (Qoder CLI from qoder.com) |
 
 For custom Codex providers (including `openai` with a custom `base_url`),
@@ -1566,8 +1567,10 @@ skill-up run ./evals/eval.yaml --engine kiro
 The adapter installs [workspace skills](https://kiro.dev/docs/cli/skills/) in
 `.kiro/skills/` and forwards `--model` unchanged. Kiro controls tool permissions.
 For [headless tool approval](https://kiro.dev/docs/cli/headless/), pass
-`--engine-kwarg trust_tools=read_file,grep_search` with tool IDs supported by
-your Kiro version. Trusted tools can act outside the workspace. On the
+`--engine-kwarg trust_tools=fs_read` with tool IDs supported by
+your Kiro version. Kiro denies calls that require interactive approval.
+A legacy `judge.model` inherits the runner’s tool list. Configure `judge.engine`
+separately for different permissions. Trusted tools can act outside the workspace. On the
 `none` runtime they run with your host privileges.
 
 Use an authenticated runtime with a Bash shell. Generic provider, API key
