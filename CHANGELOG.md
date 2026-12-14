@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   debug command dropped it, so a script that ran past its deadline still
   passed.
 
+- Keep previously collected artifacts and download readable matches when the
+  workspace file listing is incomplete.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
