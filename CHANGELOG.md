@@ -46,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   debug command dropped it, so a script that ran past its deadline still
   passed.
 
+- `skill-up run --runtime docker` or `--runtime opensandbox` now rejects
+  `environment.agent_home: temporary`, as the same setting in `eval.yaml`
+  already did. A dry run with the override used to accept it, and the real
+  run failed later in the runtime.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
