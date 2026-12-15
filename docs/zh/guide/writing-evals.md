@@ -1362,7 +1362,9 @@ skill-up run ./evals/eval.yaml --engine qodercli --provider qoder --model 'team/
 
 ### Kiro CLI
 
-如果自定义包装器使用了 `kiro` 或 `kiro-cli`，请改名（例如 `engine.name: local-kiro`），或删除 `engine.custom` 以使用内置适配器。显式指定 `--model auto` 或 `engine.model.name: auto` 会启用 Kiro 的自动选择模式。省略模型则保留运行环境的默认值。对于 `tool_called`，优先使用 Kiro 为该次调用提供的工具 ID，否则使用显示标题。
+如果自定义包装器使用了 `kiro` 或 `kiro-cli`，请改名（例如 `engine.name: local-kiro`），或删除 `engine.custom` 以使用内置适配器。显式指定 `--model auto` 或 `engine.model.name: auto` 会启用 Kiro 的自动选择模式。省略模型则保留运行环境的默认值。`ZCODE_MODEL` 等提供商环境变量不会覆盖 Kiro 的模型选择。
+
+对于 `tool_called`，优先使用 Kiro 为该次调用提供的工具 ID。如果没有显式的工具 ID，适配器会提取调用 ID 中 `_tooluse_` 之前的前缀（例如 `run_command_tooluse_abc` 中的 `run_command`）。两者都没有时，使用显示标题。
 
 在运行环境中安装支持[非交互式 JSON 输出](https://kiro.dev/docs/cli/headless/)和 `--resume-id` 的 `kiro-cli`，登录或设置环境变量 `KIRO_API_KEY`。将 `engine.name` 设为 `kiro`（别名 `kiro-cli`），也可以直接运行：
 

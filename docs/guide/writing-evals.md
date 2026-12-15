@@ -1567,8 +1567,13 @@ skill-up run ./evals/eval.yaml --engine kiro
 If your custom wrapper uses either reserved name, rename it (for example,
 `engine.name: local-kiro`) or remove `engine.custom` to use the built-in adapter.
 An explicit `--model auto` or `engine.model.name: auto` selects Kiro's automatic
-mode. Omit the model to keep the runtime default. For `tool_called`, use the
-tool ID when Kiro reports it for that call, otherwise use the display title.
+mode. Omit the model to keep the runtime default. Provider variables such as
+`ZCODE_MODEL` do not override Kiro's model selection.
+
+For `tool_called`, use the tool ID reported by Kiro. When a call has no
+explicit tool ID, the adapter uses the prefix before `_tooluse_` in the call
+ID (for example, `run_command` in `run_command_tooluse_abc`). If neither is
+available, it uses the display title.
 
 The adapter installs [workspace skills](https://kiro.dev/docs/cli/skills/) in
 `.kiro/skills/` and forwards `--model` unchanged. Kiro controls tool permissions.

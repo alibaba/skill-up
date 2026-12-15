@@ -20,14 +20,18 @@ import (
 
 const kiroFinished = `{"type":"runFinished","data":{"sessionId":"s1","status":"success","stopReason":"end_turn","finalText":"kiro answer","finalTextTruncated":false}}`
 
-func TestKiroExplicitAuto(t *testing.T) {
-	t.Parallel()
+func TestKiroModelSelection(t *testing.T) {
+	t.Setenv("ZCODE_MODEL", "unrelated-model")
 	for _, name := range []string{agentkind.Kiro, agentkind.KiroCLIAlias} {
 		for _, tc := range []struct{ yamlModel, cliModel, want string }{
-			{"other", "auto", "auto"}, {"auto", "", "auto"}, {"", "", ""},
+			{"other", "auto", "auto"},
+			{"auto", "", "auto"},
+			{"", "", ""},
+			{"custom", "", "custom"},
+			{"auto", "custom", "custom"},
 		} {
 			var engine config.EngineConfig
-			if err := yaml.Unmarshal([]byte("name: "+name+"\nmodel:\n  name: "+tc.yamlModel+"\n"), &engine); err != nil {
+			if err := yaml.Unmarshal([]byte("name: "+name+"\nmodel:\n  provider: zcode\n  name: "+tc.yamlModel+"\n"), &engine); err != nil {
 				t.Fatal(err)
 			}
 			cfg := credential.ResolveRunnerConfig(engine, nil, credential.CLIOverrides{Model: tc.cliModel})
@@ -40,7 +44,10 @@ func TestKiroExplicitAuto(t *testing.T) {
 				t.Fatalf("unexpected adapter %T", ag)
 			}
 			cmd := k.chatCommand("")
-			if cfg.Model != tc.want || strings.Contains(cmd, "--model 'auto'") != (tc.want == "auto") {
+			if tc.want == "" && strings.Contains(cmd, "--model ") {
+				t.Errorf("%s: expected runtime default, got %s", name, cmd)
+			}
+			if tc.want != "" && !strings.Contains(cmd, "--model '"+tc.want+"'") {
 				t.Errorf("%s YAML=%q CLI=%q: got %s", name, tc.yamlModel, tc.cliModel, cmd)
 			}
 		}

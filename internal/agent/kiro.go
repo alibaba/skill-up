@@ -185,7 +185,12 @@ func (u kiroUpdate) appendToolEvent(res *SessionResult, calls map[string]*transc
 	switch u.Kind {
 	case "tool_call":
 		args, _ := u.RawInput.(map[string]any)
-		call := &transcript.ToolCallInfo{ID: u.ToolCallID, Name: u.Title, Arguments: args}
+		name := u.Title
+		// Trusted calls may skip approval metadata. Explicit IDs still win at the end of the stream.
+		if prefix, suffix, ok := strings.Cut(u.ToolCallID, "_tooluse_"); ok && prefix != "" && suffix != "" {
+			name = prefix
+		}
+		call := &transcript.ToolCallInfo{ID: u.ToolCallID, Name: name, Arguments: args}
 		calls[u.ToolCallID] = call
 		res.Transcript = append(res.Transcript, transcript.Message{
 			Role: transcript.RoleToolCall, Turn: 1,

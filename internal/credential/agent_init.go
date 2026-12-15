@@ -317,7 +317,8 @@ func normalizeLegacyModel(params *ResolvedAgentConfig) {
 }
 
 func resolveProviderScopedFields(params *ResolvedAgentConfig, resolver *Resolver) {
-	if params.Provider == "" {
+	// Kiro owns routing and authentication even when a reused suite names a provider.
+	if params.Provider == "" || agentkind.IsKiro(params.Engine) {
 		return
 	}
 
