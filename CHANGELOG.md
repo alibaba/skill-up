@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
   rounding.
 
+- Keep multiline evidence and literal pipes inside their cells in the
+  `benchmark.md` expectations table. Regex assertions keep a visible `\|`,
+  inline code such as `` `make 2>&1` `` shows its characters as written, and
+  existing Markdown escapes such as `\*` keep working.
+
 - Show `prompt changed` in text comparisons when a shared case's recorded
   prompts differ, even if its pass/fail status stayed the same.
 
