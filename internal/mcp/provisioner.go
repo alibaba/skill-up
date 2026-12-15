@@ -360,7 +360,7 @@ func resolveReferencedEnv(value string, lookupEnv func(string) (string, bool)) (
 		}
 		return map[string]string{name: resolved}, nil
 	}
-	if strings.HasPrefix(value, "$") {
+	if !validEnvRefSyntax(value) {
 		return nil, fmt.Errorf("invalid environment variable reference %q", value)
 	}
 
@@ -389,7 +389,7 @@ func resolveEnvValue(value string, lookupEnv func(string) (string, bool)) (strin
 		}
 		return resolved, nil
 	}
-	if strings.HasPrefix(value, "$") {
+	if !validEnvRefSyntax(value) {
 		return "", fmt.Errorf("invalid environment variable reference %q", value)
 	}
 
@@ -407,6 +407,17 @@ func resolveEnvValue(value string, lookupEnv func(string) (string, bool)) (strin
 		return "", fmt.Errorf("referenced environment variable %s is not set", strings.Join(missing, ", "))
 	}
 	return resolved, nil
+}
+
+// validEnvRefSyntax checks values starting with a dollar sign. A bare name
+// must occupy the whole value, while braced references can be part of a template.
+func validEnvRefSyntax(value string) bool {
+	name, leadingDollar := strings.CutPrefix(value, "$")
+	if !leadingDollar || envNamePattern.MatchString(name) {
+		return true
+	}
+	literals := envRefPattern.ReplaceAllString(value, "_")
+	return !strings.HasPrefix(literals, "$") && !strings.Contains(literals, "${")
 }
 
 func wholeEnvRef(value string) (string, bool) {

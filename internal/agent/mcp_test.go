@@ -347,6 +347,31 @@ func TestInstallMCPServersReportsBuilderAndExitErrors(t *testing.T) {
 	}
 }
 
+func TestMCPInstallCommandLeadingBracedEndpoint(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == platform.GOOSWindows {
+		t.Skip("argument capture requires a POSIX shell")
+	}
+
+	server := runtime.MCPServerConfig{Name: "remote", Endpoint: "${MCP_BASE}/tools"}
+	script, err := buildClaudeCompatibleMCPInstallCmd("capture", "capture", server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script = "capture() { printf '%s\\n' \"$@\"; };\n" + script
+	for _, base := range []string{"https://example.test", "https://example.test/a b"} {
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
+		cmd.Env = []string{"MCP_BASE=" + base}
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("capture failed: %v: %s", err, output)
+		}
+		if want := base + "/tools"; !strings.HasSuffix(string(output), "\n"+want+"\n") {
+			t.Errorf("want final argument %q, got %q", want, output)
+		}
+	}
+}
+
 func TestMCPCommandValidationHelpers(t *testing.T) {
 	t.Parallel()
 

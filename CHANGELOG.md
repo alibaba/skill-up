@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   result file was compared with itself. Timestamps are now compared as
   instants in every output format.
 
+- MCP endpoints can now start with a braced environment variable followed
+  by a path, such as `${MCP_BASE}/tools`.
+
 - `skill-up compare --max-token-increase-percent` no longer fails a token
   increase that equals the limit. Going from 100 to 107 tokens with a limit
   of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
