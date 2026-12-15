@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/logging"
@@ -501,12 +502,17 @@ func limitLines(s string, maxLines int) string {
 	return strings.Join(lines[:maxLines], "")
 }
 
+// truncateBytes cuts s to at most maxBytes without splitting a UTF-8
+// character, which the judge prompt would otherwise show as U+FFFD.
 func truncateBytes(s string, maxBytes int) string {
-	if maxBytes <= 0 || len([]byte(s)) <= maxBytes {
+	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
-	b := []byte(s)
-	return string(b[:maxBytes])
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
 }
 
 func safeMaterialName(s string) string {
