@@ -16,6 +16,13 @@ import (
 // KiroAgent runs an authenticated Kiro CLI in the selected runtime.
 type KiroAgent struct{ CLIAgent }
 
+func detectKiroAgent(cfg Config) (Agent, error) {
+	if cfg.Custom != nil {
+		return nil, errors.New(agentkind.KiroCustomConflict)
+	}
+	return NewKiroAgent(cfg), nil
+}
+
 // NewKiroAgent configures Kiro's workspace skill discovery and preflight.
 func NewKiroAgent(cfg Config) *KiroAgent {
 	if cfg.Name == "" {
@@ -135,6 +142,14 @@ type kiroEvent struct {
 }
 
 type kiroUpdate struct {
+	Meta struct {
+		Kiro struct {
+			kiroInteraction
+
+			ToolID  string          `json:"toolId"`
+			Pending kiroInteraction `json:"pendingInteraction"`
+		} `json:"kiro"`
+	} `json:"_meta"`
 	Kind       string          `json:"sessionUpdate"`
 	ToolCallID string          `json:"toolCallId"`
 	Title      string          `json:"title"`
@@ -142,6 +157,28 @@ type kiroUpdate struct {
 	RawInput   any             `json:"rawInput"`
 	RawOutput  json.RawMessage `json:"rawOutput"`
 	Content    json.RawMessage `json:"content"`
+}
+
+type kiroInteraction struct {
+	ToolCallID string `json:"toolCallId"`
+	Meta       struct {
+		Kiro struct {
+			ToolID string `json:"toolId"`
+		} `json:"kiro"`
+	} `json:"_meta"`
+}
+
+// Kiro may report the tool ID separately from the call's display title.
+func (u kiroUpdate) recordToolID(ids map[string]string) {
+	meta := u.Meta.Kiro
+	if u.ToolCallID != "" && meta.ToolID != "" {
+		ids[u.ToolCallID] = meta.ToolID
+	}
+	for _, interaction := range []kiroInteraction{meta.kiroInteraction, meta.Pending} {
+		if id := interaction.Meta.Kiro.ToolID; id != "" && interaction.ToolCallID != "" {
+			ids[interaction.ToolCallID] = id
+		}
+	}
 }
 
 func (u kiroUpdate) appendToolEvent(res *SessionResult, calls map[string]*transcript.ToolCallInfo) {
@@ -183,8 +220,17 @@ func (u kiroUpdate) appendToolEvent(res *SessionResult, calls map[string]*transc
 
 func parseKiroEvents(output string, res *SessionResult) error {
 	calls := make(map[string]*transcript.ToolCallInfo)
+	ids := make(map[string]string)
+	defer func() {
+		for id, name := range ids {
+			if call := calls[id]; call != nil {
+				call.Name = name
+			}
+		}
+	}()
 	for line := range strings.SplitSeq(output, "\n") {
-		if strings.TrimSpace(line) == "" {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "[INFO] [KRS] ") {
 			continue
 		}
 		var ev kiroEvent
@@ -202,21 +248,27 @@ func parseKiroEvents(output string, res *SessionResult) error {
 		case "runError":
 			return fmt.Errorf("kiro run failed: %s", d.Message)
 		case "sessionUpdate":
+			d.Update.recordToolID(ids)
 			d.Update.appendToolEvent(res, calls)
 		case "runFinished":
-			if d.Status != "success" {
-				return fmt.Errorf("kiro run ended with status %q", d.Status)
-			}
-			if d.FinalTextTruncated {
-				return errors.New("kiro returned truncated final text")
-			}
-			if strings.TrimSpace(d.FinalText) == "" {
-				return errors.New("kiro returned empty final text")
-			}
-			res.FinalMessage = d.FinalText
-			res.Transcript = append(res.Transcript, transcript.Message{Role: transcript.RoleAssistant, Content: d.FinalText, Turn: 1})
-			return nil
+			return ev.finish(res)
 		}
 	}
 	return errors.New("kiro stream ended without runFinished")
+}
+
+func (ev kiroEvent) finish(res *SessionResult) error {
+	d := ev.Data
+	if d.Status != "success" {
+		return fmt.Errorf("kiro run ended with status %q", d.Status)
+	}
+	if d.FinalTextTruncated {
+		return errors.New("kiro returned truncated final text")
+	}
+	if strings.TrimSpace(d.FinalText) == "" {
+		return errors.New("kiro returned empty final text")
+	}
+	res.FinalMessage = d.FinalText
+	res.Transcript = append(res.Transcript, transcript.Message{Role: transcript.RoleAssistant, Content: d.FinalText, Turn: 1})
+	return nil
 }

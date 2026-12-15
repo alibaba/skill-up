@@ -1564,6 +1564,12 @@ and `--resume-id`. Set `engine.name` to `kiro` (alias `kiro-cli`) or run:
 skill-up run ./evals/eval.yaml --engine kiro
 ```
 
+If your custom wrapper uses either reserved name, rename it (for example,
+`engine.name: local-kiro`) or remove `engine.custom` to use the built-in adapter.
+An explicit `--model auto` or `engine.model.name: auto` selects Kiro's automatic
+mode. Omit the model to keep the runtime default. For `tool_called`, use the
+tool ID when Kiro reports it for that call, otherwise use the display title.
+
 The adapter installs [workspace skills](https://kiro.dev/docs/cli/skills/) in
 `.kiro/skills/` and forwards `--model` unchanged. Kiro controls tool permissions.
 For [headless tool approval](https://kiro.dev/docs/cli/headless/), pass

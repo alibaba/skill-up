@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/alibaba/skill-up/internal/agent"
+	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/evaluator"
@@ -523,6 +524,10 @@ func resolveEvalConfig(evalCfg *config.EvalConfig, engineName string) *config.Ev
 		evalCfg = config.DefaultEvalConfig()
 	}
 
+	if agentkind.IsKiro(engineName) && !agentkind.IsKiro(evalCfg.Engine.Name) {
+		// An explicit override replaces an unrelated wrapper.
+		evalCfg.Engine.Custom = nil
+	}
 	evalCfg.Engine.Name = engineName
 
 	return evalCfg

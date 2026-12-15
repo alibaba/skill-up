@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/credential"
@@ -17,6 +19,44 @@ import (
 )
 
 const kiroFinished = `{"type":"runFinished","data":{"sessionId":"s1","status":"success","stopReason":"end_turn","finalText":"kiro answer","finalTextTruncated":false}}`
+
+func TestKiroExplicitAuto(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{agentkind.Kiro, agentkind.KiroCLIAlias} {
+		for _, tc := range []struct{ yamlModel, cliModel, want string }{
+			{"other", "auto", "auto"}, {"auto", "", "auto"}, {"", "", ""},
+		} {
+			var engine config.EngineConfig
+			if err := yaml.Unmarshal([]byte("name: "+name+"\nmodel:\n  name: "+tc.yamlModel+"\n"), &engine); err != nil {
+				t.Fatal(err)
+			}
+			cfg := credential.ResolveRunnerConfig(engine, nil, credential.CLIOverrides{Model: tc.cliModel})
+			ag, err := DetectAgentWithResolvedConfig(ResolveAdapterConfig(cfg, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			k, ok := ag.(*KiroAgent)
+			if !ok {
+				t.Fatalf("unexpected adapter %T", ag)
+			}
+			cmd := k.chatCommand("")
+			if cfg.Model != tc.want || strings.Contains(cmd, "--model 'auto'") != (tc.want == "auto") {
+				t.Errorf("%s YAML=%q CLI=%q: got %s", name, tc.yamlModel, tc.cliModel, cmd)
+			}
+		}
+	}
+}
+
+func TestKiroWrapperCannotReachBuiltin(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{agentkind.Kiro, agentkind.KiroCLIAlias} {
+		engine := config.EngineConfig{Name: name, Custom: &config.CustomEngineConfig{Transport: "local", Local: &config.CustomLocalConfig{Command: "wrapper"}}}
+		runner := credential.ResolveRunnerConfig(engine, nil, credential.CLIOverrides{})
+		if _, err := DetectAgentWithResolvedConfig(ResolveAdapterConfig(runner, nil)); err == nil || !strings.Contains(err.Error(), "rename") {
+			t.Errorf("%s: got %v, want rename instructions", name, err)
+		}
+	}
+}
 
 func TestKiroConfiguration(t *testing.T) {
 	t.Parallel()

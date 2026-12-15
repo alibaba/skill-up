@@ -128,7 +128,7 @@ func ResolveJudgeConfig(judgeCfg config.JudgeConfig, runner ResolvedAgentConfig,
 		})
 	}
 	provider, model := parseJudgeModel(judgeCfg.Model)
-	if runner.Engine == agentkind.Kiro || runner.Engine == agentkind.KiroCLIAlias {
+	if agentkind.IsKiro(runner.Engine) {
 		// Kiro accepts opaque model IDs and has no provider namespace.
 		provider, model = "", judgeCfg.Model
 	}
@@ -171,11 +171,9 @@ func parseJudgeModel(value string) (provider, model string) {
 }
 
 func resolveResolvedAgentConfig(in agentResolveInput) ResolvedAgentConfig {
-	// A built-in engine ignores any engine.custom block, so it is not carried
-	// into the init params — otherwise downstream logic (e.g. the model "auto"
-	// strip) would mistake a built-in engine for a custom one.
 	custom := customengine.CloneConfig(in.engine.Custom)
-	if config.IsBuiltinEngineName(in.engine.Name) {
+	// Keep Kiro collisions visible to the factory even without YAML validation.
+	if config.IsBuiltinEngineName(in.engine.Name) && !agentkind.IsKiro(in.engine.Name) {
 		custom = nil
 	}
 	params := ResolvedAgentConfig{
@@ -311,7 +309,7 @@ func normalizeLegacyModel(params *ResolvedAgentConfig) {
 		return
 	}
 	switch params.Engine {
-	case agentkind.QoderCLI, agentkind.QoderAlias, agentkind.QoderCLIAlias:
+	case agentkind.QoderCLI, agentkind.QoderAlias, agentkind.QoderCLIAlias, agentkind.Kiro, agentkind.KiroCLIAlias:
 		return
 	default:
 		params.Model = ""

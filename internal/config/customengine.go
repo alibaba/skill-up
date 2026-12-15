@@ -165,8 +165,7 @@ func IsBuiltinTemplateVar(name string) bool {
 // ResolveCustomEngineConfig runs environment-variable resolution and engine
 // validation for the current engine.Name. The loader intentionally defers
 // this: the final engine name is only known after CLI overrides (--engine),
-// so callers invoke this once that name is settled. It is a no-op for built-in
-// engines, which ignore any engine.custom block.
+// so callers invoke this once that name is settled.
 func ResolveCustomEngineConfig(cfg *EvalConfig) error {
 	return ResolveCustomEngineConfigWithOptions(cfg, ResolveCustomEngineOptions{})
 }
