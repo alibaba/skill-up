@@ -683,6 +683,9 @@ func applyRuntimeTypeOverride(evalCfg *config.EvalConfig, cmd *cobra.Command) er
 	if !slices.Contains(validRuntimeTypes, value) {
 		return fmt.Errorf("invalid --runtime %q (supported: %s)", value, strings.Join(validRuntimeTypes, ", "))
 	}
+	if value != runtimeTypeNone && strings.TrimSpace(evalCfg.Environment.AgentHome) == "temporary" {
+		return fmt.Errorf("--runtime %s is incompatible with environment.agent_home: temporary (requires runtime none)", value)
+	}
 	if value == runtimeTypeNone && evalCfg.Environment.NetworkPolicy != "" {
 		return fmt.Errorf("--runtime none is incompatible with network_policy %q (none cannot enforce network isolation)", evalCfg.Environment.NetworkPolicy)
 	}

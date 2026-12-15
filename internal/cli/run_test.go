@@ -2089,6 +2089,32 @@ func TestApplyRunConfigOverrides_RuntimeTypeRejectsInvalid(t *testing.T) {
 	}
 }
 
+func TestApplyRunConfigOverrides_RuntimeTypeRejectsTemporaryAgentHome(t *testing.T) {
+	t.Parallel()
+
+	for _, runtimeType := range []string{"docker", testRuntimeOpenSandbox, runtimeTypeNone} {
+		cmd := &cobra.Command{}
+		cmd.Flags().String(runtimeFlagName, "", "")
+		if err := cmd.Flags().Set(runtimeFlagName, runtimeType); err != nil {
+			t.Fatalf("set runtime: %v", err)
+		}
+		cfg := config.DefaultEvalConfig()
+		cfg.Environment.Type = runtimeTypeNone
+		cfg.Environment.AgentHome = "temporary"
+		cfg.Environment.Image = "alpine:latest"
+		err := applyRunConfigOverrides(cfg, cmd)
+		if runtimeType == runtimeTypeNone {
+			if err != nil {
+				t.Errorf("--runtime none with agent_home temporary: %v", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "agent_home: temporary") {
+			t.Errorf("--runtime %s with agent_home temporary: error = %v, want agent_home rejection", runtimeType, err)
+		}
+	}
+}
+
 func TestApplyRunConfigOverrides_RuntimeTypeNoneRejectsNetworkPolicy(t *testing.T) {
 	t.Parallel()
 
