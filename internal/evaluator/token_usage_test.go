@@ -218,6 +218,7 @@ func assertRetryUsage(t *testing.T, report *tokenusage.Report) {
 		InputTokens:     tokenusage.Ptr(150),
 		OutputTokens:    tokenusage.Ptr(15),
 		CacheReadTokens: tokenusage.Ptr(60),
+		TotalTokens:     tokenusage.Ptr(165),
 	})
 	judgeEntry := requireSingleEntry(t, report.Judges, "judge")
 	if judgeEntry.JudgeType != "agent_judge" || judgeEntry.Provider != testOpenAIProvider || judgeEntry.Model != "gpt-judge" {
@@ -227,6 +228,7 @@ func assertRetryUsage(t *testing.T, report *tokenusage.Report) {
 		InputTokens:     tokenusage.Ptr(50),
 		OutputTokens:    tokenusage.Ptr(5),
 		CacheReadTokens: tokenusage.Ptr(13),
+		TotalTokens:     tokenusage.Ptr(55),
 	})
 }
 
@@ -283,12 +285,14 @@ func assertPartialRetryUsage(t *testing.T, report *tokenusage.Report) {
 	assertTokenCounts(t, agentEntry.Counts, tokenusage.Counts{
 		InputTokens:  tokenusage.Ptr(150),
 		OutputTokens: tokenusage.Ptr(5),
+		TotalTokens:  tokenusage.Ptr(55),
 		Partial:      true,
 	})
 	judgeEntry := requireSingleEntry(t, report.Judges, "judge")
 	assertTokenCounts(t, judgeEntry.Counts, tokenusage.Counts{
 		InputTokens:  tokenusage.Ptr(20),
 		OutputTokens: tokenusage.Ptr(2),
+		TotalTokens:  tokenusage.Ptr(22),
 		Partial:      true,
 	})
 }
@@ -353,6 +357,66 @@ func TestExecuteCaseAccumulatesUserSimulatorAndAgentUsageAcrossTurns(t *testing.
 	assertSimulatedTurnsUsage(t, result.TokenUsage)
 }
 
+func TestExecuteCaseGroupsUserSimulatorUsageByObservedModel(t *testing.T) {
+	t.Parallel()
+
+	ag := &mockResumerAgent{
+		mockAgent: mockAgent{name: "simulated"},
+		runTurnFunc: func(_ context.Context, _ runtime.Runtime, _ agent.ExecOptions, _ transcript.Message, _ string) (*agent.SessionResult, error) {
+			return &agent.SessionResult{FinalMessage: "ack", SessionID: "session-1"}, nil
+		},
+	}
+	simulator := &scriptedSimulator{
+		decisions: []usersimulator.Decision{
+			{Action: "reply", Message: "follow up"},
+			{Action: "stop", Reason: "done"},
+		},
+		usage: []*tokenusage.Entry{
+			{
+				Role:     tokenusage.RoleUserSimulator,
+				Provider: testOpenAIProvider,
+				Model:    "model-a",
+				Counts:   tokenusage.Counts{InputTokens: tokenusage.Ptr(6)},
+			},
+			{
+				Role:     tokenusage.RoleUserSimulator,
+				Provider: testOpenAIProvider,
+				Model:    "model-b",
+				Counts:   tokenusage.Counts{InputTokens: tokenusage.Ptr(4)},
+			},
+		},
+	}
+	e := newTestEvaluator(EvalOptions{
+		Agent:     ag,
+		Simulator: simulator,
+		EvalCfg: &config.EvalConfig{
+			Engine: config.EngineConfig{Name: "codex"},
+			Cases:  config.CasesConfig{Defaults: config.CaseDefaults{MaxTurns: 3}},
+		},
+	})
+	result := e.executeCase(context.Background(), &config.CaseConfig{
+		ID:            "simulated-models",
+		Input:         config.Input{Prompt: "start"},
+		UserSimulator: &config.UserSimulatorScenario{Scenario: "follow up"},
+	}, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, nil)
+	if result.Error != nil || result.TokenUsage == nil {
+		t.Fatalf("result = %+v", result)
+	}
+	if len(result.TokenUsage.UserSimulator) != 2 {
+		t.Fatalf("simulator entries = %#v, want separate observed-model buckets", result.TokenUsage.UserSimulator)
+	}
+	for _, entry := range result.TokenUsage.UserSimulator {
+		switch entry.Model {
+		case "model-a":
+			assertTokenCounts(t, entry.Counts, tokenusage.Counts{InputTokens: tokenusage.Ptr(6)})
+		case "model-b":
+			assertTokenCounts(t, entry.Counts, tokenusage.Counts{InputTokens: tokenusage.Ptr(4)})
+		default:
+			t.Fatalf("unexpected simulator model %q in %#v", entry.Model, result.TokenUsage.UserSimulator)
+		}
+	}
+}
+
 func assertSimulatedTurnsUsage(t *testing.T, report *tokenusage.Report) {
 	t.Helper()
 	agentEntry := requireSingleEntry(t, report.EvaluatedAgent, "agent")
@@ -360,6 +424,7 @@ func assertSimulatedTurnsUsage(t *testing.T, report *tokenusage.Report) {
 		InputTokens:     tokenusage.Ptr(20),
 		OutputTokens:    tokenusage.Ptr(10),
 		CacheReadTokens: tokenusage.Ptr(4),
+		TotalTokens:     tokenusage.Ptr(30),
 	})
 	simEntry := requireSingleEntry(t, report.UserSimulator, "simulator")
 	if simEntry.Provider != testOpenAIProvider || simEntry.Model != "sim-model" {
@@ -369,6 +434,7 @@ func assertSimulatedTurnsUsage(t *testing.T, report *tokenusage.Report) {
 		InputTokens:     tokenusage.Ptr(10),
 		OutputTokens:    tokenusage.Ptr(5),
 		CacheReadTokens: tokenusage.Ptr(1),
+		TotalTokens:     tokenusage.Ptr(15),
 		Partial:         true,
 	})
 }

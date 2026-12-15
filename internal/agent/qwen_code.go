@@ -285,10 +285,8 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 			}
 			usage = parsed.usage
 			model = parsed.model
-			if usage != nil {
-				inputTokens = usage.InputTotal()
-				outputTokens = usage.OutputTotal()
-			}
+			inputTokens = parsed.legacyInputTokens
+			outputTokens = parsed.legacyOutputTokens
 		},
 	)
 	defer cleanupSession()
@@ -410,27 +408,22 @@ func (m qwenUsageMetadata) counts() tokenusage.Counts {
 }
 
 // parseQwenSessionFile reads qwen's chat JSONL and returns the transcript, the
-// final assistant message, high-water token counts, and the number of
-// assistant lines with visible text. Token semantics follow the other agents:
-// max input (promptTokenCount) and max output (candidatesTokenCount +
-// thoughtsTokenCount) across assistant lines. The response count is taken per
-// line because one line can split into several transcript entries.
+// final assistant message, legacy high-water token counts, and the number of
+// assistant lines with visible text. The response count is taken per line
+// because one line can split into several transcript entries.
 func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg string, inputTokens, outputTokens, responses int) { //nolint:nonamedreturns // named returns document the five positional results
 	parsed := parseQwenSessionFileResult(sf)
-	inputTokens, outputTokens = 0, 0
-	if parsed.usage != nil {
-		inputTokens = parsed.usage.InputTotal()
-		outputTokens = parsed.usage.OutputTotal()
-	}
-	return parsed.transcript, parsed.finalMsg, inputTokens, outputTokens, parsed.responses
+	return parsed.transcript, parsed.finalMsg, parsed.legacyInputTokens, parsed.legacyOutputTokens, parsed.responses
 }
 
 type qwenSessionParseResult struct {
-	transcript transcript.Transcript
-	finalMsg   string
-	model      string
-	usage      *tokenusage.Counts
-	responses  int
+	transcript         transcript.Transcript
+	finalMsg           string
+	model              string
+	usage              *tokenusage.Counts
+	legacyInputTokens  int
+	legacyOutputTokens int
+	responses          int
 }
 
 func parseQwenSessionFileResult(sf string) qwenSessionParseResult {
@@ -444,6 +437,7 @@ func parseQwenSessionFileResult(sf string) qwenSessionParseResult {
 	turn := 0
 	var finalMsg, model string
 	var usage *tokenusage.Counts
+	legacyInputTokens, legacyOutputTokens := 0, 0
 	responses := 0
 
 	scanner := bufio.NewScanner(file)
@@ -473,8 +467,11 @@ func parseQwenSessionFileResult(sf string) qwenSessionParseResult {
 			responses++
 		}
 		if ev.Type == qwenTypeAssistant && ev.UsageMetadata != nil {
-			if counts := ev.UsageMetadata.counts(); counts.Known() {
-				usage = tokenusage.Max(usage, &counts)
+			counts := ev.UsageMetadata.counts()
+			legacyInputTokens = max(legacyInputTokens, counts.InputTotal())
+			legacyOutputTokens = max(legacyOutputTokens, counts.OutputTotal())
+			if counts.Known() {
+				usage = tokenusage.Sum(usage, &counts)
 			}
 		}
 	}
@@ -482,7 +479,15 @@ func parseQwenSessionFileResult(sf string) qwenSessionParseResult {
 	if finalMsg == "" {
 		finalMsg = transcript.Transcript(messages).FinalAssistantMessage()
 	}
-	return qwenSessionParseResult{transcript: messages, finalMsg: finalMsg, model: model, usage: usage, responses: responses}
+	return qwenSessionParseResult{
+		transcript:         messages,
+		finalMsg:           finalMsg,
+		model:              model,
+		usage:              usage,
+		legacyInputTokens:  legacyInputTokens,
+		legacyOutputTokens: legacyOutputTokens,
+		responses:          responses,
+	}
 }
 
 // appendQwenMessageParts projects one session line's parts into transcript

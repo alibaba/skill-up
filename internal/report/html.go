@@ -355,7 +355,7 @@ func (r *HTMLReporter) buildTemplateData(in Input) (htmlReportData, error) {
 		AgentTokens:        in.TotalTokens,
 		JudgeTokens:        in.JudgeTokens,
 		OverallTokens:      in.TotalTokens + in.JudgeTokens,
-		TokenUsage:         in.TokenUsage,
+		TokenUsage:         resolveTokenUsageTotals(in.TokenUsage),
 		Summary: embeddedSummary{
 			Total:    len(cases),
 			Passed:   counts.passed,

@@ -82,6 +82,18 @@ func (c Counts) OutputTotal() int {
 	return *c.OutputTokens
 }
 
+// EffectiveTotal returns the reported total, or Input + Output when both are
+// known. It returns nil when neither form can be determined.
+func (c Counts) EffectiveTotal() *int {
+	if c.TotalTokens != nil {
+		return c.TotalTokens
+	}
+	if c.InputTokens != nil && c.OutputTokens != nil {
+		return Ptr(*c.InputTokens + *c.OutputTokens)
+	}
+	return nil
+}
+
 // Sum adds the reported counters from a and b. A counter neither side reported
 // remains nil; if only one side reported a counter, the known value is kept
 // and Partial is set so callers do not mistake a partial sum for a complete
@@ -103,7 +115,7 @@ func Sum(a, b *Counts) *Counts {
 	sum.OutputTokens = sumPtr(a.OutputTokens, b.OutputTokens, &sum.Partial)
 	sum.CacheReadTokens = sumPtr(a.CacheReadTokens, b.CacheReadTokens, &sum.Partial)
 	sum.CacheWriteTokens = sumPtr(a.CacheWriteTokens, b.CacheWriteTokens, &sum.Partial)
-	sum.TotalTokens = sumPtr(a.TotalTokens, b.TotalTokens, &sum.Partial)
+	sum.TotalTokens = sumPtr(a.EffectiveTotal(), b.EffectiveTotal(), &sum.Partial)
 	if !sum.Known() {
 		return nil
 	}
@@ -164,16 +176,9 @@ func maxPtr(a, b *int) *int {
 	}
 }
 
-// MergeEntry combines two entries for the same slot, summing reported counters
-// and filling identity fields one side did not report.
+// MergeEntry combines two entries for the same slot, summing reported counters.
 func MergeEntry(a, b Entry) Entry {
 	merged := a
-	if merged.Provider == "" {
-		merged.Provider = b.Provider
-	}
-	if merged.Model == "" {
-		merged.Model = b.Model
-	}
 	if counts := Sum(&a.Counts, &b.Counts); counts != nil {
 		merged.Counts = *counts
 	}
@@ -182,7 +187,8 @@ func MergeEntry(a, b Entry) Entry {
 
 // MergeReports combines two reports. Entries for the same role, configuration,
 // judge, provider, and model are summed; different identities stay separate.
-// An empty provider or model on one side merges with a known identity.
+// Missing provider or model identity stays in its own bucket rather than
+// merging into a known identity.
 func MergeReports(a, b *Report) *Report {
 	if a == nil && b == nil {
 		return nil
@@ -243,11 +249,5 @@ func sameSlot(a, b Entry) bool {
 		a.JudgeID != b.JudgeID || a.JudgeType != b.JudgeType {
 		return false
 	}
-	if a.Provider != "" && b.Provider != "" && a.Provider != b.Provider {
-		return false
-	}
-	if a.Model != "" && b.Model != "" && a.Model != b.Model {
-		return false
-	}
-	return true
+	return a.Provider == b.Provider && a.Model == b.Model
 }

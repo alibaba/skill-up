@@ -156,7 +156,7 @@ type EvalResult struct {
 
 	// userSimulatorUsage carries simulator usage from the multi-turn engine to
 	// the case-level token usage report.
-	userSimulatorUsage *tokenusage.Entry
+	userSimulatorUsage []tokenusage.Entry
 }
 
 // CaseResult is an alias for EvalResult for backward compatibility with runner.

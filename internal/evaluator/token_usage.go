@@ -15,11 +15,14 @@ func (e *defaultEvaluator) attachCaseTokenUsage(result *EvalResult, caseCfg *con
 			usageEntryFromSession(tokenusage.RoleEvaluatedAgent, configName, "", "", result.SessionResult),
 		},
 	}
-	if result.userSimulatorUsage != nil {
-		entry := *result.userSimulatorUsage
-		entry.Role = tokenusage.RoleUserSimulator
-		entry.Configuration = configName
-		report.UserSimulator = []tokenusage.Entry{entry}
+	if len(result.userSimulatorUsage) > 0 {
+		report.UserSimulator = make([]tokenusage.Entry, len(result.userSimulatorUsage))
+		for i, usage := range result.userSimulatorUsage {
+			entry := usage
+			entry.Role = tokenusage.RoleUserSimulator
+			entry.Configuration = configName
+			report.UserSimulator[i] = entry
+		}
 	}
 	report.Judges = e.caseJudgeTokenUsage(result, caseCfg, configName)
 	result.TokenUsage = report

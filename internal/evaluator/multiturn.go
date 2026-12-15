@@ -96,8 +96,8 @@ func (e *defaultEvaluator) executeMultiTurn(
 }
 
 type simulatorUsageCollector struct {
-	used  bool
-	entry *tokenusage.Entry
+	used    bool
+	entries []tokenusage.Entry
 }
 
 func (c *simulatorUsageCollector) record(entry *tokenusage.Entry) {
@@ -111,22 +111,21 @@ func (c *simulatorUsageCollector) record(entry *tokenusage.Entry) {
 			copied.Role = tokenusage.RoleUserSimulator
 		}
 	}
-	if c.entry == nil {
-		c.entry = &copied
-		return
-	}
-	merged := tokenusage.MergeEntry(*c.entry, copied)
-	c.entry = &merged
+	merged := tokenusage.MergeReports(
+		&tokenusage.Report{UserSimulator: c.entries},
+		&tokenusage.Report{UserSimulator: []tokenusage.Entry{copied}},
+	)
+	c.entries = merged.UserSimulator
 }
 
-func (c *simulatorUsageCollector) result() *tokenusage.Entry {
+func (c *simulatorUsageCollector) result() []tokenusage.Entry {
 	if !c.used {
 		return nil
 	}
-	if c.entry != nil {
-		return c.entry
+	if len(c.entries) > 0 {
+		return c.entries
 	}
-	return &tokenusage.Entry{Role: tokenusage.RoleUserSimulator}
+	return []tokenusage.Entry{{Role: tokenusage.RoleUserSimulator}}
 }
 
 func (e *defaultEvaluator) executeMultiTurnWithUsage(
@@ -135,7 +134,7 @@ func (e *defaultEvaluator) executeMultiTurnWithUsage(
 	caseCfg *config.CaseConfig,
 	runAgent agent.Agent,
 	agentExecOpts agent.ExecOptions,
-) ([]TurnResult, *agent.SessionResult, *tokenusage.Entry, error) {
+) ([]TurnResult, *agent.SessionResult, []tokenusage.Entry, error) {
 	turns, maxTurns, autonomous, simulator, err := e.prepareConversation(caseCfg)
 	if err != nil {
 		return nil, nil, nil, err

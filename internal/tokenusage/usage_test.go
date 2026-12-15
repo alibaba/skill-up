@@ -123,6 +123,7 @@ func TestSumPreservesKnownCountersAndMarksPartial(t *testing.T) {
 
 	assertPartialSum(t)
 	assertExplicitZeroSum(t)
+	assertEffectiveTotals(t)
 }
 
 func assertPartialSum(t *testing.T) {
@@ -135,7 +136,7 @@ func assertPartialSum(t *testing.T) {
 	if merged.InputTokens == nil || *merged.InputTokens != 15 ||
 		merged.OutputTokens == nil || *merged.OutputTokens != 4 ||
 		merged.CacheReadTokens == nil || *merged.CacheReadTokens != 2 ||
-		merged.CacheWriteTokens != nil || merged.TotalTokens != nil {
+		merged.CacheWriteTokens != nil || merged.TotalTokens == nil || *merged.TotalTokens != 14 {
 		t.Fatalf("partial sum = %#v", merged)
 	}
 	if !merged.Partial {
@@ -159,7 +160,139 @@ func assertExplicitZeroSum(t *testing.T) {
 		&Counts{InputTokens: Ptr(0), OutputTokens: Ptr(0)},
 	)
 	if explicitZero.Partial || explicitZero.InputTokens == nil || *explicitZero.InputTokens != 0 ||
-		explicitZero.OutputTokens == nil || *explicitZero.OutputTokens != 0 {
+		explicitZero.OutputTokens == nil || *explicitZero.OutputTokens != 0 ||
+		explicitZero.TotalTokens == nil || *explicitZero.TotalTokens != 0 {
 		t.Fatalf("explicit zero sum = %#v", explicitZero)
+	}
+}
+
+func assertEffectiveTotals(t *testing.T) {
+	t.Helper()
+
+	tests := []struct {
+		name        string
+		first       Counts
+		second      Counts
+		wantTotal   int
+		wantPartial bool
+	}{
+		{
+			name:        "explicit total plus derived total",
+			first:       Counts{InputTokens: Ptr(100), OutputTokens: Ptr(20), TotalTokens: Ptr(120)},
+			second:      Counts{InputTokens: Ptr(50), OutputTokens: Ptr(10)},
+			wantTotal:   180,
+			wantPartial: false,
+		},
+		{
+			name:        "both totals derived",
+			first:       Counts{InputTokens: Ptr(100), OutputTokens: Ptr(20)},
+			second:      Counts{InputTokens: Ptr(50), OutputTokens: Ptr(10)},
+			wantTotal:   180,
+			wantPartial: false,
+		},
+		{
+			name:        "unknown contribution keeps total partial",
+			first:       Counts{InputTokens: Ptr(100), OutputTokens: Ptr(20), TotalTokens: Ptr(120)},
+			second:      Counts{InputTokens: Ptr(50)},
+			wantTotal:   120,
+			wantPartial: true,
+		},
+	}
+	for _, tt := range tests {
+		merged := Sum(&tt.first, &tt.second)
+		if merged == nil || merged.TotalTokens == nil || *merged.TotalTokens != tt.wantTotal ||
+			merged.Partial != tt.wantPartial {
+			t.Fatalf("%s: sum = %#v, want total %d partial %t", tt.name, merged, tt.wantTotal, tt.wantPartial)
+		}
+	}
+}
+
+func TestMergeReportsKeepsUnknownIdentitySeparateRegardlessOfOrder(t *testing.T) {
+	t.Parallel()
+
+	observedA := Entry{
+		Role:     RoleEvaluatedAgent,
+		Provider: "custom",
+		Model:    "model-a",
+		Counts:   Counts{InputTokens: Ptr(6)},
+	}
+	observedB := Entry{
+		Role:     RoleEvaluatedAgent,
+		Provider: "custom",
+		Model:    "model-b",
+		Counts:   Counts{InputTokens: Ptr(4)},
+	}
+	unknown := Entry{
+		Role:     RoleEvaluatedAgent,
+		Provider: "custom",
+		Counts:   Counts{InputTokens: Ptr(30)},
+	}
+
+	tests := []struct {
+		name   string
+		first  *Report
+		second *Report
+	}{
+		{
+			name:   "unknown last",
+			first:  &Report{EvaluatedAgent: []Entry{observedA, observedB}},
+			second: &Report{EvaluatedAgent: []Entry{unknown}},
+		},
+		{
+			name:   "unknown first",
+			first:  &Report{EvaluatedAgent: []Entry{unknown}},
+			second: &Report{EvaluatedAgent: []Entry{observedA, observedB}},
+		},
+		{
+			name:   "observed models reversed",
+			first:  &Report{EvaluatedAgent: []Entry{observedB}},
+			second: &Report{EvaluatedAgent: []Entry{unknown, observedA}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			merged := MergeReports(tt.first, tt.second)
+			if len(merged.EvaluatedAgent) != 3 {
+				t.Fatalf("entries = %#v, want two observed models and one unknown bucket", merged.EvaluatedAgent)
+			}
+			got := make(map[string]int, len(merged.EvaluatedAgent))
+			for _, entry := range merged.EvaluatedAgent {
+				got[entry.Model] = entry.InputTotal()
+			}
+			if got["model-a"] != 6 || got["model-b"] != 4 || got[""] != 30 {
+				t.Fatalf("usage by model = %#v", got)
+			}
+		})
+	}
+}
+
+func TestMergeReportsKeepsUnknownProviderSeparate(t *testing.T) {
+	t.Parallel()
+
+	observed := Entry{
+		Role:     RoleEvaluatedAgent,
+		Provider: "custom",
+		Model:    "model-a",
+		Counts:   Counts{InputTokens: Ptr(6)},
+	}
+	unknown := Entry{
+		Role:   RoleEvaluatedAgent,
+		Model:  "model-a",
+		Counts: Counts{InputTokens: Ptr(30)},
+	}
+	merged := MergeReports(
+		&Report{EvaluatedAgent: []Entry{observed}},
+		&Report{EvaluatedAgent: []Entry{unknown}},
+	)
+	if len(merged.EvaluatedAgent) != 2 {
+		t.Fatalf("unknown provider must stay separate: %#v", merged.EvaluatedAgent)
+	}
+	for _, entry := range merged.EvaluatedAgent {
+		if (entry.Provider == "" && entry.InputTotal() != 30) ||
+			(entry.Provider == "custom" && entry.InputTotal() != 6) {
+			t.Fatalf("unexpected usage bucket: %#v", entry)
+		}
 	}
 }

@@ -416,7 +416,12 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 		return second
 	}
 	if second == nil {
-		return first
+		aggregate := *first
+		if usage := first.ReportedUsage(); usage != nil && usage.Known() {
+			usage.Partial = true
+			aggregate.Usage = usage
+		}
+		return &aggregate
 	}
 
 	aggregate := *second

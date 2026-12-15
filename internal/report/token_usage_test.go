@@ -220,6 +220,53 @@ func TestMarkdownReporterMarksPartialAggregate(t *testing.T) {
 	}
 }
 
+func TestMarkdownAndHTMLUseTheSameEffectiveTotal(t *testing.T) {
+	t.Parallel()
+
+	input := Input{
+		SkillName: "effective-total",
+		TokenUsage: &tokenusage.Report{
+			EvaluatedAgent: []tokenusage.Entry{{
+				Role:          tokenusage.RoleEvaluatedAgent,
+				Configuration: "with_skill",
+				Provider:      "anthropic",
+				Model:         "claude",
+				Counts:        tokenusage.Counts{InputTokens: tokenusage.Ptr(100), OutputTokens: tokenusage.Ptr(20)},
+			}},
+		},
+	}
+
+	markdownPath := filepath.Join(t.TempDir(), "report.md")
+	if err := (&MarkdownReporter{OutputPath: markdownPath}).Write(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+	markdownData, err := os.ReadFile(markdownPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(markdownData), "| Evaluated agent | with_skill | - | anthropic | claude | 100 | 20 | unknown | unknown | 120 |") {
+		t.Fatalf("markdown total did not use Input + Output\n%s", markdownData)
+	}
+
+	templateData, err := (&HTMLReporter{}).buildTemplateData(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var embedded struct {
+		TokenUsage *tokenusage.Report `json:"token_usage"`
+	}
+	if err := json.Unmarshal([]byte(templateData.EmbeddedDataJSON), &embedded); err != nil {
+		t.Fatal(err)
+	}
+	if embedded.TokenUsage == nil || len(embedded.TokenUsage.EvaluatedAgent) != 1 {
+		t.Fatalf("HTML token usage = %#v", embedded.TokenUsage)
+	}
+	total := embedded.TokenUsage.EvaluatedAgent[0].TotalTokens
+	if total == nil || *total != 120 {
+		t.Fatalf("HTML total = %#v, want 120", total)
+	}
+}
+
 func TestHTMLReporterEmbedsTokenUsage(t *testing.T) {
 	t.Parallel()
 
@@ -255,12 +302,12 @@ const end = template.indexOf('function formatIntegerDelta(', start);
 const context = {};
 require('node:vm').runInNewContext(template.slice(start, end), context);
 const summary = context.tokenUsageSummary({
-  evaluated_agent: [{configuration: 'with_skill', provider: 'anthropic', model: 'claude', input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 50}],
+  evaluated_agent: [{configuration: 'with_skill', provider: 'anthropic', model: 'claude', input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 50, total_tokens: 120}],
   judges: [{judge_id: 'functional', judge_type: 'rule_based'}],
   user_simulator: [{provider: 'openai', model: 'sim', input_tokens: 1, output_tokens: 2, total_tokens: 3, partial: true}]
 });
 assert.equal(summary,
-  'agent [with_skill] anthropic/claude: in 100, out 20, cache read 50, cache write unknown, total unknown; ' +
+  'agent [with_skill] anthropic/claude: in 100, out 20, cache read 50, cache write unknown, total 120; ' +
   'judge functional (rule_based): in unknown, out unknown, cache read unknown, cache write unknown, total unknown; ' +
   'user simulator openai/sim: in 1 (partial), out 2 (partial), cache read unknown, cache write unknown, total 3 (partial)');
 `)

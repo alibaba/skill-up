@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Report token usage by role and configuration, including the evaluated agent,
+  each judge, and the multi-turn user simulator.
+
 ### Changed
 
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real

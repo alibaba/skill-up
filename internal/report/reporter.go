@@ -80,6 +80,25 @@ func (in Input) TotalDuration() time.Duration {
 	return total
 }
 
+func resolveTokenUsageTotals(report *tokenusage.Report) *tokenusage.Report {
+	if report == nil {
+		return nil
+	}
+	resolved := report.Clone()
+	for _, entries := range [][]tokenusage.Entry{
+		resolved.EvaluatedAgent,
+		resolved.Judges,
+		resolved.UserSimulator,
+	} {
+		for i := range entries {
+			if total := entries[i].EffectiveTotal(); total != nil {
+				entries[i].TotalTokens = total
+			}
+		}
+	}
+	return resolved
+}
+
 // OverallPassRate calculates the overall pass rate across all cases.
 //
 // In benchmark mode (benchmark.enabled: true), CaseResults holds two entries

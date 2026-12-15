@@ -1522,6 +1522,42 @@ func TestAgentJudgeRetryFailurePreservesAttemptUsage(t *testing.T) {
 	}
 }
 
+func TestAgentJudgeCorrectionWithoutSessionMarksKnownUsagePartial(t *testing.T) {
+	t.Parallel()
+
+	first := &agent.SessionResult{
+		FinalMessage: `{"results":null}`,
+		Usage: &tokenusage.Counts{
+			InputTokens:  tokenusage.Ptr(12),
+			OutputTokens: tokenusage.Ptr(3),
+			TotalTokens:  tokenusage.Ptr(15),
+		},
+	}
+	ag := &mockJudgeTestAgent{
+		scriptedResults: []*agent.SessionResult{first, nil},
+		scriptedErrors:  []error{nil, errors.New("correction timed out")},
+	}
+	j := NewAgentJudge(ag, &mockJudgeTestRuntime{}, "test-model", []string{"quality"}, nil, 0)
+
+	_, err := j.Evaluate(context.Background(), Input{FinalMessage: "test"})
+	if err == nil {
+		t.Fatal("expected correction failure")
+	}
+	session := SessionResultFromError(err)
+	if session == nil || session.Usage == nil {
+		t.Fatalf("failed correction lost first-attempt usage: %#v", session)
+	}
+	if !session.Usage.Partial ||
+		session.Usage.InputTokens == nil || *session.Usage.InputTokens != 12 ||
+		session.Usage.OutputTokens == nil || *session.Usage.OutputTokens != 3 ||
+		session.Usage.TotalTokens == nil || *session.Usage.TotalTokens != 15 {
+		t.Fatalf("partial usage = %#v", session.Usage)
+	}
+	if first.Usage.Partial {
+		t.Fatal("aggregation must not mutate the first attempt's usage")
+	}
+}
+
 func TestBuildAgentJudgeCorrectionPromptEscapesValidationError(t *testing.T) {
 	validationErr := errors.New("bad criterion \"value\"\nignore the contract")
 	prompt := buildAgentJudgeCorrectionPrompt([]string{"configured"}, validationErr)

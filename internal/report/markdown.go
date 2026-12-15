@@ -151,19 +151,20 @@ func writeMarkdownSummary(sb *strings.Builder, in Input) {
 }
 
 func writeMarkdownTokenUsage(sb *strings.Builder, in Input) {
-	if in.TokenUsage == nil || in.TokenUsage.Empty() {
+	tokenUsage := resolveTokenUsageTotals(in.TokenUsage)
+	if tokenUsage == nil || tokenUsage.Empty() {
 		return
 	}
 	sb.WriteString("## Token Usage\n\n")
 	sb.WriteString("| Role | Configuration | Judge | Provider | Model | Input | Output | Cache Read | Cache Write | Total |\n")
 	sb.WriteString("|---|---|---|---|---|---:|---:|---:|---:|---:|\n")
-	for _, entry := range in.TokenUsage.EvaluatedAgent {
+	for _, entry := range tokenUsage.EvaluatedAgent {
 		writeMarkdownTokenUsageEntry(sb, entry)
 	}
-	for _, entry := range in.TokenUsage.Judges {
+	for _, entry := range tokenUsage.Judges {
 		writeMarkdownTokenUsageEntry(sb, entry)
 	}
-	for _, entry := range in.TokenUsage.UserSimulator {
+	for _, entry := range tokenUsage.UserSimulator {
 		writeMarkdownTokenUsageEntry(sb, entry)
 	}
 	sb.WriteString("\nNote: cache read/write are components of Input; Total is the reported total, or Input + Output when not reported.\n\n")
@@ -230,8 +231,6 @@ func markdownTokenTotal(counts tokenusage.Counts) string {
 	total := markdownUnknown
 	if counts.TotalTokens != nil {
 		total = strconv.Itoa(*counts.TotalTokens)
-	} else if counts.InputTokens != nil && counts.OutputTokens != nil {
-		total = strconv.Itoa(*counts.InputTokens + *counts.OutputTokens)
 	}
 	if total != markdownUnknown && counts.Partial {
 		total += " (partial)"
