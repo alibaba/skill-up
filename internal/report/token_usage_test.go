@@ -75,9 +75,26 @@ func tokenUsageFixture() Input {
 	}
 }
 
+type rawTokenUsageJSON struct {
+	TotalTokens int `json:"total_tokens"`
+	TokenUsage  struct {
+		EvaluatedAgent []map[string]any `json:"evaluated_agent"`
+		Judges         []map[string]any `json:"judges"`
+		UserSimulator  []map[string]any `json:"user_simulator"`
+	} `json:"token_usage"`
+}
+
 func TestJSONReporterPreservesPerRoleTokenUsage(t *testing.T) {
 	t.Parallel()
 
+	data := writeTokenUsageJSON(t)
+	raw := decodeTokenUsageJSON(t, data)
+	assertJSONAgentUsage(t, raw.TokenUsage.EvaluatedAgent)
+	assertJSONJudgeUsage(t, raw.TokenUsage.Judges)
+}
+
+func writeTokenUsageJSON(t *testing.T) []byte {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "result.json")
 	if err := (&JSONReporter{OutputPath: path}).Write(context.Background(), tokenUsageFixture()); err != nil {
 		t.Fatal(err)
@@ -86,15 +103,12 @@ func TestJSONReporterPreservesPerRoleTokenUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return data
+}
 
-	var raw struct {
-		TotalTokens int `json:"total_tokens"`
-		TokenUsage  struct {
-			EvaluatedAgent []map[string]any `json:"evaluated_agent"`
-			Judges         []map[string]any `json:"judges"`
-			UserSimulator  []map[string]any `json:"user_simulator"`
-		} `json:"token_usage"`
-	}
+func decodeTokenUsageJSON(t *testing.T, data []byte) rawTokenUsageJSON {
+	t.Helper()
+	var raw rawTokenUsageJSON
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatalf("invalid json: %v", err)
 	}
@@ -102,8 +116,17 @@ func TestJSONReporterPreservesPerRoleTokenUsage(t *testing.T) {
 		len(raw.TokenUsage.Judges) != 2 || len(raw.TokenUsage.UserSimulator) != 1 {
 		t.Fatalf("token usage JSON = %s", data)
 	}
+	return raw
+}
 
-	withSkill := raw.TokenUsage.EvaluatedAgent[0]
+func assertJSONAgentUsage(t *testing.T, agents []map[string]any) {
+	t.Helper()
+	assertJSONWithSkillAgentUsage(t, agents[0])
+	assertJSONWithoutSkillAgentUsage(t, agents[1])
+}
+
+func assertJSONWithSkillAgentUsage(t *testing.T, withSkill map[string]any) {
+	t.Helper()
 	if withSkill["provider"] != "anthropic" || withSkill["model"] != "claude-sonnet-4-5" ||
 		withSkill["input_tokens"] != float64(100) || withSkill["output_tokens"] != float64(20) ||
 		withSkill["cache_read_input_tokens"] != float64(50) || withSkill["cache_write_input_tokens"] != float64(5) {
@@ -112,7 +135,10 @@ func TestJSONReporterPreservesPerRoleTokenUsage(t *testing.T) {
 	if _, ok := withSkill["total_tokens"]; ok {
 		t.Fatalf("unreported total_tokens must be absent: %#v", withSkill)
 	}
-	withoutSkill := raw.TokenUsage.EvaluatedAgent[1]
+}
+
+func assertJSONWithoutSkillAgentUsage(t *testing.T, withoutSkill map[string]any) {
+	t.Helper()
 	if withoutSkill["input_tokens"] != float64(0) || withoutSkill["output_tokens"] != float64(0) {
 		t.Fatalf("explicit zero usage was not preserved: %#v", withoutSkill)
 	}
@@ -121,8 +147,11 @@ func TestJSONReporterPreservesPerRoleTokenUsage(t *testing.T) {
 			t.Fatalf("unreported %s must stay absent: %#v", field, withoutSkill)
 		}
 	}
+}
 
-	functional := raw.TokenUsage.Judges[1]
+func assertJSONJudgeUsage(t *testing.T, judges []map[string]any) {
+	t.Helper()
+	functional := judges[1]
 	for _, field := range []string{"input_tokens", "output_tokens", "cache_read_input_tokens", "cache_write_input_tokens", "total_tokens"} {
 		if _, ok := functional[field]; ok {
 			t.Fatalf("unknown judge usage must stay absent: %#v", functional)

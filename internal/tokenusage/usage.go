@@ -32,13 +32,14 @@ type Counts struct {
 
 // Entry attributes one role's usage to the configuration and model it ran under.
 type Entry struct {
+	Counts
+
 	Role          string `json:"role"`
 	Configuration string `json:"configuration,omitempty"`
 	JudgeID       string `json:"judge_id,omitempty"`
 	JudgeType     string `json:"judge_type,omitempty"`
 	Provider      string `json:"provider,omitempty"`
 	Model         string `json:"model,omitempty"`
-	Counts
 }
 
 // Report groups per-role usage. It is used both per case and aggregated for a run.
@@ -50,7 +51,7 @@ type Report struct {
 
 // Ptr returns a pointer to v, for building an explicitly reported counter.
 func Ptr(v int) *int {
-	return &v
+	return new(v)
 }
 
 // Known reports whether any counter was reported.

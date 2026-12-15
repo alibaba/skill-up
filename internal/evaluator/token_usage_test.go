@@ -3,6 +3,7 @@ package evaluator
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/alibaba/skill-up/internal/usersimulator"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
+
+const testOpenAIProvider = "openai"
 
 func TestUsageEntryFromSessionRetainsReportedAndAppliedIdentity(t *testing.T) {
 	t.Parallel()
@@ -35,7 +38,7 @@ func TestUsageEntryFromSessionRetainsReportedAndAppliedIdentity(t *testing.T) {
 	}
 
 	unknown := usageEntryFromSession(tokenusage.RoleUserSimulator, ConfigurationWithSkill, "", "", nil)
-	if unknown.Provider != "" || unknown.Model != "" || unknown.Counts.Known() {
+	if unknown.Provider != "" || unknown.Model != "" || unknown.Known() {
 		t.Fatalf("missing session must stay unknown: %#v", unknown)
 	}
 }
@@ -43,8 +46,24 @@ func TestUsageEntryFromSessionRetainsReportedAndAppliedIdentity(t *testing.T) {
 func TestExecuteCaseTokenUsageSplitsAgentAndEachJudge(t *testing.T) {
 	t.Parallel()
 
+	members := []config.JudgeConfig{
+		{ID: "functional", Type: "rule_based"},
+		{ID: "semantic", Type: "agent_judge", Model: "test", Criteria: []string{"quality"}},
+	}
+	e := newTestEvaluator(EvalOptions{Agent: splitTokenUsageAgent(), EvalCfg: &config.EvalConfig{Judges: &members}})
+
+	result := e.executeCase(context.Background(), &config.CaseConfig{
+		ID: "roles", Input: config.Input{Prompt: "hello"},
+	}, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, nil)
+	if result.Error != nil || result.TokenUsage == nil {
+		t.Fatalf("result = %+v", result)
+	}
+	assertSplitRoleUsage(t, result.TokenUsage)
+}
+
+func splitTokenUsageAgent() *mockAgent {
 	var calls atomic.Int32
-	ag := &mockAgent{
+	return &mockAgent{
 		name: "test",
 		runFunc: func(_ context.Context, _ runtime.Runtime, _ agent.ExecOptions, _ []transcript.Message) (*agent.SessionResult, error) {
 			if calls.Add(1) == 1 {
@@ -63,7 +82,7 @@ func TestExecuteCaseTokenUsageSplitsAgentAndEachJudge(t *testing.T) {
 			}
 			return &agent.SessionResult{
 				FinalMessage:    `{"results":[{"criterion_id":"criterion-1","passed":true,"evidence":["ok"],"failures":[]}]}`,
-				AppliedProvider: "openai",
+				AppliedProvider: testOpenAIProvider,
 				AppliedModel:    "gpt-applied",
 				Model:           "gpt-observed",
 				Usage: &tokenusage.Counts{
@@ -74,57 +93,73 @@ func TestExecuteCaseTokenUsageSplitsAgentAndEachJudge(t *testing.T) {
 			}, nil
 		},
 	}
-	members := []config.JudgeConfig{
-		{ID: "functional", Type: "rule_based"},
-		{ID: "semantic", Type: "agent_judge", Model: "test", Criteria: []string{"quality"}},
-	}
-	e := newTestEvaluator(EvalOptions{Agent: ag, EvalCfg: &config.EvalConfig{Judges: &members}})
+}
 
-	result := e.executeCase(context.Background(), &config.CaseConfig{
-		ID: "roles", Input: config.Input{Prompt: "hello"},
-	}, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, nil)
-	if result.Error != nil || result.TokenUsage == nil {
-		t.Fatalf("result = %+v", result)
-	}
-	if len(result.TokenUsage.EvaluatedAgent) != 1 {
-		t.Fatalf("agent entries = %#v", result.TokenUsage.EvaluatedAgent)
-	}
-	agentEntry := result.TokenUsage.EvaluatedAgent[0]
+func assertSplitRoleUsage(t *testing.T, report *tokenusage.Report) {
+	t.Helper()
+	agentEntry := requireSingleEntry(t, report.EvaluatedAgent, "agent")
 	if agentEntry.Configuration != ConfigurationWithSkill || agentEntry.Provider != "anthropic" || agentEntry.Model != "claude-observed" {
 		t.Fatalf("agent identity = %#v", agentEntry)
 	}
-	if agentEntry.InputTokens == nil || *agentEntry.InputTokens != 100 ||
-		agentEntry.OutputTokens == nil || *agentEntry.OutputTokens != 20 ||
-		agentEntry.CacheReadTokens == nil || *agentEntry.CacheReadTokens != 50 ||
-		agentEntry.CacheWriteTokens == nil || *agentEntry.CacheWriteTokens != 5 {
-		t.Fatalf("agent counts = %#v", agentEntry.Counts)
+	assertTokenCounts(t, agentEntry.Counts, tokenusage.Counts{
+		InputTokens:      tokenusage.Ptr(100),
+		OutputTokens:     tokenusage.Ptr(20),
+		CacheReadTokens:  tokenusage.Ptr(50),
+		CacheWriteTokens: tokenusage.Ptr(5),
+	})
+	assertSplitJudgeUsage(t, report.Judges)
+}
+
+func assertSplitJudgeUsage(t *testing.T, judges []tokenusage.Entry) {
+	t.Helper()
+	if len(judges) != 2 {
+		t.Fatalf("judge entries = %#v", judges)
 	}
-	if len(result.TokenUsage.Judges) != 2 {
-		t.Fatalf("judge entries = %#v", result.TokenUsage.Judges)
-	}
-	byID := map[string]tokenusage.Entry{}
-	for _, entry := range result.TokenUsage.Judges {
-		byID[entry.JudgeID] = entry
-	}
-	functional := byID["functional"]
-	if functional.JudgeType != "rule_based" || functional.Counts.Known() {
+	functional, ok := findJudgeEntry(judges, "functional")
+	if !ok || functional.JudgeType != "rule_based" || functional.Known() {
 		t.Fatalf("deterministic judge usage must be unknown, got %#v", functional)
 	}
-	semantic := byID["semantic"]
-	if semantic.JudgeType != "agent_judge" || semantic.Provider != "openai" || semantic.Model != "gpt-observed" {
+	semantic, ok := findJudgeEntry(judges, "semantic")
+	if !ok || semantic.JudgeType != "agent_judge" || semantic.Provider != testOpenAIProvider || semantic.Model != "gpt-observed" {
 		t.Fatalf("semantic judge identity = %#v", semantic)
 	}
-	if semantic.InputTokens == nil || *semantic.InputTokens != 30 ||
-		semantic.OutputTokens == nil || *semantic.OutputTokens != 4 ||
-		semantic.CacheReadTokens == nil || *semantic.CacheReadTokens != 10 ||
-		semantic.CacheWriteTokens != nil {
-		t.Fatalf("semantic judge counts = %#v", semantic.Counts)
-	}
+	assertTokenCounts(t, semantic.Counts, tokenusage.Counts{
+		InputTokens:     tokenusage.Ptr(30),
+		OutputTokens:    tokenusage.Ptr(4),
+		CacheReadTokens: tokenusage.Ptr(10),
+	})
 }
 
 func TestExecuteCaseRetryAccumulatesAgentAndJudgeUsage(t *testing.T) {
+	assertRetryUsage(t, runRetryTokenUsageCase(t, retryTokenUsageAgent(), "retry-usage"))
+}
+
+func runRetryTokenUsageCase(t *testing.T, ag *mockAgent, caseID string) *tokenusage.Report {
+	t.Helper()
+	e := newTestEvaluator(EvalOptions{
+		Agent: ag,
+		EvalCfg: &config.EvalConfig{
+			Cases: config.CasesConfig{
+				RetryPolicy: config.RetryPolicy{MaxRetries: 1, RetryOn: []string{"error"}},
+			},
+			Judge: config.JudgeConfig{Type: "agent_judge", Model: "test", Criteria: []string{"quality"}},
+		},
+	})
+	result := e.executeCase(context.Background(), &config.CaseConfig{
+		ID: caseID, Input: config.Input{Prompt: "hello"},
+	}, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, nil)
+	if result.Status != judge.StatusPass || result.Error != nil {
+		t.Fatalf("status=%s error=%v", result.Status, result.Error)
+	}
+	if result.TokenUsage == nil {
+		t.Fatalf("token usage = %#v", result.TokenUsage)
+	}
+	return result.TokenUsage
+}
+
+func retryTokenUsageAgent() *mockAgent {
 	var calls atomic.Int32
-	ag := &mockAgent{
+	return &mockAgent{
 		name: "test",
 		runFunc: func(_ context.Context, _ runtime.Runtime, _ agent.ExecOptions, _ []transcript.Message) (*agent.SessionResult, error) {
 			switch calls.Add(1) {
@@ -141,7 +176,7 @@ func TestExecuteCaseRetryAccumulatesAgentAndJudgeUsage(t *testing.T) {
 				}, nil
 			case 2:
 				return &agent.SessionResult{
-					AppliedProvider: "openai",
+					AppliedProvider: testOpenAIProvider,
 					Model:           "gpt-judge",
 					Usage: &tokenusage.Counts{
 						InputTokens:     tokenusage.Ptr(20),
@@ -163,7 +198,7 @@ func TestExecuteCaseRetryAccumulatesAgentAndJudgeUsage(t *testing.T) {
 			default:
 				return &agent.SessionResult{
 					FinalMessage:    `{"results":[{"criterion_id":"criterion-1","passed":true,"evidence":["ok"],"failures":[]}]}`,
-					AppliedProvider: "openai",
+					AppliedProvider: testOpenAIProvider,
 					Model:           "gpt-judge",
 					Usage: &tokenusage.Counts{
 						InputTokens:     tokenusage.Ptr(30),
@@ -174,45 +209,34 @@ func TestExecuteCaseRetryAccumulatesAgentAndJudgeUsage(t *testing.T) {
 			}
 		},
 	}
-	e := newTestEvaluator(EvalOptions{
-		Agent: ag,
-		EvalCfg: &config.EvalConfig{
-			Cases: config.CasesConfig{
-				RetryPolicy: config.RetryPolicy{MaxRetries: 1, RetryOn: []string{"error"}},
-			},
-			Judge: config.JudgeConfig{Type: "agent_judge", Model: "test", Criteria: []string{"quality"}},
-		},
-	})
+}
 
-	result := e.executeCase(context.Background(), &config.CaseConfig{
-		ID: "retry-usage", Input: config.Input{Prompt: "hello"},
-	}, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, nil)
-	if result.Status != judge.StatusPass || result.Error != nil {
-		t.Fatalf("status=%s error=%v", result.Status, result.Error)
-	}
-	if result.TokenUsage == nil || len(result.TokenUsage.EvaluatedAgent) != 1 || len(result.TokenUsage.Judges) != 1 {
-		t.Fatalf("token usage = %#v", result.TokenUsage)
-	}
-	agentEntry := result.TokenUsage.EvaluatedAgent[0]
-	if agentEntry.InputTokens == nil || *agentEntry.InputTokens != 150 ||
-		agentEntry.OutputTokens == nil || *agentEntry.OutputTokens != 15 ||
-		agentEntry.CacheReadTokens == nil || *agentEntry.CacheReadTokens != 60 {
-		t.Fatalf("agent retry usage = %#v", agentEntry.Counts)
-	}
-	judgeEntry := result.TokenUsage.Judges[0]
-	if judgeEntry.JudgeType != "agent_judge" || judgeEntry.Provider != "openai" || judgeEntry.Model != "gpt-judge" {
+func assertRetryUsage(t *testing.T, report *tokenusage.Report) {
+	t.Helper()
+	agentEntry := requireSingleEntry(t, report.EvaluatedAgent, "agent")
+	assertTokenCounts(t, agentEntry.Counts, tokenusage.Counts{
+		InputTokens:     tokenusage.Ptr(150),
+		OutputTokens:    tokenusage.Ptr(15),
+		CacheReadTokens: tokenusage.Ptr(60),
+	})
+	judgeEntry := requireSingleEntry(t, report.Judges, "judge")
+	if judgeEntry.JudgeType != "agent_judge" || judgeEntry.Provider != testOpenAIProvider || judgeEntry.Model != "gpt-judge" {
 		t.Fatalf("judge entry identity = %#v", judgeEntry)
 	}
-	if judgeEntry.InputTokens == nil || *judgeEntry.InputTokens != 50 ||
-		judgeEntry.OutputTokens == nil || *judgeEntry.OutputTokens != 5 ||
-		judgeEntry.CacheReadTokens == nil || *judgeEntry.CacheReadTokens != 13 {
-		t.Fatalf("judge retry usage = %#v", judgeEntry.Counts)
-	}
+	assertTokenCounts(t, judgeEntry.Counts, tokenusage.Counts{
+		InputTokens:     tokenusage.Ptr(50),
+		OutputTokens:    tokenusage.Ptr(5),
+		CacheReadTokens: tokenusage.Ptr(13),
+	})
 }
 
 func TestExecuteCaseRetryKeepsUnreportedCountersUnknown(t *testing.T) {
+	assertPartialRetryUsage(t, runRetryTokenUsageCase(t, retryPartialTokenUsageAgent(), "retry-partial"))
+}
+
+func retryPartialTokenUsageAgent() *mockAgent {
 	var calls atomic.Int32
-	ag := &mockAgent{
+	return &mockAgent{
 		name: "test",
 		runFunc: func(_ context.Context, _ runtime.Runtime, _ agent.ExecOptions, _ []transcript.Message) (*agent.SessionResult, error) {
 			switch calls.Add(1) {
@@ -225,7 +249,7 @@ func TestExecuteCaseRetryKeepsUnreportedCountersUnknown(t *testing.T) {
 				}, nil
 			case 2:
 				return &agent.SessionResult{
-					AppliedProvider: "openai",
+					AppliedProvider: testOpenAIProvider,
 					Model:           "gpt-judge",
 				}, errors.New("judge transient failure")
 			case 3:
@@ -241,7 +265,7 @@ func TestExecuteCaseRetryKeepsUnreportedCountersUnknown(t *testing.T) {
 			default:
 				return &agent.SessionResult{
 					FinalMessage:    `{"results":[{"criterion_id":"criterion-1","passed":true,"evidence":["ok"],"failures":[]}]}`,
-					AppliedProvider: "openai",
+					AppliedProvider: testOpenAIProvider,
 					Model:           "gpt-judge",
 					Usage: &tokenusage.Counts{
 						InputTokens:  tokenusage.Ptr(20),
@@ -251,34 +275,22 @@ func TestExecuteCaseRetryKeepsUnreportedCountersUnknown(t *testing.T) {
 			}
 		},
 	}
-	e := newTestEvaluator(EvalOptions{
-		Agent: ag,
-		EvalCfg: &config.EvalConfig{
-			Cases: config.CasesConfig{
-				RetryPolicy: config.RetryPolicy{MaxRetries: 1, RetryOn: []string{"error"}},
-			},
-			Judge: config.JudgeConfig{Type: "agent_judge", Model: "test", Criteria: []string{"quality"}},
-		},
-	})
+}
 
-	result := e.executeCase(context.Background(), &config.CaseConfig{
-		ID: "retry-partial", Input: config.Input{Prompt: "hello"},
-	}, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, nil)
-	if result.Status != judge.StatusPass || result.Error != nil {
-		t.Fatalf("status=%s error=%v", result.Status, result.Error)
-	}
-	agentEntry := result.TokenUsage.EvaluatedAgent[0]
-	if agentEntry.InputTokens == nil || *agentEntry.InputTokens != 150 ||
-		agentEntry.OutputTokens == nil || *agentEntry.OutputTokens != 5 ||
-		agentEntry.CacheReadTokens != nil || !agentEntry.Partial {
-		t.Fatalf("partial retry agent usage = %#v", agentEntry.Counts)
-	}
-	judgeEntry := result.TokenUsage.Judges[0]
-	if judgeEntry.InputTokens == nil || *judgeEntry.InputTokens != 20 ||
-		judgeEntry.OutputTokens == nil || *judgeEntry.OutputTokens != 2 ||
-		!judgeEntry.Partial {
-		t.Fatalf("partial retry judge usage = %#v", judgeEntry.Counts)
-	}
+func assertPartialRetryUsage(t *testing.T, report *tokenusage.Report) {
+	t.Helper()
+	agentEntry := requireSingleEntry(t, report.EvaluatedAgent, "agent")
+	assertTokenCounts(t, agentEntry.Counts, tokenusage.Counts{
+		InputTokens:  tokenusage.Ptr(150),
+		OutputTokens: tokenusage.Ptr(5),
+		Partial:      true,
+	})
+	judgeEntry := requireSingleEntry(t, report.Judges, "judge")
+	assertTokenCounts(t, judgeEntry.Counts, tokenusage.Counts{
+		InputTokens:  tokenusage.Ptr(20),
+		OutputTokens: tokenusage.Ptr(2),
+		Partial:      true,
+	})
 }
 
 func TestExecuteCaseAccumulatesUserSimulatorAndAgentUsageAcrossTurns(t *testing.T) {
@@ -308,13 +320,13 @@ func TestExecuteCaseAccumulatesUserSimulatorAndAgentUsageAcrossTurns(t *testing.
 		usage: []*tokenusage.Entry{
 			{
 				Role:     tokenusage.RoleUserSimulator,
-				Provider: "openai",
+				Provider: testOpenAIProvider,
 				Model:    "sim-model",
 				Counts:   tokenusage.Counts{InputTokens: tokenusage.Ptr(6), OutputTokens: tokenusage.Ptr(3), CacheReadTokens: tokenusage.Ptr(1)},
 			},
 			{
 				Role:     tokenusage.RoleUserSimulator,
-				Provider: "openai",
+				Provider: testOpenAIProvider,
 				Model:    "sim-model",
 				Counts:   tokenusage.Counts{InputTokens: tokenusage.Ptr(4), OutputTokens: tokenusage.Ptr(2)},
 			},
@@ -338,24 +350,27 @@ func TestExecuteCaseAccumulatesUserSimulatorAndAgentUsageAcrossTurns(t *testing.
 	if result.Error != nil || result.TokenUsage == nil {
 		t.Fatalf("result = %+v", result)
 	}
-	if len(result.TokenUsage.EvaluatedAgent) != 1 || len(result.TokenUsage.UserSimulator) != 1 {
-		t.Fatalf("token usage = %#v", result.TokenUsage)
-	}
-	agentEntry := result.TokenUsage.EvaluatedAgent[0]
-	if agentEntry.InputTokens == nil || *agentEntry.InputTokens != 20 ||
-		agentEntry.OutputTokens == nil || *agentEntry.OutputTokens != 10 ||
-		agentEntry.CacheReadTokens == nil || *agentEntry.CacheReadTokens != 4 {
-		t.Fatalf("agent usage = %#v", agentEntry.Counts)
-	}
-	simEntry := result.TokenUsage.UserSimulator[0]
-	if simEntry.Provider != "openai" || simEntry.Model != "sim-model" {
+	assertSimulatedTurnsUsage(t, result.TokenUsage)
+}
+
+func assertSimulatedTurnsUsage(t *testing.T, report *tokenusage.Report) {
+	t.Helper()
+	agentEntry := requireSingleEntry(t, report.EvaluatedAgent, "agent")
+	assertTokenCounts(t, agentEntry.Counts, tokenusage.Counts{
+		InputTokens:     tokenusage.Ptr(20),
+		OutputTokens:    tokenusage.Ptr(10),
+		CacheReadTokens: tokenusage.Ptr(4),
+	})
+	simEntry := requireSingleEntry(t, report.UserSimulator, "simulator")
+	if simEntry.Provider != testOpenAIProvider || simEntry.Model != "sim-model" {
 		t.Fatalf("simulator identity = %#v", simEntry)
 	}
-	if simEntry.InputTokens == nil || *simEntry.InputTokens != 10 ||
-		simEntry.OutputTokens == nil || *simEntry.OutputTokens != 5 ||
-		simEntry.CacheReadTokens == nil || *simEntry.CacheReadTokens != 1 {
-		t.Fatalf("simulator usage = %#v", simEntry.Counts)
-	}
+	assertTokenCounts(t, simEntry.Counts, tokenusage.Counts{
+		InputTokens:     tokenusage.Ptr(10),
+		OutputTokens:    tokenusage.Ptr(5),
+		CacheReadTokens: tokenusage.Ptr(1),
+		Partial:         true,
+	})
 }
 
 type errorUsageSimulator struct {
@@ -383,7 +398,7 @@ func TestExecuteCasePreservesUserSimulatorUsageOnFailure(t *testing.T) {
 	}
 	simUsage := &tokenusage.Entry{
 		Role:     tokenusage.RoleUserSimulator,
-		Provider: "openai",
+		Provider: testOpenAIProvider,
 		Model:    "sim-model",
 		Counts:   tokenusage.Counts{InputTokens: tokenusage.Ptr(7), OutputTokens: tokenusage.Ptr(1)},
 	}
@@ -407,7 +422,7 @@ func TestExecuteCasePreservesUserSimulatorUsageOnFailure(t *testing.T) {
 		t.Fatalf("simulator entries = %#v", result.TokenUsage.UserSimulator)
 	}
 	entry := result.TokenUsage.UserSimulator[0]
-	if entry.Provider != "openai" || entry.Model != "sim-model" ||
+	if entry.Provider != testOpenAIProvider || entry.Model != "sim-model" ||
 		entry.InputTokens == nil || *entry.InputTokens != 7 ||
 		entry.OutputTokens == nil || *entry.OutputTokens != 1 {
 		t.Fatalf("failed simulator usage = %#v", entry)
@@ -416,4 +431,47 @@ func TestExecuteCasePreservesUserSimulatorUsageOnFailure(t *testing.T) {
 		*result.TokenUsage.EvaluatedAgent[0].InputTokens != 10 {
 		t.Fatalf("agent usage = %#v", result.TokenUsage.EvaluatedAgent)
 	}
+}
+
+func requireSingleEntry(t *testing.T, entries []tokenusage.Entry, label string) tokenusage.Entry {
+	t.Helper()
+	if len(entries) != 1 {
+		t.Fatalf("%s entries = %#v, want 1", label, entries)
+	}
+	return entries[0]
+}
+
+func findJudgeEntry(entries []tokenusage.Entry, id string) (tokenusage.Entry, bool) {
+	for _, entry := range entries {
+		if entry.JudgeID == id {
+			return entry, true
+		}
+	}
+	return tokenusage.Entry{}, false
+}
+
+func assertTokenCounts(t *testing.T, got, want tokenusage.Counts) {
+	t.Helper()
+	assertOptionalInt(t, "input_tokens", got.InputTokens, want.InputTokens)
+	assertOptionalInt(t, "output_tokens", got.OutputTokens, want.OutputTokens)
+	assertOptionalInt(t, "cache_read_input_tokens", got.CacheReadTokens, want.CacheReadTokens)
+	assertOptionalInt(t, "cache_write_input_tokens", got.CacheWriteTokens, want.CacheWriteTokens)
+	assertOptionalInt(t, "total_tokens", got.TotalTokens, want.TotalTokens)
+	if got.Partial != want.Partial {
+		t.Fatalf("partial = %t, want %t", got.Partial, want.Partial)
+	}
+}
+
+func assertOptionalInt(t *testing.T, name string, got, want *int) {
+	t.Helper()
+	if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+		t.Fatalf("%s = %s, want %s", name, optionalIntValue(got), optionalIntValue(want))
+	}
+}
+
+func optionalIntValue(value *int) string {
+	if value == nil {
+		return "unknown"
+	}
+	return strconv.Itoa(*value)
 }

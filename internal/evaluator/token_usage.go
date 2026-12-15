@@ -21,35 +21,54 @@ func (e *defaultEvaluator) attachCaseTokenUsage(result *EvalResult, caseCfg *con
 		entry.Configuration = configName
 		report.UserSimulator = []tokenusage.Entry{entry}
 	}
-	if len(result.JudgeResults) > 0 {
-		for _, outcome := range result.JudgeResults {
-			session := outcome.Session
-			if session == nil && outcome.Result != nil {
-				session = outcome.Result.JudgeSession
-			}
-			report.Judges = append(report.Judges, usageEntryFromSession(
-				tokenusage.RoleJudge, configName, outcome.ID, outcome.Type, session,
-			))
-		}
-	} else if plan, err := config.ResolveJudgePlan(e.evalCfg, caseCfg); err == nil {
-		for _, member := range plan.Judges {
-			if member.Type == "" {
-				continue
-			}
-			id := member.ID
-			if id == "" {
-				id = member.Type
-			}
-			session := result.JudgeSession
-			if session == nil && result.Grading != nil {
-				session = result.Grading.JudgeSession
-			}
-			report.Judges = append(report.Judges, usageEntryFromSession(
-				tokenusage.RoleJudge, configName, id, member.Type, session,
-			))
-		}
-	}
+	report.Judges = e.caseJudgeTokenUsage(result, caseCfg, configName)
 	result.TokenUsage = report
+}
+
+func (e *defaultEvaluator) caseJudgeTokenUsage(result *EvalResult, caseCfg *config.CaseConfig, configName string) []tokenusage.Entry {
+	if len(result.JudgeResults) > 0 {
+		return multiJudgeTokenUsage(result.JudgeResults, configName)
+	}
+	plan, err := config.ResolveJudgePlan(e.evalCfg, caseCfg)
+	if err != nil {
+		return nil
+	}
+	return plannedJudgeTokenUsage(plan, result, configName)
+}
+
+func multiJudgeTokenUsage(outcomes []JudgeOutcome, configName string) []tokenusage.Entry {
+	var entries []tokenusage.Entry
+	for _, outcome := range outcomes {
+		session := outcome.Session
+		if session == nil && outcome.Result != nil {
+			session = outcome.Result.JudgeSession
+		}
+		entries = append(entries, usageEntryFromSession(
+			tokenusage.RoleJudge, configName, outcome.ID, outcome.Type, session,
+		))
+	}
+	return entries
+}
+
+func plannedJudgeTokenUsage(plan config.JudgePlan, result *EvalResult, configName string) []tokenusage.Entry {
+	session := result.JudgeSession
+	if session == nil && result.Grading != nil {
+		session = result.Grading.JudgeSession
+	}
+	var entries []tokenusage.Entry
+	for _, member := range plan.Judges {
+		if member.Type == "" {
+			continue
+		}
+		id := member.ID
+		if id == "" {
+			id = member.Type
+		}
+		entries = append(entries, usageEntryFromSession(
+			tokenusage.RoleJudge, configName, id, member.Type, session,
+		))
+	}
+	return entries
 }
 
 func usageEntryFromSession(role, configName, judgeID, judgeType string, session *agent.SessionResult) tokenusage.Entry {

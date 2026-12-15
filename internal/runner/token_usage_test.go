@@ -9,6 +9,7 @@ import (
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/evaluator"
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/report"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
@@ -88,40 +89,58 @@ func TestBuildReportInputAggregatesTokenUsageByRole(t *testing.T) {
 	}
 
 	input := buildReportInput("s", grouped, []string{"c1", "c2"}, time.Time{}, time.Time{}, evalCfg, credential.ResolvedAgentConfig{})
+	assertRunnerTokenUsage(t, input)
+}
+
+func assertRunnerTokenUsage(t *testing.T, input report.Input) {
+	t.Helper()
+
 	if input.TotalTokens != 265 {
 		t.Fatalf("legacy TotalTokens = %d, want 265", input.TotalTokens)
 	}
 	if input.TokenUsage == nil || len(input.CaseResults) != 3 || input.CaseResults[0].TokenUsage == nil {
 		t.Fatalf("token usage missing: %#v", input.TokenUsage)
 	}
-	if len(input.TokenUsage.EvaluatedAgent) != 2 {
-		t.Fatalf("agent entries = %#v", input.TokenUsage.EvaluatedAgent)
+	assertRunnerAgentTokenUsage(t, input.TokenUsage.EvaluatedAgent)
+	assertRunnerJudgeTokenUsage(t, input.TokenUsage.Judges)
+	if len(input.TokenUsage.UserSimulator) != 2 {
+		t.Fatalf("simulator entries = %#v", input.TokenUsage.UserSimulator)
 	}
-	withAgent := findEntry(t, input.TokenUsage.EvaluatedAgent, func(e tokenusage.Entry) bool {
+}
+
+func assertRunnerAgentTokenUsage(t *testing.T, entries []tokenusage.Entry) {
+	t.Helper()
+
+	if len(entries) != 2 {
+		t.Fatalf("agent entries = %#v", entries)
+	}
+	withAgent := findEntry(t, entries, func(e tokenusage.Entry) bool {
 		return e.Configuration == "with_skill"
 	})
 	if withAgent.InputTokens == nil || *withAgent.InputTokens != 150 ||
 		withAgent.OutputTokens == nil || *withAgent.OutputTokens != 25 {
 		t.Fatalf("with_skill agent usage = %#v", withAgent.Counts)
 	}
-	if len(input.TokenUsage.Judges) != 3 {
-		t.Fatalf("judge entries = %#v", input.TokenUsage.Judges)
+}
+
+func assertRunnerJudgeTokenUsage(t *testing.T, entries []tokenusage.Entry) {
+	t.Helper()
+
+	if len(entries) != 3 {
+		t.Fatalf("judge entries = %#v", entries)
 	}
-	semanticWith := findEntry(t, input.TokenUsage.Judges, func(e tokenusage.Entry) bool {
+	semanticWith := findEntry(t, entries, func(e tokenusage.Entry) bool {
 		return e.JudgeID == "semantic" && e.Configuration == "with_skill"
 	})
 	if semanticWith.InputTokens == nil || *semanticWith.InputTokens != 27 ||
 		semanticWith.OutputTokens == nil || *semanticWith.OutputTokens != 3 {
 		t.Fatalf("semantic with_skill usage = %#v", semanticWith.Counts)
 	}
-	functional := findEntry(t, input.TokenUsage.Judges, func(e tokenusage.Entry) bool {
+	functional := findEntry(t, entries, func(e tokenusage.Entry) bool {
 		return e.JudgeID == "functional"
 	})
-	if functional.Counts.Known() {
+	if functional.Known() {
 		t.Fatalf("rule_based judge usage must stay unknown: %#v", functional)
-	}
-	if len(input.TokenUsage.UserSimulator) != 2 {
-		t.Fatalf("simulator entries = %#v", input.TokenUsage.UserSimulator)
 	}
 }
 

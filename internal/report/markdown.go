@@ -16,6 +16,8 @@ import (
 	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
+const markdownUnknown = "unknown"
+
 // MarkdownReporter writes concise human-readable Markdown summaries.
 type MarkdownReporter struct {
 	// OutputPath is the file path to write the Markdown report.
@@ -115,7 +117,7 @@ func writeMarkdownHeader(sb *strings.Builder, in Input) {
 	}
 	observed := agentConfigurationModel(in.ObservedConfiguration)
 	if observed == "" {
-		observed = "unknown"
+		observed = markdownUnknown
 	}
 	fmt.Fprintf(sb, "- **Observed Model**: %s\n", markdownText(observed))
 	if requestedVersion := agentConfigurationVersion(in.RequestedConfiguration); requestedVersion != "" {
@@ -169,33 +171,37 @@ func writeMarkdownTokenUsage(sb *strings.Builder, in Input) {
 
 func writeMarkdownTokenUsageEntry(sb *strings.Builder, entry tokenusage.Entry) {
 	role := markdownTokenRole(entry.Role)
-	judge := ""
+	judgeLabel := ""
 	if entry.JudgeID != "" {
-		judge = entry.JudgeID
+		judgeLabel = entry.JudgeID
 		if entry.JudgeType != "" {
-			judge += " (" + entry.JudgeType + ")"
+			judgeLabel += " (" + entry.JudgeType + ")"
 		}
 	} else if entry.JudgeType != "" {
-		judge = entry.JudgeType
+		judgeLabel = entry.JudgeType
 	}
 	provider := entry.Provider
 	if provider == "" {
-		provider = "unknown"
+		provider = markdownUnknown
 	}
 	model := entry.Model
 	if model == "" {
-		model = "unknown"
+		model = markdownUnknown
+	}
+	partialSuffix := ""
+	if entry.Partial {
+		partialSuffix = " (partial)"
 	}
 	fmt.Fprintf(sb, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
 		markdownTableCell(role),
 		markdownTableCell(entry.Configuration),
-		markdownTableCell(judge),
+		markdownTableCell(judgeLabel),
 		markdownTableCell(provider),
 		markdownTableCell(model),
-		markdownTokenCount(entry.InputTokens, entry.Partial),
-		markdownTokenCount(entry.OutputTokens, entry.Partial),
-		markdownTokenCount(entry.CacheReadTokens, entry.Partial),
-		markdownTokenCount(entry.CacheWriteTokens, entry.Partial),
+		markdownTokenCount(entry.InputTokens, partialSuffix),
+		markdownTokenCount(entry.OutputTokens, partialSuffix),
+		markdownTokenCount(entry.CacheReadTokens, partialSuffix),
+		markdownTokenCount(entry.CacheWriteTokens, partialSuffix),
 		markdownTokenTotal(entry.Counts),
 	)
 }
@@ -213,25 +219,21 @@ func markdownTokenRole(role string) string {
 	}
 }
 
-func markdownTokenCount(value *int, partial bool) string {
+func markdownTokenCount(value *int, partialSuffix string) string {
 	if value == nil {
-		return "unknown"
+		return markdownUnknown
 	}
-	text := strconv.Itoa(*value)
-	if partial {
-		text += " (partial)"
-	}
-	return text
+	return strconv.Itoa(*value) + partialSuffix
 }
 
 func markdownTokenTotal(counts tokenusage.Counts) string {
-	total := "unknown"
+	total := markdownUnknown
 	if counts.TotalTokens != nil {
 		total = strconv.Itoa(*counts.TotalTokens)
 	} else if counts.InputTokens != nil && counts.OutputTokens != nil {
 		total = strconv.Itoa(*counts.InputTokens + *counts.OutputTokens)
 	}
-	if total != "unknown" && counts.Partial {
+	if total != markdownUnknown && counts.Partial {
 		total += " (partial)"
 	}
 	return total

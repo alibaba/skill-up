@@ -943,10 +943,6 @@ type streamUsage struct {
 	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
 }
 
-func sessionUsageInputTotal(u streamUsage) int {
-	return u.counts().InputTotal()
-}
-
 func (u streamUsage) counts() tokenusage.Counts {
 	var counts tokenusage.Counts
 	if u.InputTokens != nil {
@@ -957,16 +953,16 @@ func (u streamUsage) counts() tokenusage.Counts {
 		if u.CacheCreationInputTokens != nil {
 			total += *u.CacheCreationInputTokens
 		}
-		counts.InputTokens = tokenusage.Ptr(total)
+		counts.InputTokens = new(total)
 	}
 	if u.OutputTokens != nil {
-		counts.OutputTokens = tokenusage.Ptr(*u.OutputTokens)
+		counts.OutputTokens = new(*u.OutputTokens)
 	}
 	if u.CacheReadInputTokens != nil {
-		counts.CacheReadTokens = tokenusage.Ptr(*u.CacheReadInputTokens)
+		counts.CacheReadTokens = new(*u.CacheReadInputTokens)
 	}
 	if u.CacheCreationInputTokens != nil {
-		counts.CacheWriteTokens = tokenusage.Ptr(*u.CacheCreationInputTokens)
+		counts.CacheWriteTokens = new(*u.CacheCreationInputTokens)
 	}
 	return counts
 }
@@ -1041,6 +1037,31 @@ type claudeSessionParseResult struct {
 	usage      *tokenusage.Counts
 }
 
+type claudeSessionParseState struct {
+	messages    []transcript.Message
+	currentTurn int
+	finalMsg    string
+	model       string
+	usage       *tokenusage.Counts
+}
+
+func (s *claudeSessionParseState) applyEvent(event claudeEvent) {
+	turnMsgs, final, currentTurn := processClaudeEvent(event, s.currentTurn)
+	s.currentTurn = currentTurn
+	s.messages = append(s.messages, turnMsgs...)
+	if final != "" {
+		s.finalMsg = final
+	}
+	if event.Type == "assistant" && event.Message != nil { //nolint:goconst
+		if event.Message.Model != "" {
+			s.model = event.Message.Model
+		}
+		if counts := event.Message.Usage.counts(); counts.Known() {
+			s.usage = tokenusage.Max(s.usage, &counts)
+		}
+	}
+}
+
 func parseSessionFileResult(sf string) claudeSessionParseResult {
 	file, err := os.Open(sf)
 	if err != nil {
@@ -1048,10 +1069,7 @@ func parseSessionFileResult(sf string) claudeSessionParseResult {
 	}
 	defer file.Close() //nolint:errcheck
 
-	var messages []transcript.Message
-	currentTurn := 0
-	var finalMsg, model string
-	var usage *tokenusage.Counts
+	var state claudeSessionParseState
 
 	scanner := bufio.NewScanner(file)
 	const maxTokenLen = 1024 * 1024
@@ -1068,38 +1086,31 @@ func parseSessionFileResult(sf string) claudeSessionParseResult {
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			continue
 		}
-
-		var final string
-		var turnMsgs []transcript.Message
-		turnMsgs, final, currentTurn = processClaudeEvent(event, currentTurn)
-		if turnMsgs != nil {
-			messages = append(messages, turnMsgs...)
-		}
-		if final != "" {
-			finalMsg = final
-		}
-		if event.Type == "assistant" && event.Message != nil { //nolint:goconst
-			if event.Message.Model != "" {
-				model = event.Message.Model
-			}
-			if counts := event.Message.Usage.counts(); counts.Known() {
-				usage = tokenusage.Max(usage, &counts)
-			}
-		}
+		state.applyEvent(event)
 	}
 
-	if finalMsg == "" && len(messages) > 0 {
-		for i := len(messages) - 1; i >= 0; i-- {
-			if messages[i].Role == transcript.RoleAssistant && len(messages[i].Content) > 0 {
-				finalMsg = messages[i].Content
-				break
-			}
-		}
+	finalMsg := state.finalMsg
+	if finalMsg == "" {
+		finalMsg = lastClaudeAssistantMessage(state.messages)
 	}
 
 	_ = scanner.Err()
 
-	return claudeSessionParseResult{transcript: messages, finalMsg: finalMsg, model: model, usage: usage}
+	return claudeSessionParseResult{
+		transcript: state.messages,
+		finalMsg:   finalMsg,
+		model:      state.model,
+		usage:      state.usage,
+	}
+}
+
+func lastClaudeAssistantMessage(messages []transcript.Message) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == transcript.RoleAssistant && len(messages[i].Content) > 0 {
+			return messages[i].Content
+		}
+	}
+	return ""
 }
 
 func processClaudeEvent(event claudeEvent, turn int) ([]transcript.Message, string, int) {

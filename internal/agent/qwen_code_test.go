@@ -294,7 +294,17 @@ func TestParseQwenSessionFile(t *testing.T) {
 
 	trans, finalMsg, inTok, outTok, _ := parseQwenSessionFile(path)
 	parsed := parseQwenSessionFileResult(path)
+	assertQwenSessionParseResult(t, trans, finalMsg, inTok, outTok, parsed, callID)
+}
 
+func assertQwenSessionParseResult(t *testing.T, trans transcript.Transcript, finalMsg string, inTok, outTok int, parsed qwenSessionParseResult, callID string) {
+	t.Helper()
+	assertQwenSessionUsage(t, finalMsg, inTok, outTok, parsed)
+	assertQwenSessionTranscript(t, trans, callID)
+}
+
+func assertQwenSessionUsage(t *testing.T, finalMsg string, inTok, outTok int, parsed qwenSessionParseResult) {
+	t.Helper()
 	if finalMsg != "There are two files: a.txt and b.txt." {
 		t.Fatalf("unexpected final message: %q", finalMsg)
 	}
@@ -313,6 +323,10 @@ func TestParseQwenSessionFile(t *testing.T) {
 		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 0 {
 		t.Fatalf("unexpected parsed usage: %#v", parsed.usage)
 	}
+}
+
+func assertQwenSessionTranscript(t *testing.T, trans transcript.Transcript, callID string) {
+	t.Helper()
 	// Expect: user, tool_call, tool_result, assistant.
 	roles := make([]transcript.Role, 0, len(trans))
 	for _, m := range trans {

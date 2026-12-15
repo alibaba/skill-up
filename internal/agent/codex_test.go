@@ -806,6 +806,12 @@ func TestParseCodexSessionFile(t *testing.T) {
 	}
 
 	parsed := parseCodexSessionFile(sessionPath)
+	assertCodexSessionTranscript(t, parsed)
+	assertCodexSessionUsage(t, parsed)
+}
+
+func assertCodexSessionTranscript(t *testing.T, parsed codexSessionParseResult) {
+	t.Helper()
 	trans := parsed.transcript
 	if len(trans) != 5 {
 		t.Fatalf("expected 5 transcript messages, got %d", len(trans))
@@ -845,6 +851,10 @@ func TestParseCodexSessionFile(t *testing.T) {
 	if parsed.finalMsg != "# Code Statistics" {
 		t.Fatalf("expected final message from session, got %q", parsed.finalMsg)
 	}
+}
+
+func assertCodexSessionUsage(t *testing.T, parsed codexSessionParseResult) {
+	t.Helper()
 	// Codex reports 56448 of the 61324 input tokens as cached; they are not
 	// added on top.
 	if parsed.inputTokens != 61324 {

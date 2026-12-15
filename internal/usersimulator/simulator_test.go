@@ -11,6 +11,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/credential"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
 func TestParseDecision(t *testing.T) {
@@ -152,6 +153,12 @@ func TestOpenAISimulatorReportsUsageByCategory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertOpenAIEntryUsage(t, entry)
+}
+
+func assertOpenAIEntryUsage(t *testing.T, entry *tokenusage.Entry) {
+	t.Helper()
+
 	if entry == nil || entry.Role != "user_simulator" || entry.Provider != "simulation" || entry.Model != "resolved-openai-model" {
 		t.Fatalf("entry identity = %#v", entry)
 	}
@@ -226,7 +233,7 @@ func TestSimulatorReturnsUsageOnInvalidDecisionAndKeepsMissingUnknown(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entry == nil || entry.Counts.Known() {
+	if entry == nil || entry.Known() {
 		t.Fatalf("missing usage must remain unknown, got %#v", entry)
 	}
 }

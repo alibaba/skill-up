@@ -121,6 +121,13 @@ func TestMergeReportsSumsMatchingEntriesAndKeepsIdentitiesSeparate(t *testing.T)
 func TestSumPreservesKnownCountersAndMarksPartial(t *testing.T) {
 	t.Parallel()
 
+	assertPartialSum(t)
+	assertExplicitZeroSum(t)
+}
+
+func assertPartialSum(t *testing.T) {
+	t.Helper()
+
 	merged := Sum(
 		&Counts{InputTokens: Ptr(10), OutputTokens: Ptr(4)},
 		&Counts{InputTokens: Ptr(5), CacheReadTokens: Ptr(2)},
@@ -142,6 +149,10 @@ func TestSumPreservesKnownCountersAndMarksPartial(t *testing.T) {
 	if !strings.Contains(string(data), `"partial":true`) {
 		t.Fatalf("partial flag missing from JSON: %s", data)
 	}
+}
+
+func assertExplicitZeroSum(t *testing.T) {
+	t.Helper()
 
 	explicitZero := Sum(
 		&Counts{InputTokens: Ptr(0), OutputTokens: Ptr(0)},
