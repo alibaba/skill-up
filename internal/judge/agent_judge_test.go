@@ -14,6 +14,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/agent"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -1444,6 +1445,81 @@ func TestAggregateAgentJudgeSessionsMetrics(t *testing.T) { //nolint:cyclop,gocy
 			t.Fatalf("independent prefix-shaped transcript must sum metrics: %#v", got)
 		}
 	})
+}
+
+func TestAggregateAgentJudgeSessionsUsage(t *testing.T) {
+	t.Parallel()
+
+	first := &agent.SessionResult{
+		InputTokens:  20,
+		OutputTokens: 5,
+		Model:        "judge-model",
+		Usage: &tokenusage.Counts{
+			InputTokens:      tokenusage.Ptr(20),
+			OutputTokens:     tokenusage.Ptr(5),
+			CacheReadTokens:  tokenusage.Ptr(10),
+			CacheWriteTokens: tokenusage.Ptr(2),
+		},
+	}
+	second := &agent.SessionResult{
+		InputTokens:     35,
+		OutputTokens:    9,
+		AppliedProvider: "openai",
+		Usage: &tokenusage.Counts{
+			InputTokens:     tokenusage.Ptr(35),
+			OutputTokens:    tokenusage.Ptr(9),
+			CacheReadTokens: tokenusage.Ptr(4),
+		},
+	}
+
+	got := aggregateAgentJudgeSessions(first, second, agentJudgeCorrectionIndependent)
+	if got.Usage == nil || got.Usage.InputTokens == nil || *got.Usage.InputTokens != 55 ||
+		got.Usage.OutputTokens == nil || *got.Usage.OutputTokens != 14 ||
+		got.Usage.CacheReadTokens == nil || *got.Usage.CacheReadTokens != 14 ||
+		got.Usage.CacheWriteTokens == nil || *got.Usage.CacheWriteTokens != 2 {
+		t.Fatalf("aggregated usage = %#v", got.Usage)
+	}
+	if got.Model != "judge-model" || got.AppliedProvider != "openai" {
+		t.Fatalf("identity was not retained: model=%q provider=%q", got.Model, got.AppliedProvider)
+	}
+}
+
+func TestAgentJudgeRetryFailurePreservesAttemptUsage(t *testing.T) {
+	t.Parallel()
+
+	first := &agent.SessionResult{
+		FinalMessage: `{"results":null}`,
+		Usage: &tokenusage.Counts{
+			InputTokens:     tokenusage.Ptr(10),
+			OutputTokens:    tokenusage.Ptr(2),
+			CacheReadTokens: tokenusage.Ptr(4),
+		},
+	}
+	second := &agent.SessionResult{
+		FinalMessage: "still invalid",
+		Usage: &tokenusage.Counts{
+			InputTokens:      tokenusage.Ptr(7),
+			OutputTokens:     tokenusage.Ptr(1),
+			CacheWriteTokens: tokenusage.Ptr(3),
+		},
+	}
+	ag := &mockJudgeTestAgent{scriptedResults: []*agent.SessionResult{first, second}}
+	j := NewAgentJudge(ag, &mockJudgeTestRuntime{}, "test-model", []string{"quality"}, nil, 0)
+
+	_, err := j.Evaluate(context.Background(), Input{FinalMessage: "test"})
+	if err == nil {
+		t.Fatal("expected the failed correction retry to return an error")
+	}
+	session := SessionResultFromError(err)
+	if session == nil || session.Usage == nil {
+		t.Fatalf("failed retry lost session usage: %#v", session)
+	}
+	if session.Usage.InputTokens == nil || *session.Usage.InputTokens != 17 ||
+		session.Usage.OutputTokens == nil || *session.Usage.OutputTokens != 3 ||
+		session.Usage.CacheReadTokens == nil || *session.Usage.CacheReadTokens != 4 ||
+		session.Usage.CacheWriteTokens == nil || *session.Usage.CacheWriteTokens != 3 {
+		t.Fatalf("failed retry usage = %#v", session.Usage)
+	}
 }
 
 func TestBuildAgentJudgeCorrectionPromptEscapesValidationError(t *testing.T) {

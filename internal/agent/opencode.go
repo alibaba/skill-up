@@ -14,6 +14,7 @@ import (
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -385,8 +386,14 @@ type openCodeEvent struct {
 			Error  string         `json:"error"`
 		} `json:"state"`
 		Tokens struct {
-			Input  int `json:"input"`
-			Output int `json:"output"`
+			Input     *int `json:"input"`
+			Output    *int `json:"output"`
+			Reasoning *int `json:"reasoning"`
+			Total     *int `json:"total"`
+			Cache     struct {
+				Read  *int `json:"read"`
+				Write *int `json:"write"`
+			} `json:"cache"`
 		} `json:"tokens"`
 	} `json:"part"`
 }
@@ -435,8 +442,38 @@ func parseOpenCodeEvents(output, instruction string) (*SessionResult, string) {
 					})
 				}
 			case "step_finish":
-				res.InputTokens += event.Part.Tokens.Input
-				res.OutputTokens += event.Part.Tokens.Output
+				counts := tokenusage.Counts{
+					CacheReadTokens:  event.Part.Tokens.Cache.Read,
+					CacheWriteTokens: event.Part.Tokens.Cache.Write,
+					TotalTokens:      event.Part.Tokens.Total,
+				}
+				if event.Part.Tokens.Input != nil {
+					inputTotal := *event.Part.Tokens.Input
+					if event.Part.Tokens.Cache.Read != nil {
+						inputTotal += *event.Part.Tokens.Cache.Read
+					}
+					if event.Part.Tokens.Cache.Write != nil {
+						inputTotal += *event.Part.Tokens.Cache.Write
+					}
+					counts.InputTokens = tokenusage.Ptr(inputTotal)
+				}
+				if event.Part.Tokens.Output != nil || event.Part.Tokens.Reasoning != nil {
+					outputTotal := 0
+					if event.Part.Tokens.Output != nil {
+						outputTotal += *event.Part.Tokens.Output
+					}
+					if event.Part.Tokens.Reasoning != nil {
+						outputTotal += *event.Part.Tokens.Reasoning
+					}
+					counts.OutputTokens = tokenusage.Ptr(outputTotal)
+				}
+				res.Usage = tokenusage.Sum(res.Usage, &counts)
+				if event.Part.Tokens.Input != nil {
+					res.InputTokens += *event.Part.Tokens.Input
+				}
+				if event.Part.Tokens.Output != nil {
+					res.OutputTokens += *event.Part.Tokens.Output
+				}
 			}
 		}
 	}

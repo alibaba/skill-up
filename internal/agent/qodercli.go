@@ -13,6 +13,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -262,7 +263,15 @@ func buildQoderResumeCmdForBinary(binary, instruction, model, sessionID string) 
 }
 
 func (a *QoderCLIAgent) buildSessionResult(ctx context.Context, rt Runtime, opts ExecOptions, instruction string, start time.Time, result ExecResult) *SessionResult {
-	trans, finalMsg, inputTokens, outputTokens := parseStreamOutput(result.Stdout)
+	streamParsed := parseStreamOutputResult(result.Stdout)
+	trans, finalMsg := streamParsed.transcript, streamParsed.finalMsg
+	inputTokens, outputTokens := 0, 0
+	if streamParsed.usage != nil {
+		inputTokens = streamParsed.usage.InputTotal()
+		outputTokens = streamParsed.usage.OutputTotal()
+	}
+	usage := streamParsed.usage
+	model := streamParsed.model
 	sessionID := parseQoderSessionID(result.Stdout)
 
 	cleanupCtx, cleanupCancel := sessionCleanupContext(ctx)
@@ -284,15 +293,21 @@ func (a *QoderCLIAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	generatedFiles, cleanupSession = withDownloadedSession(
 		cleanupCtx, rt, opts.ArtifactDir, sessionFilePath, generatedFiles,
 		func(artifactPath string) {
-			t, f, inTok, outTok := parseSessionFile(artifactPath)
-			if len(t) > 0 {
-				trans = t
-				if f != "" {
-					finalMsg = f
+			sessionParsed := parseSessionFileResult(artifactPath)
+			if len(sessionParsed.transcript) > 0 {
+				trans = sessionParsed.transcript
+				if sessionParsed.finalMsg != "" {
+					finalMsg = sessionParsed.finalMsg
 				}
 			}
-			inputTokens = max(inputTokens, inTok)
-			outputTokens = max(outputTokens, outTok)
+			usage = tokenusage.Max(usage, sessionParsed.usage)
+			if usage != nil {
+				inputTokens = max(inputTokens, usage.InputTotal())
+				outputTokens = max(outputTokens, usage.OutputTotal())
+			}
+			if sessionParsed.model != "" {
+				model = sessionParsed.model
+			}
 		},
 	)
 	defer cleanupSession()
@@ -312,12 +327,14 @@ func (a *QoderCLIAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	}
 	return &SessionResult{
 		Engine:       a.Name(),
+		Model:        model,
 		SessionID:    sessionID,
 		ExitCode:     result.ExitCode,
 		DurationMs:   time.Since(start).Milliseconds(),
 		Turns:        countTurns(trans),
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		Usage:        usage,
 		FinalMessage: finalMsg,
 		Stderr:       result.Stderr,
 		Transcript:   trans,

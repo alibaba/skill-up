@@ -429,6 +429,8 @@
       meta += " | Tested agent tokens: " + fmtInteger(DATA.agent_tokens);
       meta += " | Judge tokens: " + fmtInteger(DATA.judge_tokens);
       meta += " | Overall tokens: " + fmtInteger(DATA.overall_tokens);
+      var usageText = tokenUsageSummary(DATA.token_usage);
+      if (usageText) meta += " | Token usage: " + usageText;
       document.getElementById("header-meta").textContent = meta;
 
       var sb = document.getElementById("summary-bar");
@@ -592,6 +594,37 @@
 
     function fmtInteger(value) {
       return Number(value || 0).toLocaleString("en-US");
+    }
+
+    function tokenUsagePart(label, entry) {
+      if (!entry) return "";
+      var details = [];
+      [
+        ["input_tokens", "in"],
+        ["output_tokens", "out"],
+        ["cache_read_input_tokens", "cache read"],
+        ["cache_write_input_tokens", "cache write"],
+        ["total_tokens", "total"]
+      ].forEach(function(item) {
+        var value = entry[item[0]];
+        var text = value == null ? "unknown" : fmtInteger(value);
+        if (entry.partial && value != null) text += " (partial)";
+        details.push(item[1] + " " + text);
+      });
+      var name = label;
+      if (entry.judge_id) name += " " + entry.judge_id + (entry.judge_type ? " (" + entry.judge_type + ")" : "");
+      if (entry.configuration) name += " [" + entry.configuration + "]";
+      if (entry.provider || entry.model) name += " " + (entry.provider || "unknown") + "/" + (entry.model || "unknown");
+      return name + ": " + details.join(", ");
+    }
+
+    function tokenUsageSummary(usage) {
+      if (!usage) return "";
+      var parts = [];
+      (usage.evaluated_agent || []).forEach(function(entry) { parts.push(tokenUsagePart("agent", entry)); });
+      (usage.judges || []).forEach(function(entry) { parts.push(tokenUsagePart("judge", entry)); });
+      (usage.user_simulator || []).forEach(function(entry) { parts.push(tokenUsagePart("user simulator", entry)); });
+      return parts.join("; ");
     }
 
     function formatIntegerDelta(value) {

@@ -17,6 +17,7 @@ import (
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -423,11 +424,35 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 	if correctionMode == agentJudgeCorrectionResumed && judgeSessionMetricsAreCumulative(first, second) {
 		aggregate.InputTokens = max(first.InputTokens, second.InputTokens)
 		aggregate.OutputTokens = max(first.OutputTokens, second.OutputTokens)
+		aggregate.Usage = tokenusage.Max(first.ReportedUsage(), second.ReportedUsage())
 		aggregate.Turns = max(first.Turns, second.Turns)
 	} else {
 		aggregate.InputTokens = first.InputTokens + second.InputTokens
 		aggregate.OutputTokens = first.OutputTokens + second.OutputTokens
+		firstUsage, secondUsage := first.ReportedUsage(), second.ReportedUsage()
+		if firstUsage == nil {
+			firstUsage = &tokenusage.Counts{}
+		}
+		if secondUsage == nil {
+			secondUsage = &tokenusage.Counts{}
+		}
+		aggregate.Usage = tokenusage.Sum(firstUsage, secondUsage)
 		aggregate.Turns = first.Turns + second.Turns
+	}
+	if aggregate.Model == "" {
+		aggregate.Model = first.Model
+	}
+	if aggregate.AppliedProvider == "" {
+		aggregate.AppliedProvider = first.AppliedProvider
+	}
+	if aggregate.AppliedModel == "" {
+		aggregate.AppliedModel = first.AppliedModel
+	}
+	if aggregate.RequestedProvider == "" {
+		aggregate.RequestedProvider = first.RequestedProvider
+	}
+	if aggregate.RequestedModel == "" {
+		aggregate.RequestedModel = first.RequestedModel
 	}
 	aggregate.Artifacts = mergeAgentJudgeSessionArtifacts(first.Artifacts, second.Artifacts)
 	if first.PromptDelivery != nil {

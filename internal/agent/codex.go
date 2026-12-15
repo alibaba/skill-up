@@ -26,6 +26,7 @@ import (
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -744,6 +745,7 @@ func (a *CodexAgent) buildSessionResult(
 	defer stdoutCleanup()
 	trans, finalMsg := streamParsed.transcript, streamParsed.finalMsg
 	inputTokens, outputTokens := streamParsed.inputTokens, streamParsed.outputTokens
+	usage := streamParsed.usage
 
 	var cleanupSession func()
 	var sessionParseErr error
@@ -765,6 +767,7 @@ func (a *CodexAgent) buildSessionResult(
 					trans, finalMsg = sessionParsed.transcript, sessionParsed.finalMsg
 					inputTokens = sessionParsed.inputTokens
 					outputTokens = sessionParsed.outputTokens
+					usage = tokenusage.Max(usage, sessionParsed.usage)
 				}
 			},
 		)
@@ -788,6 +791,7 @@ func (a *CodexAgent) buildSessionResult(
 		Turns:        codexTurns(trans),
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		Usage:        usage,
 		FinalMessage: finalMsg,
 		Stderr:       result.Stderr,
 		Transcript:   trans,
@@ -1108,8 +1112,9 @@ type codexItemErr struct {
 }
 
 type codexUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens       *int `json:"input_tokens"`
+	OutputTokens      *int `json:"output_tokens"`
+	CachedInputTokens *int `json:"cached_input_tokens"`
 }
 
 type codexCommandState struct {
@@ -1124,6 +1129,7 @@ type codexParseState struct {
 	messages          transcript.Transcript
 	inputTokens       int
 	outputTokens      int
+	usage             *tokenusage.Counts
 	commandExecutions map[string]codexCommandState
 	mcpToolCalls      map[string]int
 }
@@ -1134,6 +1140,7 @@ type codexOutputParseResult struct {
 	finalMsg     string
 	inputTokens  int
 	outputTokens int
+	usage        *tokenusage.Counts
 	err          error
 }
 
@@ -1171,6 +1178,7 @@ func parseCodexOutputWithLimit(ctx context.Context, reader io.Reader, maxRecordB
 		finalMsg:     state.finalMsg,
 		inputTokens:  state.inputTokens,
 		outputTokens: state.outputTokens,
+		usage:        state.usage,
 		err:          err,
 	}
 }
@@ -1240,7 +1248,10 @@ func applyCodexEvent(state *codexParseState, event codexEvent) {
 			return
 		}
 		state.inputTokens = max(state.inputTokens, codexUsageInputTotal(*event.Usage))
-		state.outputTokens = max(state.outputTokens, event.Usage.OutputTokens)
+		state.outputTokens = max(state.outputTokens, codexUsageOutputTotal(*event.Usage))
+		if counts := event.Usage.counts(); counts != nil {
+			state.usage = tokenusage.Max(state.usage, counts)
+		}
 	case "item.started":
 		applyCodexItemStarted(state, event)
 	case "item.completed":
@@ -1439,6 +1450,7 @@ type codexSessionParseResult struct {
 	finalMsg     string
 	inputTokens  int
 	outputTokens int
+	usage        *tokenusage.Counts
 	err          error
 	// functionCallIDs maps the call ID of each function_call item to its
 	// transcript index. Codex also writes an item_completed event for a direct
@@ -1522,6 +1534,11 @@ func applyCodexSessionFileEvent(parsed *codexSessionParseResult, currentTurn *in
 		}
 		parsed.inputTokens = max(parsed.inputTokens, inputTokens)
 		parsed.outputTokens = max(parsed.outputTokens, outputTokens)
+		if event.Payload.Info != nil && event.Payload.Info.TotalTokenUsage != nil {
+			if counts := event.Payload.Info.TotalTokenUsage.counts(); counts != nil {
+				parsed.usage = tokenusage.Max(parsed.usage, counts)
+			}
+		}
 	}
 }
 
@@ -1597,7 +1614,7 @@ func applyCodexSessionEventMsg(payload codexSessionPayload, currentTurn int) (ms
 	case codexTokenCount:
 		if payload.Info != nil && payload.Info.TotalTokenUsage != nil {
 			inputTokens = codexUsageInputTotal(*payload.Info.TotalTokenUsage)
-			outputTokens = payload.Info.TotalTokenUsage.OutputTokens
+			outputTokens = codexUsageOutputTotal(*payload.Info.TotalTokenUsage)
 		}
 	}
 	return msgs, finalMsg, inputTokens, outputTokens
@@ -1727,7 +1744,36 @@ func codexJoinCommand(argv []string) string {
 // uncached part as input_tokens - cached_input_tokens), so adding them again
 // would count every cache hit twice.
 func codexUsageInputTotal(u codexUsage) int {
-	return u.InputTokens
+	if u.InputTokens == nil {
+		return 0
+	}
+	return *u.InputTokens
+}
+
+func codexUsageOutputTotal(u codexUsage) int {
+	if u.OutputTokens == nil {
+		return 0
+	}
+	return *u.OutputTokens
+}
+
+// counts keeps Codex's reported input total as-is. cached_input_tokens is a
+// component of input_tokens, not an additional input bucket.
+func (u codexUsage) counts() *tokenusage.Counts {
+	counts := &tokenusage.Counts{}
+	if u.InputTokens != nil {
+		counts.InputTokens = tokenusage.Ptr(*u.InputTokens)
+	}
+	if u.OutputTokens != nil {
+		counts.OutputTokens = tokenusage.Ptr(*u.OutputTokens)
+	}
+	if u.CachedInputTokens != nil {
+		counts.CacheReadTokens = tokenusage.Ptr(*u.CachedInputTokens)
+	}
+	if !counts.Known() {
+		return nil
+	}
+	return counts
 }
 
 func codexToolResultStatus(output string) string {

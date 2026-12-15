@@ -845,8 +845,11 @@ The standard result of a Custom Engine is `SessionResult` JSON:
 | `session_id` | string | Opaque continuation ID. Required in stateful mode when another turn remains; it may rotate on every result. |
 | `duration_ms` | integer | Engine-side elapsed time; filled by `skill-up` with the call duration when unset |
 | `turns` | integer | Number of agent interaction turns |
-| `input_tokens` | integer | Number of input tokens |
+| `input_tokens` | integer | Total input tokens, including cache tokens when the engine folds them into input |
 | `output_tokens` | integer | Number of output tokens |
+| `cache_read_input_tokens` | integer | Reported cache-read input tokens |
+| `cache_write_input_tokens` | integer | Reported cache-write input tokens |
+| `total_tokens` | integer | Reported total tokens |
 | `stderr` | string | Error output or diagnostic information |
 | `transcript` | array | Unified transcript |
 | `artifacts` | object | Artifacts, logs, and workspace diff |

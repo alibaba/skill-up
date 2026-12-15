@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
 // Reporter writes evaluation output to a chosen format.
@@ -29,6 +30,7 @@ type Input struct {
 	TotalTokens            int                 `json:"total_tokens"` // tested-agent tokens across all configurations
 	JudgeTokens            int                 `json:"judge_tokens"`
 	OverallTokens          int                 `json:"overall_tokens"`
+	TokenUsage             *tokenusage.Report  `json:"token_usage,omitempty"`
 	Benchmark              *BenchmarkResult    `json:"benchmark,omitempty"`
 }
 
@@ -162,6 +164,7 @@ type CaseResult struct {
 	ObservedModel     string                   `json:"observed_model,omitempty"`   // model explicitly reported by the agent
 	ObservedVersion   string                   `json:"observed_version,omitempty"` // CLI version reported by static runtime inspection
 	TurnResults       []CaseTurnResult         `json:"turn_results,omitempty"`     // per-turn outcomes; nil for single-turn
+	TokenUsage        *tokenusage.Report       `json:"token_usage,omitempty"`      // per-role usage for this case and configuration
 }
 
 // CaseTurnResult holds the outcome of a single turn for reporting purposes.

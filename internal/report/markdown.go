@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -12,6 +13,7 @@ import (
 	"github.com/yuin/goldmark/text"
 
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
 // MarkdownReporter writes concise human-readable Markdown summaries.
@@ -27,6 +29,7 @@ func (r *MarkdownReporter) Write(_ context.Context, in Input) error {
 
 	writeMarkdownHeader(&sb, in)
 	writeMarkdownSummary(&sb, in)
+	writeMarkdownTokenUsage(&sb, in)
 	writeMarkdownCases(&sb, in)
 	writeMarkdownJudgeDetails(&sb, in)
 	writeMarkdownFailureDetails(&sb, in)
@@ -143,6 +146,95 @@ func writeMarkdownSummary(sb *strings.Builder, in Input) {
 	fmt.Fprintf(sb, "| Tested Agent Tokens | %d |\n", in.TotalTokens)
 	fmt.Fprintf(sb, "| Judge Tokens | %d |\n", in.JudgeTokens)
 	fmt.Fprintf(sb, "| Overall Tokens | %d |\n\n", in.TotalTokens+in.JudgeTokens)
+}
+
+func writeMarkdownTokenUsage(sb *strings.Builder, in Input) {
+	if in.TokenUsage == nil || in.TokenUsage.Empty() {
+		return
+	}
+	sb.WriteString("## Token Usage\n\n")
+	sb.WriteString("| Role | Configuration | Judge | Provider | Model | Input | Output | Cache Read | Cache Write | Total |\n")
+	sb.WriteString("|---|---|---|---|---|---:|---:|---:|---:|---:|\n")
+	for _, entry := range in.TokenUsage.EvaluatedAgent {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	for _, entry := range in.TokenUsage.Judges {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	for _, entry := range in.TokenUsage.UserSimulator {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	sb.WriteString("\nNote: cache read/write are components of Input; Total is the reported total, or Input + Output when not reported.\n\n")
+}
+
+func writeMarkdownTokenUsageEntry(sb *strings.Builder, entry tokenusage.Entry) {
+	role := markdownTokenRole(entry.Role)
+	judge := ""
+	if entry.JudgeID != "" {
+		judge = entry.JudgeID
+		if entry.JudgeType != "" {
+			judge += " (" + entry.JudgeType + ")"
+		}
+	} else if entry.JudgeType != "" {
+		judge = entry.JudgeType
+	}
+	provider := entry.Provider
+	if provider == "" {
+		provider = "unknown"
+	}
+	model := entry.Model
+	if model == "" {
+		model = "unknown"
+	}
+	fmt.Fprintf(sb, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+		markdownTableCell(role),
+		markdownTableCell(entry.Configuration),
+		markdownTableCell(judge),
+		markdownTableCell(provider),
+		markdownTableCell(model),
+		markdownTokenCount(entry.InputTokens, entry.Partial),
+		markdownTokenCount(entry.OutputTokens, entry.Partial),
+		markdownTokenCount(entry.CacheReadTokens, entry.Partial),
+		markdownTokenCount(entry.CacheWriteTokens, entry.Partial),
+		markdownTokenTotal(entry.Counts),
+	)
+}
+
+func markdownTokenRole(role string) string {
+	switch role {
+	case tokenusage.RoleEvaluatedAgent:
+		return "Evaluated agent"
+	case tokenusage.RoleJudge:
+		return "Judge"
+	case tokenusage.RoleUserSimulator:
+		return "User simulator"
+	default:
+		return role
+	}
+}
+
+func markdownTokenCount(value *int, partial bool) string {
+	if value == nil {
+		return "unknown"
+	}
+	text := strconv.Itoa(*value)
+	if partial {
+		text += " (partial)"
+	}
+	return text
+}
+
+func markdownTokenTotal(counts tokenusage.Counts) string {
+	total := "unknown"
+	if counts.TotalTokens != nil {
+		total = strconv.Itoa(*counts.TotalTokens)
+	} else if counts.InputTokens != nil && counts.OutputTokens != nil {
+		total = strconv.Itoa(*counts.InputTokens + *counts.OutputTokens)
+	}
+	if total != "unknown" && counts.Partial {
+		total += " (partial)"
+	}
+	return total
 }
 
 func writeMarkdownCases(sb *strings.Builder, in Input) {

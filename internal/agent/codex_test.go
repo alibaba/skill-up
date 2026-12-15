@@ -616,6 +616,14 @@ Reading additional input from stdin...
 	if outputTokens != 7 {
 		t.Fatalf("expected output tokens 7, got %d", outputTokens)
 	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 100 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 7 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 20 {
+		t.Fatalf("expected input=100, cache_read=20, output=7, got %#v", parsed.usage)
+	}
+	if parsed.usage.CacheWriteTokens != nil {
+		t.Fatalf("unreported cache write must stay unknown, got %v", *parsed.usage.CacheWriteTokens)
+	}
 	if got := codexTurns(trans); got != 1 {
 		t.Fatalf("expected 1 turn, got %d", got)
 	}
@@ -844,6 +852,11 @@ func TestParseCodexSessionFile(t *testing.T) {
 	}
 	if parsed.outputTokens != 1115 {
 		t.Fatalf("expected output tokens 1115, got %d", parsed.outputTokens)
+	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 61324 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 56448 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 1115 {
+		t.Fatalf("expected session usage input=61324, cache_read=56448, output=1115, got %#v", parsed.usage)
 	}
 }
 

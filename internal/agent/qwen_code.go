@@ -12,6 +12,7 @@ import (
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -258,6 +259,8 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	var trans transcript.Transcript
 	var finalMsg string
 	var inputTokens, outputTokens int
+	var usage *tokenusage.Counts
+	var model string
 	responses := -1
 
 	cleanupCtx, cleanupCancel := sessionCleanupContext(ctx)
@@ -274,13 +277,18 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	generatedFiles, cleanupSession = withDownloadedSession(
 		cleanupCtx, rt, opts.ArtifactDir, findQwenCodeSessionFile(cleanupCtx, rt), generatedFiles,
 		func(artifactPath string) {
-			t, f, inTok, outTok, n := parseQwenSessionFile(artifactPath)
-			if len(t) > 0 {
-				trans = t
-				finalMsg = f
-				responses = n
+			parsed := parseQwenSessionFileResult(artifactPath)
+			if len(parsed.transcript) > 0 {
+				trans = parsed.transcript
+				finalMsg = parsed.finalMsg
+				responses = parsed.responses
 			}
-			inputTokens, outputTokens = inTok, outTok
+			usage = parsed.usage
+			model = parsed.model
+			if usage != nil {
+				inputTokens = usage.InputTotal()
+				outputTokens = usage.OutputTotal()
+			}
 		},
 	)
 	defer cleanupSession()
@@ -307,11 +315,13 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 
 	return &SessionResult{
 		Engine:       a.Name(),
+		Model:        model,
 		ExitCode:     result.ExitCode,
 		DurationMs:   time.Since(start).Milliseconds(),
 		Turns:        turns,
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		Usage:        usage,
 		FinalMessage: finalMsg,
 		Stderr:       result.Stderr,
 		Transcript:   trans,
@@ -373,11 +383,30 @@ type qwenFunctionResponse struct {
 // promptTokenCount + candidatesTokenCount (+ thoughtsTokenCount); cachedContent
 // is a subset of prompt, so it is NOT added again to avoid double counting.
 type qwenUsageMetadata struct {
-	PromptTokenCount        int `json:"promptTokenCount"`
-	CandidatesTokenCount    int `json:"candidatesTokenCount"`
-	ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
-	CachedContentTokenCount int `json:"cachedContentTokenCount"`
-	TotalTokenCount         int `json:"totalTokenCount"`
+	PromptTokenCount        *int `json:"promptTokenCount"`
+	CandidatesTokenCount    *int `json:"candidatesTokenCount"`
+	ThoughtsTokenCount      *int `json:"thoughtsTokenCount"`
+	CachedContentTokenCount *int `json:"cachedContentTokenCount"`
+	TotalTokenCount         *int `json:"totalTokenCount"`
+}
+
+func (m qwenUsageMetadata) counts() tokenusage.Counts {
+	counts := tokenusage.Counts{
+		InputTokens:     m.PromptTokenCount,
+		CacheReadTokens: m.CachedContentTokenCount,
+		TotalTokens:     m.TotalTokenCount,
+	}
+	if m.CandidatesTokenCount != nil || m.ThoughtsTokenCount != nil {
+		output := 0
+		if m.CandidatesTokenCount != nil {
+			output += *m.CandidatesTokenCount
+		}
+		if m.ThoughtsTokenCount != nil {
+			output += *m.ThoughtsTokenCount
+		}
+		counts.OutputTokens = tokenusage.Ptr(output)
+	}
+	return counts
 }
 
 // parseQwenSessionFile reads qwen's chat JSONL and returns the transcript, the
@@ -387,14 +416,35 @@ type qwenUsageMetadata struct {
 // thoughtsTokenCount) across assistant lines. The response count is taken per
 // line because one line can split into several transcript entries.
 func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg string, inputTokens, outputTokens, responses int) { //nolint:nonamedreturns // named returns document the five positional results
+	parsed := parseQwenSessionFileResult(sf)
+	inputTokens, outputTokens = 0, 0
+	if parsed.usage != nil {
+		inputTokens = parsed.usage.InputTotal()
+		outputTokens = parsed.usage.OutputTotal()
+	}
+	return parsed.transcript, parsed.finalMsg, inputTokens, outputTokens, parsed.responses
+}
+
+type qwenSessionParseResult struct {
+	transcript transcript.Transcript
+	finalMsg   string
+	model      string
+	usage      *tokenusage.Counts
+	responses  int
+}
+
+func parseQwenSessionFileResult(sf string) qwenSessionParseResult {
 	file, err := os.Open(sf)
 	if err != nil {
-		return nil, "", 0, 0, 0
+		return qwenSessionParseResult{}
 	}
 	defer file.Close() //nolint:errcheck
 
 	var messages []transcript.Message
 	turn := 0
+	var finalMsg, model string
+	var usage *tokenusage.Counts
+	responses := 0
 
 	scanner := bufio.NewScanner(file)
 	const maxTokenLen = 1024 * 1024
@@ -412,6 +462,9 @@ func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg stri
 		if ev.Type == qwenTypeUser {
 			turn++
 		}
+		if ev.Model != "" {
+			model = ev.Model
+		}
 		if ev.Message == nil {
 			continue
 		}
@@ -420,15 +473,16 @@ func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg stri
 			responses++
 		}
 		if ev.Type == qwenTypeAssistant && ev.UsageMetadata != nil {
-			inputTokens = max(inputTokens, ev.UsageMetadata.PromptTokenCount)
-			outputTokens = max(outputTokens, ev.UsageMetadata.CandidatesTokenCount+ev.UsageMetadata.ThoughtsTokenCount)
+			if counts := ev.UsageMetadata.counts(); counts.Known() {
+				usage = tokenusage.Max(usage, &counts)
+			}
 		}
 	}
 
 	if finalMsg == "" {
 		finalMsg = transcript.Transcript(messages).FinalAssistantMessage()
 	}
-	return messages, finalMsg, inputTokens, outputTokens, responses
+	return qwenSessionParseResult{transcript: messages, finalMsg: finalMsg, model: model, usage: usage, responses: responses}
 }
 
 // appendQwenMessageParts projects one session line's parts into transcript

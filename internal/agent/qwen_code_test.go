@@ -293,6 +293,7 @@ func TestParseQwenSessionFile(t *testing.T) {
 	}
 
 	trans, finalMsg, inTok, outTok, _ := parseQwenSessionFile(path)
+	parsed := parseQwenSessionFileResult(path)
 
 	if finalMsg != "There are two files: a.txt and b.txt." {
 		t.Fatalf("unexpected final message: %q", finalMsg)
@@ -302,6 +303,15 @@ func TestParseQwenSessionFile(t *testing.T) {
 	}
 	if outTok != 51 { // candidates 45 + thoughts 6
 		t.Fatalf("expected output tokens 51 (candidates+thoughts), got %d", outTok)
+	}
+	if parsed.model != "qwen3-coder-plus" {
+		t.Fatalf("model = %q, want qwen3-coder-plus", parsed.model)
+	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 123 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 51 ||
+		parsed.usage.TotalTokens == nil || *parsed.usage.TotalTokens != 174 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 0 {
+		t.Fatalf("unexpected parsed usage: %#v", parsed.usage)
 	}
 	// Expect: user, tool_call, tool_result, assistant.
 	roles := make([]transcript.Role, 0, len(trans))
