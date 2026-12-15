@@ -301,6 +301,11 @@ class ObserverTest(unittest.TestCase):
         self.assertIn("    - evals/cases/new.yaml\n", updated)
         self.assertTrue(updated.endswith("reports:\n  json: true\n"))
 
+    def test_append_case_reference_without_final_newline(self) -> None:
+        original = "cases:\n  files:\n    - evals/cases/existing.yaml"
+        updated = observer.append_case_reference(original, "evals/cases/new.yaml")
+        self.assertEqual(updated, original + "\n    - evals/cases/new.yaml\n")
+
     def test_failed_skill_up_validation_rolls_back_both_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "data"
