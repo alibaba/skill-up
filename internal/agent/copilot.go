@@ -1,0 +1,906 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"reflect"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/alibaba/skill-up/internal/agentkind"
+	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/observability"
+	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/pkg/transcript"
+)
+
+// CopilotAgent runs the GitHub Copilot CLI in a non-interactive session.
+type CopilotAgent struct{ CLIAgent }
+
+const (
+	copilotEngineName        = "copilot"
+	copilotPackage           = "@github/copilot"
+	copilotBinary            = "copilot"
+	copilotDefaultVersion    = "1.0.126"
+	copilotRunArtifactPrefix = ".skill-up-copilot-"
+	copilotProviderBaseURL   = "COPILOT_PROVIDER_BASE_URL"
+	copilotProviderType      = "COPILOT_PROVIDER_TYPE"
+	copilotProviderAPIKey    = "COPILOT_PROVIDER_API_KEY"
+	copilotModelEnv          = "COPILOT_MODEL"
+)
+
+const copilotExecPathProbeCmd = `printf '%s' "$HOME/.local/bin:$HOME/.nvm/current/bin:$PATH"`
+
+var copilotVersionRegexp = regexp.MustCompile(
+	`GitHub Copilot CLI\s+v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\.?`,
+)
+
+type copilotRuntimeMCP struct {
+	owner   *CopilotAgent
+	servers []runtime.MCPServerConfig
+}
+
+var copilotMCPByRuntime = struct {
+	sync.Mutex
+
+	entries map[string]copilotRuntimeMCP
+}{entries: make(map[string]copilotRuntimeMCP)}
+
+func copilotRuntimeKey(rt Runtime) string {
+	if v := reflect.ValueOf(rt); v.Kind() == reflect.Pointer {
+		return fmt.Sprintf("%T@%x:%s", rt, v.Pointer(), rt.Workspace())
+	}
+	return rt.Workspace()
+}
+
+// NewCopilotAgent creates a GitHub Copilot CLI adapter.
+func NewCopilotAgent(cfg Config) *CopilotAgent {
+	if cfg.Name == "" {
+		cfg.Name = agentkind.Copilot
+	}
+	if cfg.CheckCmd == "" {
+		cfg.CheckCmd = "command -v copilot"
+	}
+	if cfg.VersionCmd == "" {
+		cfg.VersionCmd = "copilot --version"
+	}
+	if cfg.SkillPath == "" {
+		cfg.SkillPath = ".github/skills"
+	}
+	return &CopilotAgent{CLIAgent: CLIAgent{BaseAgent: NewBaseAgent(cfg)}}
+}
+
+func detectCopilotAgent(cfg Config) (Agent, error) {
+	if cfg.Custom != nil {
+		return nil, errors.New(agentkind.CopilotCustomConflict)
+	}
+	return NewCopilotAgent(cfg), nil
+}
+
+// Install installs the pinned GitHub Copilot CLI when the requested version is absent.
+//
+//nolint:dupl // each agent Install shares the same probe→merge→exec lifecycle; the deltas (probe const, default install cmd) are pulled out, leaving the orchestration intentionally similar.
+func (a *CopilotAgent) Install(ctx context.Context, rt Runtime) error {
+	a.probeAndMergePATH(ctx, rt, copilotExecPathProbeCmd)
+
+	opts := ExecOptions{Cwd: "/"}
+	opts = a.mergeExecOptionsEnv(ctx, opts, nil, nil)
+	installCmd := a.Cfg.InstallCmd
+	if installCmd == "" {
+		installCmd = defaultCopilotInstallCmdForVersion(a.Cfg.Version)
+	}
+	result, err := rt.Exec(ctx, installCmd, opts)
+	if err != nil {
+		return fmt.Errorf("install failed: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("install failed: %w: %s", ErrAgentInstallFailed, result.Stderr)
+	}
+	return nil
+}
+
+func installedCopilotVersionGuard(version string) string {
+	expected := normalizedConfiguredVersion(version)
+	if expected == "" {
+		expected = copilotDefaultVersion
+	}
+	pattern := `(^|[[:space:]])v?` + regexp.QuoteMeta(expected) + `\.?([[:space:]]|$)`
+	return "if command -v copilot >/dev/null 2>&1 && copilot --version 2>&1 | grep -Eq " +
+		shellQuote(pattern) + "; then exit 0; fi"
+}
+
+func defaultCopilotInstallCmdForVersion(version string) string {
+	if strings.TrimSpace(version) == "" {
+		version = copilotDefaultVersion
+	}
+	lines := []string{"set -e", installedCopilotVersionGuard(version)}
+	lines = append(lines, nodeBootstrapLines(agentNodeDefaultVersion)...)
+	lines = append(lines, "npm install -g --include=optional "+shellQuote(versionedPackage(copilotPackage, version)))
+	return strings.Join(lines, "\n")
+}
+
+// InspectRuntime normalizes Copilot's trailing period in its version banner.
+func (a *CopilotAgent) InspectRuntime(ctx context.Context, rt Runtime) (RuntimeObservation, error) {
+	versionCmd := a.Cfg.VersionCmd
+	if versionCmd == "" {
+		versionCmd = "copilot --version"
+	}
+	result, err := rt.Exec(ctx, versionCmd, a.mergeExecOptionsEnv(ctx, ExecOptions{}, nil, nil))
+	if err != nil {
+		return RuntimeObservation{}, fmt.Errorf("version check failed: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return RuntimeObservation{}, fmt.Errorf("version check failed for %s (exit %d): %s", a.Name(), result.ExitCode, result.Stderr)
+	}
+	output := result.Stdout + "\n" + result.Stderr
+	detected := ""
+	if match := copilotVersionRegexp.FindStringSubmatch(output); len(match) == 2 && agentkind.IsExactVersion(match[1]) {
+		detected = match[1]
+	}
+	if detected == "" {
+		detected = normalizeVersionOutput(output)
+	}
+	if detected == "" {
+		if normalizedConfiguredVersion(a.Cfg.Version) != "" {
+			return RuntimeObservation{}, fmt.Errorf("version check for %s returned no version", a.Name())
+		}
+		return RuntimeObservation{}, nil
+	}
+	if expected := normalizedConfiguredVersion(a.Cfg.Version); expected != "" && detected != expected {
+		return RuntimeObservation{}, fmt.Errorf("agent %s version mismatch: found %s, want %s", a.Name(), detected, expected)
+	}
+	return RuntimeObservation{Version: detected}, nil
+}
+
+// CheckCredentials reports Copilot's BYOK variables without requiring them:
+// the CLI may use a runtime-local GitHub login instead.
+func (a *CopilotAgent) CheckCredentials(ctx context.Context) error {
+	a.logCredentialStatus(
+		ctx,
+		copilotProviderAPIKey,
+		copilotProviderBaseURL,
+		"COPILOT_PROVIDER_API_KEY not set, copilot will rely on existing GitHub login state if available",
+	)
+	return nil
+}
+
+// InstallMCP records Copilot's per-session MCP configuration for the runtime.
+// Nothing is written to the user's Copilot configuration.
+func (a *CopilotAgent) InstallMCP(_ context.Context, rt Runtime, mcpCfg runtime.MCPConfig) error {
+	key := copilotRuntimeKey(rt)
+	copilotMCPByRuntime.Lock()
+	defer copilotMCPByRuntime.Unlock()
+
+	if len(mcpCfg.Servers) == 0 {
+		if current, ok := copilotMCPByRuntime.entries[key]; ok && current.owner != a {
+			return nil
+		}
+		delete(copilotMCPByRuntime.entries, key)
+		return nil
+	}
+	if _, err := copilotMCPConfigJSON(mcpCfg.Servers); err != nil {
+		return err
+	}
+	servers := make([]runtime.MCPServerConfig, len(mcpCfg.Servers))
+	for i, server := range mcpCfg.Servers {
+		servers[i] = server
+		servers[i].Args = append([]string(nil), server.Args...)
+		servers[i].Env = maps.Clone(server.Env)
+		servers[i].Headers = maps.Clone(server.Headers)
+		servers[i].HeaderEnv = maps.Clone(server.HeaderEnv)
+	}
+	copilotMCPByRuntime.entries[key] = copilotRuntimeMCP{owner: a, servers: servers}
+	return nil
+}
+
+func copilotMCPForRuntime(rt Runtime) []runtime.MCPServerConfig {
+	copilotMCPByRuntime.Lock()
+	defer copilotMCPByRuntime.Unlock()
+	current := copilotMCPByRuntime.entries[copilotRuntimeKey(rt)]
+	servers := make([]runtime.MCPServerConfig, len(current.servers))
+	for i, server := range current.servers {
+		servers[i] = server
+		servers[i].Args = append([]string(nil), server.Args...)
+		servers[i].Env = maps.Clone(server.Env)
+		servers[i].Headers = maps.Clone(server.Headers)
+		servers[i].HeaderEnv = maps.Clone(server.HeaderEnv)
+	}
+	return servers
+}
+
+// ReleaseRuntime drops the per-runtime MCP configuration once its case ends.
+func (a *CopilotAgent) ReleaseRuntime(rt Runtime) {
+	copilotMCPByRuntime.Lock()
+	defer copilotMCPByRuntime.Unlock()
+	delete(copilotMCPByRuntime.entries, copilotRuntimeKey(rt))
+}
+
+type copilotMCPFile struct {
+	MCPServers map[string]copilotMCPServer `json:"mcpServers"`
+}
+
+type copilotMCPServer struct {
+	Type    string            `json:"type"`
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Tools   []string          `json:"tools"`
+}
+
+func copilotMCPConfigJSON(servers []runtime.MCPServerConfig) ([]byte, error) {
+	file := copilotMCPFile{MCPServers: make(map[string]copilotMCPServer, len(servers))}
+	for _, server := range servers {
+		if server.Name == "" {
+			return nil, errors.New("copilot MCP server name is required")
+		}
+		entry, err := copilotMCPServerEntry(server)
+		if err != nil {
+			return nil, err
+		}
+		file.MCPServers[server.Name] = entry
+	}
+	data, err := json.Marshal(file)
+	if err != nil {
+		return nil, fmt.Errorf("encode copilot MCP config: %w", err)
+	}
+	return data, nil
+}
+
+func copilotMCPServerEntry(server runtime.MCPServerConfig) (copilotMCPServer, error) {
+	entry := copilotMCPServer{Tools: []string{"*"}}
+	switch server.Transport {
+	case mcpTransportStdio:
+		if server.Command == "" {
+			return entry, fmt.Errorf("mcp server %q stdio transport requires command", server.Name)
+		}
+		entry.Type = "local"
+		entry.Command = server.Command
+		entry.Args = append([]string(nil), server.Args...)
+		entry.Env = maps.Clone(server.Env)
+	case "", mcpTransportHTTP:
+		endpoint, err := copilotMCPExpandEnv(server.Endpoint, server.Env)
+		if err != nil {
+			return entry, fmt.Errorf("mcp server %q endpoint is invalid: %w", server.Name, err)
+		}
+		if endpoint == "" {
+			return entry, fmt.Errorf("mcp server %q http transport requires endpoint", server.Name)
+		}
+		headers, err := copilotMCPHeaders(server)
+		if err != nil {
+			return entry, err
+		}
+		entry.Type = "http"
+		entry.URL = endpoint
+		entry.Headers = headers
+	default:
+		return entry, fmt.Errorf("mcp server %q transport %q is not supported by %s", server.Name, server.Transport, copilotEngineName)
+	}
+	return entry, nil
+}
+
+func copilotMCPHeaders(server runtime.MCPServerConfig) (map[string]string, error) {
+	headers := make(map[string]string, len(server.Headers))
+	for key, value := range server.Headers {
+		header, err := copilotMCPExpandEnv(value, server.Env)
+		if err != nil {
+			return nil, fmt.Errorf("mcp server %q header %q is invalid: %w", server.Name, key, err)
+		}
+		headers[key] = header
+	}
+	for key, envName := range server.HeaderEnv {
+		if _, exists := headers[key]; exists {
+			continue
+		}
+		value, ok := server.Env[envName]
+		if !ok {
+			return nil, fmt.Errorf("mcp server %q header %q environment variable %q is unavailable", server.Name, key, envName)
+		}
+		headers[key] = value
+	}
+	if len(headers) == 0 {
+		return nil, nil
+	}
+	return headers, nil
+}
+
+func copilotMCPExpandEnv(value string, env map[string]string) (string, error) {
+	if name, ok := wholeShellEnvRef(value); ok {
+		resolved, exists := env[name]
+		if !exists || resolved == "" {
+			return "", fmt.Errorf("referenced environment variable %s is not set", name)
+		}
+		return resolved, nil
+	}
+	if !validShellEnvRefSyntax(value) {
+		return "", fmt.Errorf("invalid environment variable reference %q", value)
+	}
+	var missing []string
+	resolved := shellEnvRefPattern.ReplaceAllStringFunc(value, func(match string) string {
+		name := shellEnvRefPattern.FindStringSubmatch(match)[1]
+		envValue, ok := env[name]
+		if !ok || envValue == "" {
+			missing = append(missing, name)
+			return match
+		}
+		return envValue
+	})
+	if len(missing) > 0 {
+		return "", fmt.Errorf("referenced environment variable %s is not set", strings.Join(missing, ", "))
+	}
+	return resolved, nil
+}
+
+// Run executes a batch prompt in a new Copilot CLI session.
+func (a *CopilotAgent) Run(ctx context.Context, rt Runtime, opts ExecOptions, messages []transcript.Message) (*SessionResult, error) {
+	return a.execute(ctx, rt, opts, BuildInstructionFromMessages(messages), "")
+}
+
+// RunTurn resumes the exact Copilot session returned by the previous turn.
+func (a *CopilotAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, message transcript.Message, sessionID string) (*SessionResult, error) {
+	return a.execute(ctx, rt, opts, message.Content, sessionID)
+}
+
+// RequiresSessionIDForNextTurn prevents accidentally resuming an unrelated session.
+func (*CopilotAgent) RequiresSessionIDForNextTurn() bool { return true }
+
+// ReturnsIncrementalSessionResults reports that Copilot emits only the current turn.
+func (*CopilotAgent) ReturnsIncrementalSessionResults() bool { return true }
+
+func (a *CopilotAgent) copilotRunEnvVars() map[string]string {
+	envVars := a.credentialEnvVars(copilotProviderAPIKey, copilotProviderBaseURL)
+	if a.usesCopilotProviderEnv() {
+		envVars[copilotProviderType] = "openai"
+		if model := strings.TrimSpace(a.Cfg.ModelName); model != "" {
+			envVars[copilotModelEnv] = model
+		}
+	}
+	return envVars
+}
+
+func (a *CopilotAgent) usesCopilotProviderEnv() bool {
+	if strings.TrimSpace(a.Cfg.BaseURL) != "" || strings.TrimSpace(a.Cfg.APIKey) != "" {
+		return true
+	}
+	if strings.TrimSpace(os.Getenv(copilotProviderBaseURL)) != "" || strings.TrimSpace(os.Getenv(copilotProviderAPIKey)) != "" {
+		return true
+	}
+	if a.Cfg.EnvVars == nil {
+		return false
+	}
+	return a.Cfg.EnvVars[copilotProviderBaseURL] != "" || a.Cfg.EnvVars[copilotProviderAPIKey] != ""
+}
+
+func (a *CopilotAgent) copilotChatCommand(usagePath, mcpPath, sessionID string) string {
+	// Copilot headless runs auto-approve tools, matching the other built-in
+	// engines behind an isolated runtime. --allow-all-tools is not a sandbox
+	// boundary: Copilot still executes shell commands it classifies as
+	// read-only even without an allow rule. Run untrusted skills under Docker
+	// or OpenSandbox rather than relying on tool approval.
+	cmd := "copilot --output-format json --no-auto-update --allow-all-tools --no-color"
+	if a.usesCopilotProviderEnv() {
+		// Keep the BYOK key out of tool shells and MCP server environments.
+		cmd += " --secret-env-vars " + copilotProviderAPIKey
+	}
+	if mcpPath != "" {
+		cmd += " --additional-mcp-config " + shellQuote("@"+mcpPath)
+	}
+	if !a.usesCopilotProviderEnv() && strings.TrimSpace(a.Cfg.ModelName) != "" {
+		cmd += " --model " + shellQuote(strings.TrimSpace(a.Cfg.ModelName))
+	}
+	if sessionID != "" {
+		cmd += " --resume " + shellQuote(sessionID)
+	}
+	cmd += " --usage-output-file " + shellQuote(usagePath)
+	return cmd
+}
+
+func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (finalResult *SessionResult, finalErr error) {
+	defer func() { a.annotateSessionResult(finalResult) }()
+	if err := requireBashTargetShell(rt); err != nil {
+		return nil, fmt.Errorf("copilot: %w", err)
+	}
+	start := time.Now()
+	opts = a.mergeExecOptionsEnv(ctx, opts, a.copilotRunEnvVars(), a.buildAgentObservabilityAttrs(nil))
+	ctx = observability.ContextWithConfiguredAgentSpanAttributes(ctx, opts.Env)
+	if err := ensureNodeRuntime(ctx, rt, copilotBinary, opts); err != nil {
+		return &SessionResult{
+			Engine: a.Name(), ExitCode: 1, DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
+		}, err
+	}
+
+	invocation, err := a.prepareInvocation(ctx, rt, opts, prompt, sessionID)
+	if err != nil {
+		return &SessionResult{
+			Engine: a.Name(), ExitCode: 1, DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
+		}, err
+	}
+	defer invocation.cleanup()
+
+	out, execErr := rt.Exec(ctx, invocation.command, opts)
+	safeStdout := a.maskAPIKey(out.Stdout, opts.Env[copilotProviderAPIKey])
+	safeStderr := a.maskAPIKey(out.Stderr, opts.Env[copilotProviderAPIKey])
+	res := &SessionResult{
+		Engine:     a.Name(),
+		ExitCode:   out.ExitCode,
+		DurationMs: time.Since(start).Milliseconds(),
+		Stderr:     safeStderr,
+		Artifacts:  &SessionArtifacts{},
+	}
+	res.recordPromptDelivery(invocation.delivery)
+
+	cleanupCtx, cleanupCancel := sessionCleanupContext(ctx)
+	defer cleanupCancel()
+	if file, persistErr := persistSessionArtifact(cleanupCtx, rt, opts.ArtifactDir, "stdout.jsonl", safeStdout); persistErr == nil && opts.ArtifactDir == "" {
+		res.Artifacts.GeneratedFiles = append(res.Artifacts.GeneratedFiles, file)
+	}
+
+	usage := a.collectUsage(cleanupCtx, rt, opts.ArtifactDir, invocation.usagePath, res)
+	parseErr := parseCopilotEvents(safeStdout, prompt, res, sessionID)
+	if usage.parsed {
+		res.InputTokens = usage.inputTokens
+		res.OutputTokens = usage.outputTokens
+	}
+	parseErr = errors.Join(parseErr, usage.parseErr)
+	switch {
+	case execErr != nil:
+		err = fmt.Errorf("copilot run failed: %w", execErr)
+	case out.ExitCode != 0:
+		err = fmt.Errorf("copilot run failed (exit %d): %s", out.ExitCode, safeStderr)
+	case parseErr != nil:
+		err = parseErr
+	default:
+		if usage.readErr != nil {
+			res.Warnings = appendUniqueWarning(res.Warnings, "Copilot did not produce a readable usage file; token totals may be incomplete")
+		}
+		res.Turns = 1
+	}
+	if err != nil {
+		if res.ExitCode == 0 {
+			res.ExitCode = 1
+		}
+		return res, err
+	}
+	return res, nil
+}
+
+type copilotInvocation struct {
+	command   string
+	usagePath string
+	delivery  *PromptDeliveryMetadata
+	cleanup   func()
+}
+
+func (a *CopilotAgent) prepareInvocation(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (*copilotInvocation, error) {
+	runDir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), copilotRunArtifactPrefix+uuid.NewString())
+	createResult, err := rt.Exec(ctx, "mkdir -p -m 700 -- "+shellQuote(runDir), ExecOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("create copilot run directory: %w", err)
+	}
+	if createResult.ExitCode != 0 {
+		return nil, fmt.Errorf("create copilot run directory: exit %d: %s", createResult.ExitCode, strings.TrimSpace(createResult.Stderr))
+	}
+	cleanup := func() { cleanupCopilotRunDir(ctx, rt, runDir) }
+
+	usagePath := targetPathJoin(rt.Shell().GOOS, runDir, "usage.json")
+	mcpPath, err := writeCopilotMCPConfig(ctx, rt, runDir)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	baseCmd := a.copilotChatCommand(usagePath, mcpPath, sessionID)
+	cmd, delivery, err := deliverPrompt(ctx, rt, opts, prompt, promptCommandBuilder{
+		Inline: func(value string) string { return baseCmd + " -p " + shellQuote(value) },
+		StdinFile: func(path string) string {
+			return baseCmd + ` -p "$(cat ` + shellQuote(path) + `)"`
+		},
+	})
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	return &copilotInvocation{command: cmd, usagePath: usagePath, delivery: delivery, cleanup: cleanup}, nil
+}
+
+func writeCopilotMCPConfig(ctx context.Context, rt Runtime, runDir string) (string, error) {
+	servers := copilotMCPForRuntime(rt)
+	if len(servers) == 0 {
+		return "", nil
+	}
+	mcpConfig, err := copilotMCPConfigJSON(servers)
+	if err != nil {
+		return "", err
+	}
+	mcpPath := targetPathJoin(rt.Shell().GOOS, runDir, "mcp.json")
+	if err := persistRuntimeArtifact(ctx, rt, mcpPath, string(mcpConfig)); err != nil {
+		return "", err
+	}
+	chmodResult, err := rt.Exec(ctx, "chmod 600 "+shellQuote(mcpPath), ExecOptions{})
+	if err != nil {
+		return "", fmt.Errorf("secure copilot MCP config: %w", err)
+	}
+	if chmodResult.ExitCode != 0 {
+		return "", fmt.Errorf("secure copilot MCP config: exit %d: %s", chmodResult.ExitCode, strings.TrimSpace(chmodResult.Stderr))
+	}
+	return mcpPath, nil
+}
+
+type copilotUsage struct {
+	inputTokens  int
+	outputTokens int
+	parsed       bool
+	readErr      error
+	parseErr     error
+}
+
+func (a *CopilotAgent) collectUsage(ctx context.Context, rt Runtime, artifactDir, usagePath string, res *SessionResult) copilotUsage {
+	data, readErr := rt.ReadFile(ctx, usagePath)
+	if readErr != nil {
+		return copilotUsage{readErr: readErr}
+	}
+	inputTokens, outputTokens, parseErr := parseCopilotUsage(data)
+	result := copilotUsage{inputTokens: inputTokens, outputTokens: outputTokens, parsed: parseErr == nil, parseErr: parseErr}
+	if artifactDir != "" {
+		if file, writeErr := writeLocalArtifact(artifactDir, "usage.json", string(data)); writeErr == nil {
+			res.Artifacts.GeneratedFiles = append(res.Artifacts.GeneratedFiles, file)
+		}
+	}
+	return result
+}
+
+func cleanupCopilotRunDir(ctx context.Context, rt Runtime, dir string) {
+	cleanupCtx, cancel := sessionCleanupContext(ctx)
+	defer cancel()
+	if result, err := rt.Exec(cleanupCtx, "rm -rf -- "+shellQuote(dir), ExecOptions{}); err != nil || result.ExitCode != 0 {
+		logging.WarnContextf(cleanupCtx, "CopilotAgent: failed to remove run directory %s: err=%v exit_code=%d", dir, err, result.ExitCode)
+	}
+}
+
+func (a *CopilotAgent) maskAPIKey(value string, extraSecrets ...string) string {
+	if value == "" {
+		return value
+	}
+	const redacted = "***REDACTED***"
+	secrets := append([]string{a.Cfg.APIKey, a.Cfg.EnvVars[copilotProviderAPIKey], os.Getenv(copilotProviderAPIKey)}, extraSecrets...)
+	for _, secret := range secrets {
+		if secret != "" {
+			value = strings.ReplaceAll(value, secret, redacted)
+		}
+	}
+	return value
+}
+
+type copilotJSONEvent struct {
+	Type      string          `json:"type"`
+	Data      json.RawMessage `json:"data"`
+	SessionID string          `json:"sessionId"`
+	ExitCode  *int            `json:"exitCode"`
+}
+
+func parseCopilotEvents(output, instruction string, res *SessionResult, expectedSessionID string) error {
+	res.Transcript = transcript.Transcript{{Role: transcript.RoleUser, Content: instruction, Turn: 1}}
+	parser := copilotEventParser{res: res, calls: make(map[string]*transcript.ToolCallInfo)}
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var event copilotJSONEvent
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			return fmt.Errorf("invalid copilot event: %w", err)
+		}
+		if err := parser.handle(event); err != nil {
+			return err
+		}
+	}
+	return parser.finish(expectedSessionID)
+}
+
+type copilotEventParser struct {
+	res            *SessionResult
+	calls          map[string]*transcript.ToolCallInfo
+	finalText      string
+	eventErr       error
+	lastFailure    string
+	lastResultExit int
+	sawResult      bool
+}
+
+func (p *copilotEventParser) handle(event copilotJSONEvent) error {
+	switch event.Type {
+	case "session.start", "session.resume":
+		return p.handleSession(event.Data)
+	case "model.call_final_result":
+		var data struct {
+			Model string `json:"model"`
+		}
+		if len(event.Data) > 0 && json.Unmarshal(event.Data, &data) == nil && data.Model != "" {
+			p.res.Model = data.Model
+		}
+	case "assistant.message":
+		return p.handleAssistantMessage(event.Data)
+	case "tool.execution_start":
+		return p.handleToolStart(event.Data)
+	case "tool.execution_complete":
+		return p.handleToolComplete(event.Data)
+	case "session.error":
+		if p.eventErr == nil {
+			p.eventErr = fmt.Errorf("copilot session error: %s", copilotErrorOrUnknown(event.Data))
+		}
+	case "model.call_failure":
+		p.lastFailure = copilotErrorOrUnknown(event.Data)
+	case "result":
+		p.sawResult = true
+		if event.ExitCode != nil {
+			p.lastResultExit = *event.ExitCode
+			if p.lastResultExit != 0 {
+				p.res.ExitCode = p.lastResultExit
+			}
+		}
+		return recordCopilotSession(p.res, event.SessionID)
+	}
+	return nil
+}
+
+func (p *copilotEventParser) handleSession(raw json.RawMessage) error {
+	var data struct {
+		SessionID     string `json:"sessionId"`
+		SelectedModel string `json:"selectedModel"`
+	}
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &data); err != nil {
+			return fmt.Errorf("invalid copilot session event: %w", err)
+		}
+	}
+	if err := recordCopilotSession(p.res, data.SessionID); err != nil {
+		return err
+	}
+	if data.SelectedModel != "" {
+		p.res.Model = data.SelectedModel
+	}
+	return nil
+}
+
+func (p *copilotEventParser) handleAssistantMessage(raw json.RawMessage) error {
+	var data struct {
+		Content      string `json:"content"`
+		OutputTokens int    `json:"outputTokens"`
+		ToolRequests []struct {
+			ToolCallID string          `json:"toolCallId"`
+			Name       string          `json:"name"`
+			Arguments  json.RawMessage `json:"arguments"`
+		} `json:"toolRequests"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return fmt.Errorf("invalid copilot assistant message: %w", err)
+	}
+	p.res.OutputTokens += data.OutputTokens
+	if data.Content != "" {
+		p.finalText = data.Content
+		p.res.Transcript = append(p.res.Transcript, transcript.Message{
+			Role: transcript.RoleAssistant, Content: data.Content, Turn: 1,
+		})
+	}
+	for _, tool := range data.ToolRequests {
+		call := &transcript.ToolCallInfo{
+			ID: tool.ToolCallID, Name: tool.Name, Arguments: copilotToolArguments(tool.Arguments),
+		}
+		p.calls[tool.ToolCallID] = call
+		p.res.Transcript = append(p.res.Transcript, transcript.Message{
+			Role: transcript.RoleToolCall, Turn: 1, ToolCall: call,
+		})
+	}
+	return nil
+}
+
+func (p *copilotEventParser) handleToolStart(raw json.RawMessage) error {
+	var data struct {
+		ToolCallID string          `json:"toolCallId"`
+		ToolName   string          `json:"toolName"`
+		Arguments  json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return fmt.Errorf("invalid copilot tool start event: %w", err)
+	}
+	if call := p.calls[data.ToolCallID]; call != nil {
+		if call.Name == "" {
+			call.Name = data.ToolName
+		}
+		if len(call.Arguments) == 0 {
+			call.Arguments = copilotToolArguments(data.Arguments)
+		}
+		return nil
+	}
+	call := &transcript.ToolCallInfo{
+		ID: data.ToolCallID, Name: data.ToolName, Arguments: copilotToolArguments(data.Arguments),
+	}
+	p.calls[data.ToolCallID] = call
+	p.res.Transcript = append(p.res.Transcript, transcript.Message{
+		Role: transcript.RoleToolCall, Turn: 1, ToolCall: call,
+	})
+	return nil
+}
+
+func (p *copilotEventParser) handleToolComplete(raw json.RawMessage) error {
+	var data struct {
+		ToolCallID string          `json:"toolCallId"`
+		Success    *bool           `json:"success"`
+		Result     json.RawMessage `json:"result"`
+		Error      json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return fmt.Errorf("invalid copilot tool result event: %w", err)
+	}
+	status := toolStatusError
+	if data.Success != nil && *data.Success {
+		status = toolStatusSuccess
+	}
+	content := copilotToolResultContent(data.Result)
+	if status == toolStatusError {
+		if message := copilotEventError(data.Error); message != "" {
+			content = message
+		}
+	}
+	p.res.Transcript = append(p.res.Transcript, transcript.Message{
+		Role: transcript.RoleToolResult, Turn: 1,
+		ToolResult: &transcript.ToolResultInfo{CallID: data.ToolCallID, Status: status, Content: content},
+	})
+	return nil
+}
+
+func (p *copilotEventParser) finish(expectedSessionID string) error {
+	if p.eventErr != nil {
+		return p.eventErr
+	}
+	if !p.sawResult {
+		return errors.New("copilot stream ended without result")
+	}
+	if p.lastResultExit != 0 {
+		return fmt.Errorf("copilot reported exit code %d", p.lastResultExit)
+	}
+	if p.finalText == "" {
+		if p.lastFailure != "" {
+			return fmt.Errorf("copilot model call failed: %s", p.lastFailure)
+		}
+		return errors.New("copilot returned no assistant message")
+	}
+	p.res.FinalMessage = p.finalText
+	if expectedSessionID != "" && p.res.SessionID != expectedSessionID {
+		return errors.New("copilot did not resume the requested session")
+	}
+	return nil
+}
+
+func recordCopilotSession(res *SessionResult, sessionID string) error {
+	if sessionID == "" {
+		return nil
+	}
+	if res.SessionID != "" && res.SessionID != sessionID {
+		return errors.New("copilot session changed during run")
+	}
+	res.SessionID = sessionID
+	return nil
+}
+
+func copilotToolArguments(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var arguments map[string]any
+	if json.Unmarshal(raw, &arguments) == nil {
+		return arguments
+	}
+	var value any
+	if json.Unmarshal(raw, &value) == nil {
+		return map[string]any{"input": value}
+	}
+	return nil
+}
+
+func copilotToolResultContent(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var value struct {
+		Content         string `json:"content"`
+		DetailedContent string `json:"detailedContent"`
+	}
+	if json.Unmarshal(raw, &value) == nil {
+		if value.Content != "" {
+			return value.Content
+		}
+		if value.DetailedContent != "" {
+			return value.DetailedContent
+		}
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func copilotEventError(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var value map[string]any
+	if json.Unmarshal(raw, &value) != nil {
+		return strings.TrimSpace(string(raw))
+	}
+	for _, key := range []string{"message", "error", "transportErrorKind", "errorType", "code"} {
+		switch field := value[key].(type) {
+		case string:
+			if field != "" {
+				return field
+			}
+		case map[string]any:
+			if message, ok := field["message"].(string); ok && message != "" {
+				return message
+			}
+		}
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func copilotErrorOrUnknown(raw json.RawMessage) string {
+	if message := copilotEventError(raw); message != "" {
+		return message
+	}
+	return "unknown error"
+}
+
+type copilotUsageFile struct {
+	ModelMetrics map[string]copilotUsageMetric `json:"modelMetrics"`
+	AgentMetrics map[string]struct {
+		ModelMetrics map[string]copilotUsageMetric `json:"modelMetrics"`
+	} `json:"agentMetrics"`
+}
+
+type copilotUsageMetric struct {
+	Usage struct {
+		InputTokens  int `json:"inputTokens"`
+		OutputTokens int `json:"outputTokens"`
+	} `json:"usage"`
+}
+
+func parseCopilotUsage(data []byte) (int, int, error) {
+	var usage copilotUsageFile
+	if err := json.Unmarshal(data, &usage); err != nil {
+		return 0, 0, fmt.Errorf("parse copilot usage output: %w", err)
+	}
+	var inputTokens, outputTokens int
+	for _, metric := range usage.ModelMetrics {
+		inputTokens += metric.Usage.InputTokens
+		outputTokens += metric.Usage.OutputTokens
+	}
+	if len(usage.ModelMetrics) > 0 {
+		return inputTokens, outputTokens, nil
+	}
+	for _, agent := range usage.AgentMetrics {
+		for _, metric := range agent.ModelMetrics {
+			inputTokens += metric.Usage.InputTokens
+			outputTokens += metric.Usage.OutputTokens
+		}
+	}
+	return inputTokens, outputTokens, nil
+}
+
+var (
+	_ RuntimeReleaser           = (*CopilotAgent)(nil)
+	_ StrictSessionResumer      = (*CopilotAgent)(nil)
+	_ IncrementalSessionResumer = (*CopilotAgent)(nil)
+)

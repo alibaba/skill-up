@@ -1,0 +1,554 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/alibaba/skill-up/internal/agentkind"
+	"github.com/alibaba/skill-up/internal/config"
+	"github.com/alibaba/skill-up/internal/credential"
+	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/pkg/transcript"
+)
+
+const (
+	copilotMockKey   = "mock-copilot-key-408"
+	copilotStart     = `{"type":"session.start","data":{"sessionId":"session-408","selectedModel":"mock-model"}}`
+	copilotResult    = `{"type":"result","sessionId":"session-408","exitCode":0}`
+	copilotMockModel = "mock-model-408"
+)
+
+func TestCopilotConfiguration(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{agentkind.Copilot, agentkind.CopilotCLIAlias} {
+		if !agentkind.IsBuiltin(name) || !agentkind.SupportsVersion(name) {
+			t.Fatalf("unexpected built-in/version support for %s", name)
+		}
+		capabilities := CapabilitiesForEngine(name)
+		if capabilities.Protocol != ProtocolOpenAI || capabilities.ModelPolicy != ModelPolicyPassthrough ||
+			!capabilities.SupportsBaseURL || !capabilities.SupportsVersion {
+			t.Fatalf("capabilities for %s = %+v", name, capabilities)
+		}
+		ag, err := DetectAgent(name, Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		copilot, ok := ag.(*CopilotAgent)
+		if !ok {
+			t.Fatalf("adapter = %T, want *CopilotAgent", ag)
+		}
+		if copilot.SkillPath() != ".github/skills" || copilot.Cfg.CheckCmd != "command -v copilot" || copilot.Cfg.VersionCmd != "copilot --version" {
+			t.Fatalf("defaults for %s = %+v", name, copilot.Cfg)
+		}
+	}
+}
+
+func TestCopilotWrapperCannotReachBuiltin(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{agentkind.Copilot, agentkind.CopilotCLIAlias} {
+		engine := config.EngineConfig{
+			Name: name,
+			Custom: &config.CustomEngineConfig{
+				Transport: "local",
+				Local:     &config.CustomLocalConfig{Command: "wrapper"},
+			},
+		}
+		runner := credential.ResolveRunnerConfig(engine, nil, credential.CLIOverrides{})
+		_, err := DetectAgentWithResolvedConfig(ResolveAdapterConfig(runner, nil))
+		if err == nil || !strings.Contains(err.Error(), "GitHub Copilot CLI") {
+			t.Errorf("%s: got %v, want GitHub Copilot CLI rename instructions", name, err)
+		}
+		if _, err := DetectAgent(name, Config{Custom: engine.Custom}); err == nil || err.Error() != agentkind.CopilotCustomConflict {
+			t.Errorf("%s direct detect: got %v, want %q", name, err, agentkind.CopilotCustomConflict)
+		}
+	}
+}
+
+func TestCopilotCredentialResolution(t *testing.T) {
+	t.Setenv("DASHSCOPE_API_KEY", copilotMockKey)
+	t.Setenv("DASHSCOPE_BASE_URL", "http://127.0.0.1:18080/v1")
+	t.Setenv("DASHSCOPE_MODEL", "")
+
+	runner := credential.ResolveRunnerConfig(config.EngineConfig{
+		Name: agentkind.Copilot,
+		Model: config.ModelConfig{
+			Provider: "dashscope",
+			Name:     copilotMockModel,
+		},
+	}, nil, credential.CLIOverrides{})
+	applied := ResolveAdapterConfig(runner, nil)
+	if applied.Protocol != string(ProtocolOpenAI) || applied.AppliedProvider != "dashscope" ||
+		applied.AppliedModel != copilotMockModel || applied.AppliedBaseURL != "http://127.0.0.1:18080/v1" ||
+		applied.AppliedAPIKey != copilotMockKey {
+		t.Fatalf("unexpected resolved connection: %+v", applied)
+	}
+	ag, err := DetectAgentWithResolvedConfig(applied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copilot, ok := ag.(*CopilotAgent)
+	if !ok {
+		t.Fatalf("adapter = %T, want *CopilotAgent", ag)
+	}
+	env := copilot.copilotRunEnvVars()
+	if env[copilotProviderBaseURL] != "http://127.0.0.1:18080/v1" ||
+		env[copilotProviderAPIKey] != copilotMockKey ||
+		env[copilotProviderType] != agentProviderOpenAI ||
+		env[copilotModelEnv] != copilotMockModel {
+		t.Fatalf("copilot env = %#v", env)
+	}
+}
+
+func TestCopilotInstallCommand(t *testing.T) {
+	t.Parallel()
+	cmd := defaultCopilotInstallCmdForVersion("")
+	for _, want := range []string{
+		"copilot --version",
+		`1\.0\.126`,
+		"npm install -g --include=optional '@github/copilot@1.0.126'",
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("default install command missing %q:\n%s", want, cmd)
+		}
+	}
+	configured := defaultCopilotInstallCmdForVersion("1.2.3")
+	if !strings.Contains(configured, `1\.2\.3`) || !strings.Contains(configured, "'@github/copilot@1.2.3'") {
+		t.Fatalf("configured install command:\n%s", configured)
+	}
+	if strings.Contains(cmd, "if command -v copilot >/dev/null 2>&1; then exit 0; fi") {
+		t.Fatalf("default install must use the version-aware Copilot guard:\n%s", cmd)
+	}
+}
+
+func TestInstalledCopilotVersionGuardAcceptsBannerPeriod(t *testing.T) {
+	if platform.Host().Target.GOOS == platform.GOOSWindows {
+		t.Skip("POSIX shell fixture")
+	}
+	bin := t.TempDir()
+	script := filepath.Join(bin, copilotBinary)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' 'GitHub Copilot CLI 1.0.126.'\n"), 0o700); err != nil { // #nosec G302,G306 -- private test CLI must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	guard := installedCopilotVersionGuard("1.0.126")
+	if err := exec.CommandContext(t.Context(), "bash", "-c", guard+"\nexit 1").Run(); err != nil {
+		t.Fatalf("guard rejected matching banner: %v\n%s", err, guard)
+	}
+	if err := exec.CommandContext(t.Context(), "bash", "-c", installedCopilotVersionGuard("1.0.1260")+"\nexit 1").Run(); err == nil {
+		t.Fatal("guard accepted a longer version sharing the 1.0.126 prefix")
+	}
+	notMatch := installedCopilotVersionGuard("1.0.125")
+	if err := exec.CommandContext(t.Context(), "bash", "-c", notMatch+"\nexit 1").Run(); err == nil {
+		t.Fatalf("guard accepted wrong version: %s", notMatch)
+	}
+}
+
+func TestCopilotChatCommandAndEnv(t *testing.T) {
+	t.Parallel()
+	byok := NewCopilotAgent(Config{
+		APIKey:    copilotMockKey,
+		BaseURL:   "http://127.0.0.1:18080/v1",
+		ModelName: copilotMockModel,
+	})
+	env := byok.copilotRunEnvVars()
+	if env[copilotProviderAPIKey] != copilotMockKey || env[copilotProviderBaseURL] != "http://127.0.0.1:18080/v1" ||
+		env[copilotProviderType] != agentProviderOpenAI || env[copilotModelEnv] != copilotMockModel {
+		t.Fatalf("BYOK env = %#v", env)
+	}
+	cmd := byok.copilotChatCommand("/tmp/usage.json", "/tmp/mcp.json", "session-408")
+	for _, want := range []string{
+		"copilot --output-format json",
+		"--no-auto-update",
+		"--allow-all-tools",
+		"--no-color",
+		"--additional-mcp-config '@/tmp/mcp.json'",
+		"--resume 'session-408'",
+		"--usage-output-file '/tmp/usage.json'",
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("command missing %q: %s", want, cmd)
+		}
+	}
+	if strings.Contains(cmd, "--model ") {
+		t.Fatalf("BYOK command should use COPILOT_MODEL instead of --model: %s", cmd)
+	}
+	if !strings.Contains(cmd, "--secret-env-vars COPILOT_PROVIDER_API_KEY") {
+		t.Fatalf("BYOK command should remove the provider key from tool environments: %s", cmd)
+	}
+
+	login := NewCopilotAgent(Config{ModelName: "gpt-4.1"})
+	loginCmd := login.copilotChatCommand("/tmp/usage.json", "", "")
+	if !strings.Contains(loginCmd, "--model 'gpt-4.1'") {
+		t.Fatal("login-mode command should pass --model")
+	}
+	if strings.Contains(loginCmd, "--secret-env-vars") {
+		t.Fatalf("login-mode command should not add BYOK-only flags: %s", loginCmd)
+	}
+	if got := login.copilotRunEnvVars(); len(got) != 0 {
+		t.Fatalf("login-mode env should not configure BYOK: %#v", got)
+	}
+}
+
+func TestCopilotRunUsesStructuredOutputAndToolStatus(t *testing.T) { //nolint:cyclop,gocyclo // assertion-dense run test covers command, env, transcript, and tool status.
+	t.Parallel()
+	events := strings.Join([]string{
+		copilotStart,
+		`{"type":"assistant.message","data":{"content":"","outputTokens":3,"toolRequests":[{"toolCallId":"call-1","name":"bash","arguments":{"command":"echo ok"}}]}}`,
+		`{"type":"tool.execution_start","data":{"toolCallId":"call-1","toolName":"bash","arguments":{"command":"echo ok"}}}`,
+		`{"type":"tool.execution_complete","data":{"toolCallId":"call-1","success":true,"result":{"content":"ok\n"}}}`,
+		`{"type":"assistant.message","data":{"content":"final answer","outputTokens":7,"toolRequests":[]}}`,
+		copilotResult,
+	}, "\n")
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: events})
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	res, err := ag.Run(context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()}, []transcript.Message{{Role: transcript.RoleUser, Content: "say it"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FinalMessage != "final answer" || res.SessionID != "session-408" || res.Turns != 1 {
+		t.Fatalf("result = %+v", res)
+	}
+	if !strings.Contains(rt.runCommand, "--output-format json") || !strings.Contains(rt.runCommand, "--no-auto-update") ||
+		!strings.Contains(rt.runCommand, "--allow-all-tools") || !strings.Contains(rt.runCommand, "--usage-output-file") ||
+		!strings.Contains(rt.runCommand, "--secret-env-vars COPILOT_PROVIDER_API_KEY") {
+		t.Fatalf("run command = %s", rt.runCommand)
+	}
+	if rt.runEnv[copilotProviderAPIKey] != copilotMockKey || rt.runEnv[copilotModelEnv] != copilotMockModel {
+		t.Fatalf("run env = %#v", rt.runEnv)
+	}
+	if len(res.Transcript) != 4 || res.Transcript[1].ToolCall.ID != "call-1" ||
+		res.Transcript[2].ToolResult.Status != toolStatusSuccess ||
+		res.Transcript[2].ToolResult.Content != "ok\n" || res.Transcript[3].Content != "final answer" {
+		t.Fatalf("transcript = %#v", res.Transcript)
+	}
+	if strings.Contains(rt.runCommand, copilotMockKey) || strings.Contains(rt.lastUploaded(), copilotMockKey) {
+		t.Fatal("API key leaked into command or uploaded MCP config")
+	}
+}
+
+func TestCopilotDetectsBYOKFromProcessEnv(t *testing.T) {
+	t.Setenv(copilotProviderBaseURL, "http://127.0.0.1:18080/v1")
+	t.Setenv(copilotProviderAPIKey, copilotMockKey)
+	ag := NewCopilotAgent(Config{ModelName: copilotMockModel})
+	cmd := ag.copilotChatCommand("/tmp/usage.json", "", "")
+	if !strings.Contains(cmd, "--secret-env-vars "+copilotProviderAPIKey) {
+		t.Fatalf("process-env BYOK command must hide the provider key: %s", cmd)
+	}
+	if strings.Contains(cmd, "--model ") {
+		t.Fatalf("process-env BYOK command should use COPILOT_MODEL instead of --model: %s", cmd)
+	}
+}
+
+func TestCopilotToolFailureIsRecordedWhenProcessSucceeds(t *testing.T) {
+	t.Parallel()
+	events := strings.Join([]string{
+		copilotStart,
+		`{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call-deny","name":"mcp_tool","arguments":{}}]}}`,
+		`{"type":"tool.execution_complete","data":{"toolCallId":"call-deny","success":false,"error":{"message":"Permission denied"}}}`,
+		`{"type":"assistant.message","data":{"content":"I could not call the tool."}}`,
+		`{"type":"result","sessionId":"session-408","exitCode":0}`,
+	}, "\n")
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: events})
+	res, err := NewCopilotAgent(Config{}).Run(context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()}, []transcript.Message{{Role: transcript.RoleUser, Content: "call it"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("exit code = %d, want process success", res.ExitCode)
+	}
+	if len(res.Transcript) != 4 || res.Transcript[2].ToolResult.Status != toolStatusError ||
+		res.Transcript[2].ToolResult.Content != "Permission denied" {
+		t.Fatalf("tool failure transcript = %#v", res.Transcript)
+	}
+}
+
+func TestCopilotResumeAndPendingMCPStatus(t *testing.T) {
+	t.Parallel()
+	events := strings.Join([]string{
+		`{"type":"session.resume","data":{"sessionId":"session-408","selectedModel":"mock-model"}}`,
+		`{"type":"session.mcp_servers_loaded","data":{"servers":[{"name":"fixture","status":"pending"}]}}`,
+		`{"type":"assistant.message","data":{"content":"resumed","toolRequests":[]}}`,
+		`{"type":"result","sessionId":"session-408","exitCode":0}`,
+	}, "\n")
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: events})
+	res, err := NewCopilotAgent(Config{}).RunTurn(
+		context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()},
+		transcript.Message{Content: "continue"}, "session-408",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SessionID != "session-408" || res.FinalMessage != "resumed" || !strings.Contains(rt.runCommand, "--resume 'session-408'") {
+		t.Fatalf("resume result=%+v command=%s", res, rt.runCommand)
+	}
+}
+
+func TestParseCopilotEventsRejectsBadStreams(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		events   string
+		session  string
+		wantText string
+	}{
+		{"invalid JSON", "{", "", "invalid copilot event"},
+		{"missing result", copilotStart, "", "without result"},
+		{"session error", `{"type":"session.error","data":{"message":"endpoint unavailable"}}` + "\n" + copilotResult, "", "endpoint unavailable"},
+		{"failed result", copilotStart + "\n" + `{"type":"assistant.message","data":{"content":"partial"}}` + "\n" + `{"type":"result","sessionId":"session-408","exitCode":2}`, "", "exit code 2"},
+		{"missing final answer", copilotStart + "\n" + `{"type":"result","sessionId":"session-408","exitCode":0}`, "", "no assistant message"},
+		{"session changed", copilotStart + "\n" + `{"type":"result","sessionId":"other","exitCode":0}`, "", "session changed"},
+		{"wrong resumed session", copilotStart + "\n" + `{"type":"assistant.message","data":{"content":"ok"}}` + "\n" + copilotResult, "other-session", "did not resume"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := &SessionResult{}
+			err := parseCopilotEvents(tc.events, "prompt", res, tc.session)
+			if err == nil || !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("error = %v, want %q", err, tc.wantText)
+			}
+		})
+	}
+}
+
+func TestParseCopilotUsage(t *testing.T) {
+	t.Parallel()
+	const usage = `{
+  "modelMetrics": {
+    "mock-model-a": {"usage": {"inputTokens": 11, "outputTokens": 7}},
+    "mock-model-b": {"usage": {"inputTokens": 5, "outputTokens": 3}}
+  },
+  "agentMetrics": {"main": {"modelMetrics": {"ignored": {"usage": {"inputTokens": 99, "outputTokens": 99}}}}}
+}`
+	in, out, err := parseCopilotUsage([]byte(usage))
+	if err != nil || in != 16 || out != 10 {
+		t.Fatalf("usage = %d/%d, %v; want 16/10", in, out, err)
+	}
+	fallback := `{"agentMetrics":{"main":{"modelMetrics":{"mock-model":{"usage":{"inputTokens":4,"outputTokens":2}}}}}}`
+	in, out, err = parseCopilotUsage([]byte(fallback))
+	if err != nil || in != 4 || out != 2 {
+		t.Fatalf("agent fallback usage = %d/%d, %v; want 4/2", in, out, err)
+	}
+	if _, _, err := parseCopilotUsage([]byte("{")); err == nil {
+		t.Fatal("invalid usage JSON should fail")
+	}
+}
+
+func TestCopilotMCPConfigAndRuntimeOwnership(t *testing.T) { //nolint:cyclop // exhaustive config-shape and runtime ownership assertions.
+	t.Parallel()
+	servers := []runtime.MCPServerConfig{
+		{
+			Name:      "local-fixture",
+			Transport: "stdio",
+			Command:   "node",
+			Args:      []string{"server.js"},
+			Env:       map[string]string{"FIXTURE_TOKEN": copilotMockKey},
+		},
+		{
+			Name:      "remote-fixture",
+			Transport: "http",
+			Endpoint:  "https://${MCP_HOST}/mcp",
+			Env:       map[string]string{"MCP_HOST": "mcp.example.test"},
+			Headers:   map[string]string{"Authorization": "Bearer ${MCP_TOKEN}"},
+			HeaderEnv: map[string]string{"Authorization": "MCP_TOKEN"},
+		},
+	}
+	servers[1].Env["MCP_TOKEN"] = "mcp-test-token"
+	raw, err := copilotMCPConfigJSON(servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		MCPServers map[string]struct {
+			Type    string            `json:"type"`
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+			Tools   []string          `json:"tools"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	local := decoded.MCPServers["local-fixture"]
+	if local.Type != "local" || local.Command != "node" || len(local.Args) != 1 || local.Env["FIXTURE_TOKEN"] != copilotMockKey ||
+		len(local.Tools) != 1 || local.Tools[0] != "*" {
+		t.Fatalf("local MCP entry = %+v", local)
+	}
+	remote := decoded.MCPServers["remote-fixture"]
+	if remote.Type != "http" || remote.URL != "https://mcp.example.test/mcp" ||
+		remote.Headers["Authorization"] != "Bearer mcp-test-token" {
+		t.Fatalf("remote MCP entry = %+v", remote)
+	}
+
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	runner := NewCopilotAgent(Config{})
+	judge := NewCopilotAgent(Config{})
+	if err := runner.InstallMCP(context.Background(), rt, runtime.MCPConfig{Servers: servers}); err != nil {
+		t.Fatal(err)
+	}
+	if err := judge.InstallMCP(context.Background(), rt, runtime.MCPConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := copilotMCPForRuntime(rt); len(got) != 2 {
+		t.Fatalf("judge cleared runner MCP servers: %+v", got)
+	}
+	runner.ReleaseRuntime(rt)
+	if got := copilotMCPForRuntime(rt); len(got) != 0 {
+		t.Fatalf("runtime release kept servers: %+v", got)
+	}
+}
+
+func TestCopilotRunWritesPrivateMCPConfigAndReadsUsage(t *testing.T) { //nolint:cyclop,gocyclo // assertion-dense run test covers private MCP files, usage, and redaction.
+	t.Parallel()
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: copilotStart + "\n" + `{"type":"assistant.message","data":{"content":"MOCK_OK","toolRequests":[]}}` + "\n" + copilotResult})
+	rt.usageContent = `{"modelMetrics":{"mock-model-408":{"usage":{"inputTokens":11,"outputTokens":7}}}}`
+	servers := []runtime.MCPServerConfig{{Name: "fixture", Transport: "stdio", Command: "node", Args: []string{"server.js"}}}
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	if err := ag.InstallMCP(context.Background(), rt, runtime.MCPConfig{Servers: servers}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ag.ReleaseRuntime(rt) })
+
+	res, err := ag.Run(context.Background(), rt, ExecOptions{ArtifactDir: t.TempDir()}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InputTokens != 11 || res.OutputTokens != 7 || res.FinalMessage != "MOCK_OK" {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(rt.uploads) != 1 {
+		t.Fatalf("uploads = %#v, want one MCP config", rt.uploads)
+	}
+	var uploaded string
+	for _, content := range rt.uploads {
+		uploaded = content
+	}
+	if !strings.Contains(uploaded, `"mcpServers"`) || !strings.Contains(rt.runCommand, "--additional-mcp-config '@") {
+		t.Fatalf("MCP wiring missing: uploaded=%s command=%s", uploaded, rt.runCommand)
+	}
+	foundPrivateMCP := false
+	for _, command := range rt.commands {
+		if strings.Contains(command, "mkdir -p -m 700 -- ") {
+			foundPrivateMCP = true
+		}
+		if strings.HasPrefix(command, "chmod 600 ") && strings.Contains(command, "/mcp.json") {
+			foundPrivateMCP = true
+		}
+	}
+	if !foundPrivateMCP {
+		t.Fatalf("MCP run directory/file permissions were not tightened: %v", rt.commands)
+	}
+	if strings.Contains(rt.runCommand, copilotMockKey) || strings.Contains(uploaded, copilotMockKey) {
+		t.Fatal("API key leaked into MCP config or command")
+	}
+}
+
+func TestCopilotMaskAPIKey(t *testing.T) {
+	t.Parallel()
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey})
+	msg := ag.maskAPIKey("server said " + copilotMockKey + " rejected")
+	if strings.Contains(msg, copilotMockKey) || !strings.Contains(msg, "***REDACTED***") {
+		t.Fatalf("masked message = %q", msg)
+	}
+}
+
+type copilotTestRuntime struct {
+	workspace    string
+	execResult   runtime.ExecResult
+	commands     []string
+	runCommand   string
+	runEnv       map[string]string
+	uploads      map[string]string
+	usageContent string
+	mergedEnv    map[string]string
+}
+
+func newCopilotTestRuntime(t *testing.T, result runtime.ExecResult) *copilotTestRuntime {
+	t.Helper()
+	return &copilotTestRuntime{
+		workspace:  t.TempDir(),
+		execResult: result,
+		uploads:    make(map[string]string),
+	}
+}
+
+func (r *copilotTestRuntime) Create(context.Context) error                       { return nil }
+func (r *copilotTestRuntime) Close() error                                       { return nil }
+func (r *copilotTestRuntime) Start(context.Context) error                        { return nil }
+func (r *copilotTestRuntime) Stop(context.Context) error                         { return nil }
+func (r *copilotTestRuntime) UploadDir(context.Context, string, string) error    { return nil }
+func (r *copilotTestRuntime) DownloadFile(context.Context, string, string) error { return nil }
+func (r *copilotTestRuntime) DownloadDir(context.Context, string, string) error  { return nil }
+func (r *copilotTestRuntime) Exists(context.Context, string) (bool, error) {
+	return false, runtime.ErrFileNotFound
+}
+
+func (r *copilotTestRuntime) UploadFile(_ context.Context, sourcePath, targetPath string) error {
+	data, err := os.ReadFile(sourcePath)
+	if err != nil {
+		return err
+	}
+	r.uploads[targetPath] = string(data)
+	return nil
+}
+
+func (r *copilotTestRuntime) ReadFile(_ context.Context, sourcePath string) ([]byte, error) {
+	if r.usageContent == "" || !strings.HasSuffix(sourcePath, "/usage.json") {
+		return nil, runtime.ErrFileNotFound
+	}
+	return []byte(r.usageContent), nil
+}
+
+func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtime.ExecOptions) (runtime.ExecResult, error) {
+	r.commands = append(r.commands, command)
+	if command == copilotExecPathProbeCmd {
+		return runtime.ExecResult{Stdout: "/fake/.local/bin:/usr/bin"}, nil
+	}
+	if strings.HasPrefix(command, "mkdir -p -m 700 -- ") || strings.HasPrefix(command, "chmod 600 ") || strings.HasPrefix(command, "rm -rf -- ") {
+		return runtime.ExecResult{}, nil
+	}
+	if strings.HasPrefix(command, "set -e\nif command -v copilot ") {
+		return runtime.ExecResult{}, nil
+	}
+	if strings.Contains(command, "npm install -g") {
+		r.runCommand = command
+		r.runEnv = mapsClone(opts.Env)
+		return r.execResult, nil
+	}
+	if strings.Contains(command, "copilot --output-format json") {
+		r.runCommand = command
+		r.runEnv = mapsClone(opts.Env)
+		return r.execResult, nil
+	}
+	return runtime.ExecResult{}, nil
+}
+
+func (r *copilotTestRuntime) Workspace() string            { return r.workspace }
+func (r *copilotTestRuntime) RequiresProcessSandbox() bool { return false }
+func (r *copilotTestRuntime) MergeEnv(env map[string]string) {
+	if r.mergedEnv == nil {
+		r.mergedEnv = make(map[string]string, len(env))
+	}
+	maps.Copy(r.mergedEnv, env)
+}
+
+func (r *copilotTestRuntime) Shell() platform.Shell {
+	return platform.Shell{GOOS: platform.GOOSLinux, Family: platform.ShellPOSIX}
+}
+
+func (r *copilotTestRuntime) lastUploaded() string {
+	var joined strings.Builder
+	for _, content := range r.uploads {
+		joined.WriteString(content)
+	}
+	return joined.String()
+}

@@ -23,12 +23,19 @@ func TestIsolatedHomeCredentials(t *testing.T) {
 		{"Codex configured key", NewCodexAgent(Config{APIKey: "test-key"}), nil, ""},
 		{"Claude environment token", NewClaudeCodeAgent(Config{}), map[string]string{"ANTHROPIC_AUTH_TOKEN": "test-token"}, ""},
 		{"Codex environment key", NewCodexAgent(Config{}), map[string]string{"OPENAI_API_KEY": "test-key"}, ""},
+		{"Copilot configured BYOK", NewCopilotAgent(Config{APIKey: "test-key", BaseURL: "http://127.0.0.1:18080/v1"}), nil, ""},
+		{"Copilot environment BYOK", NewCopilotAgent(Config{}), map[string]string{"COPILOT_PROVIDER_API_KEY": "test-key", "COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:18080/v1"}, ""},
 		{"Claude missing key", NewClaudeCodeAgent(Config{}), nil, "personal CLI logins are not copied"},
 		{"Codex missing key", NewCodexAgent(Config{}), nil, "personal CLI logins are not copied"},
-		{"unsupported engine", NewQoderCLIAgent(Config{}), nil, "supports only claude_code and codex"},
+		{"Copilot missing endpoint", NewCopilotAgent(Config{APIKey: "test-key"}), nil, "personal CLI logins are not copied"},
+		{"Copilot missing key", NewCopilotAgent(Config{BaseURL: "http://127.0.0.1:18080/v1"}), nil, "personal CLI logins are not copied"},
+		{"unsupported engine", NewQoderCLIAgent(Config{}), nil, "supports only claude_code, codex, and copilot"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := map[string]string{"OPENAI_API_KEY": "", "ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": ""}
+			env := map[string]string{
+				"OPENAI_API_KEY": "", "ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "",
+				"COPILOT_PROVIDER_API_KEY": "", "COPILOT_PROVIDER_BASE_URL": "",
+			}
 			maps.Copy(env, tc.env)
 			rt, err := runtime.NewRuntime(runtime.Config{Type: "none", AgentHome: "temporary", Delete: true, Env: env})
 			if err != nil {

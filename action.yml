@@ -4,7 +4,7 @@
 # action — both are required for GitHub Marketplace listing/discoverability.
 # `branding` (icon + color) is what renders on the Marketplace card.
 name: 'Agent Skill Eval (skill-up)'
-description: 'Run skill-up behavioral evals on your Agent Skills in CI — across claude_code, codex, qodercli, and qwen_code engines.'
+description: 'Run skill-up behavioral evals on your Agent Skills in CI — across claude_code, codex, copilot, qodercli, and qwen_code engines.'
 author: 'skill-up'
 
 branding:
@@ -13,7 +13,7 @@ branding:
 
 inputs:
   engine:
-    description: 'Agent engine: claude_code / codex / qodercli / qwen_code. Leave empty to let the repo''s eval.yaml declare it.'
+    description: 'Agent engine: claude_code / codex / copilot / qodercli / qwen_code. Leave empty to let the repo''s eval.yaml declare it.'
     required: false
     default: ''
   model:
@@ -25,7 +25,7 @@ inputs:
     required: false
     default: ''
   api-key:
-    description: 'Model credential. engine non-empty -> routed to ANTHROPIC_API_KEY / OPENAI_API_KEY / QODER_PERSONAL_ACCESS_TOKEN; engine empty -> passed via `skill-up --api-key`. Always source this from a GitHub secret.'
+    description: 'Model credential. engine non-empty -> routed to ANTHROPIC_API_KEY / OPENAI_API_KEY / COPILOT_PROVIDER_API_KEY / QODER_PERSONAL_ACCESS_TOKEN; engine empty -> passed via `skill-up --api-key`. Always source this from a GitHub secret.'
     required: false
     default: ''
   base-url:
@@ -63,7 +63,7 @@ outputs:
   report-dir:
     description: 'Directory with the JSON / JUnit / HTML reports, relative to the workspace (e.g. skill-up-workspace), so host steps can consume it.'
 
-# Docker container action: the prebuilt image ships the three engines + skill-up
+# Docker container action: the prebuilt image ships the built-in engines + skill-up
 # + the action code, so the caller just `uses:` it. The image is published to
 # this repo's own org namespace by .github/workflows/runner-image.yml;
 # bump the tag together with releases (pin by @sha256 digest for reproducibility).

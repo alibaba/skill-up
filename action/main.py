@@ -50,6 +50,7 @@ PROVIDERS = {
 ENGINE_PROTOCOL = {
     "claude_code": "anthropic",
     "codex": "openai",
+    "copilot": "openai",
     "opencode": "openai",
     "qodercli": None,
     "qwen_code": "openai",
@@ -103,9 +104,9 @@ def resolve_base_url(engine, provider, base_url):
 def engine_env(engine, api_key, base_url):
     """Route the unified api-key / base-url into engine-scoped env vars.
 
-    These are read by the agent CLI itself (claude / codex / opencode / qodercli / qwen). engine=""
-    returns {} — the caller takes the unified_base_url_env + ``skill-up --api-key``
-    pass-through path instead.
+    These are read by the agent CLI itself (claude / codex / copilot / opencode /
+    qodercli / qwen). engine="" returns {} — the caller takes the
+    unified_base_url_env + ``skill-up --api-key`` pass-through path instead.
     """
     env = {}
     if engine == "":
@@ -124,6 +125,13 @@ def engine_env(engine, api_key, base_url):
             env["OPENAI_API_KEY"] = api_key
         if base_url:
             env["OPENAI_BASE_URL"] = base_url
+    elif engine == "copilot":
+        # Copilot uses its own BYOK variables instead of generic OPENAI_*.
+        if api_key:
+            env["COPILOT_PROVIDER_API_KEY"] = api_key
+        if base_url:
+            env["COPILOT_PROVIDER_BASE_URL"] = base_url
+            env["COPILOT_PROVIDER_TYPE"] = "openai"
     elif engine == "qodercli":
         if api_key:
             env["QODER_PERSONAL_ACCESS_TOKEN"] = api_key
@@ -146,6 +154,8 @@ def engine_model_env(engine, model):
         return {}
     if engine == "claude_code":
         return {"ANTHROPIC_MODEL": model}
+    if engine == "copilot":
+        return {"COPILOT_MODEL": model}
     if engine in ("codex", "opencode", "qwen_code"):
         return {"OPENAI_MODEL": model}
     return {}
@@ -466,6 +476,7 @@ def main():
     # 3. Engine availability preflight (fail-fast).
     engine_check = {
         "codex": "command -v codex >/dev/null && codex --version",
+        "copilot": "command -v copilot >/dev/null && copilot --version",
         "opencode": "command -v opencode >/dev/null && opencode --version",
         "claude_code": "command -v claude >/dev/null",
         "qodercli": "command -v qodercli >/dev/null",

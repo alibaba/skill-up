@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `trust_tools` engine kwarg to approve selected tools in headless mode.
   Existing custom wrappers named `kiro` or `kiro-cli` must use a different name.
 
+- Run skills with an installed GitHub Copilot CLI using `--engine copilot`
+  (alias `copilot-cli`), including multi-turn session resume, workspace skills
+  under `.github/skills/`, per-run MCP configuration, BYOK through
+  `COPILOT_PROVIDER_*` environment variables, and token totals from
+  `--usage-output-file`. Existing custom wrappers named `copilot` or
+  `copilot-cli` must use a different name.
+
 ### Changed
 
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real

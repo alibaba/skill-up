@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/evaluator"
 	"github.com/alibaba/skill-up/internal/judge"
@@ -1852,6 +1853,27 @@ func TestKiroCustomNameCollision(t *testing.T) {
 		}
 		if _, err := config.ResolveJudgeEngineConfig(config.JudgeConfig{Type: agentJudgeType, Engine: &engine}); err == nil || !strings.Contains(err.Error(), "rename") {
 			t.Errorf("%s judge: %v", name, err)
+		}
+		cfg.Engine.Name = "other-wrapper"
+		if err := config.ResolveCustomEngineConfig(resolveEvalConfig(cfg, name)); err != nil {
+			t.Errorf("%s override: %v", name, err)
+		}
+	}
+}
+
+func TestCopilotCustomNameCollision(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"copilot", "copilot-cli"} {
+		engine := config.EngineConfig{
+			Name: name, Model: config.ModelConfig{Provider: "example", Name: "example-model"},
+			Custom: &config.CustomEngineConfig{Transport: "local", Local: &config.CustomLocalConfig{Command: "wrapper"}},
+		}
+		cfg := &config.EvalConfig{Engine: engine}
+		if err := config.ResolveCustomEngineConfig(cfg); err == nil || !strings.Contains(err.Error(), agentkind.CopilotCustomConflict) {
+			t.Errorf("%s runner: got %v, want %q", name, err, agentkind.CopilotCustomConflict)
+		}
+		if _, err := config.ResolveJudgeEngineConfig(config.JudgeConfig{Type: agentJudgeType, Engine: &engine}); err == nil || !strings.Contains(err.Error(), agentkind.CopilotCustomConflict) {
+			t.Errorf("%s judge: got %v, want %q", name, err, agentkind.CopilotCustomConflict)
 		}
 		cfg.Engine.Name = "other-wrapper"
 		if err := config.ResolveCustomEngineConfig(resolveEvalConfig(cfg, name)); err != nil {
