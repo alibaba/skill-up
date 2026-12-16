@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use the sole unnamed regex group for a multi-turn capture when another named
   group precedes it and no group is named `value`.
 
+- `skill-up validate <skill dir>` and `skill-up list-cases <skill dir>` now
+  read `<skill dir>/evals/eval.yaml`, as `skill-up run <skill dir>` already
+  does, instead of failing with "is a directory".
+
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
