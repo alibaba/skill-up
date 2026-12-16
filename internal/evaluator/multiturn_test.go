@@ -1170,9 +1170,9 @@ func TestExecuteMultiTurn_PostConditionJudgePolicy(t *testing.T) {
 		{"skip_third", 3, 3, "skip_remaining", "response to turn 3", judge.StatusPass, true, "response to turn 3"},
 		{"skip_only_turn", 1, 1, "skip_remaining", "response to turn 1", judge.StatusPass, true, "response to turn 1"},
 		{"skip_last_judge_fails", 2, 2, "skip_remaining", "missing output", judge.StatusFail, true, "response to turn 2"},
-		{"fail_first", 3, 1, "fail", "response", judge.StatusFail, false, "response to turn 1"},
-		{"fail_last", 2, 2, "fail", "response", judge.StatusFail, false, "response to turn 2"},
-		{"default_last", 2, 2, "", "response", judge.StatusFail, false, "response to turn 2"},
+		{"fail_first", 3, 1, "fail", "response", judge.StatusFail, false, ""},
+		{"fail_last", 2, 2, "fail", "response", judge.StatusFail, false, ""},
+		{"default_last", 2, 2, "", "response", judge.StatusFail, false, ""},
 	}
 	engines := []struct {
 		name    string
@@ -1180,6 +1180,7 @@ func TestExecuteMultiTurn_PostConditionJudgePolicy(t *testing.T) {
 	}{
 		{"final_message_only", nil},
 		{"with_transcript", replyWithTurnTranscript},
+		{"reply_outside_transcript", replyOutsideTranscriptAfterTurnOne},
 	}
 	for _, tt := range tests {
 		for _, judgeCount := range []int{1, 2} {
@@ -1205,6 +1206,61 @@ func replyWithTurnTranscript(_ context.Context, _ runtime.Runtime, _ agent.ExecO
 			{Role: transcript.RoleAssistant, Content: reply, Turn: msg.Turn},
 		},
 	}, nil
+}
+
+// replyOutsideTranscriptAfterTurnOne answers turn 1 in the transcript and every
+// later turn only in FinalMessage, with a transcript that holds a tool call
+// and no assistant text.
+func replyOutsideTranscriptAfterTurnOne(ctx context.Context, rt runtime.Runtime, opts agent.ExecOptions, msg transcript.Message, sessionID string) (*agent.SessionResult, error) {
+	res, err := replyWithTurnTranscript(ctx, rt, opts, msg, sessionID)
+	if msg.Turn > 1 {
+		res.Transcript = transcript.Transcript{msg, {Role: transcript.RoleToolCall, Turn: msg.Turn}}
+	}
+	return res, err
+}
+
+// The failed turn's reply is graded even when it is empty: an earlier turn's
+// reply must not stand in for it.
+func TestExecuteMultiTurn_SkipRemainingGradesEmptyFailedReply(t *testing.T) {
+	t.Parallel()
+
+	ag := &mockResumerAgent{mockAgent: mockAgent{name: "test-resumer"}}
+	ag.runTurnFunc = func(ctx context.Context, rt runtime.Runtime, opts agent.ExecOptions, msg transcript.Message, sessionID string) (*agent.SessionResult, error) {
+		res, err := replyOutsideTranscriptAfterTurnOne(ctx, rt, opts, msg, sessionID)
+		if msg.Turn == 1 {
+			res.FinalMessage = "eligible for a refund"
+			res.Transcript[1].Content = res.FinalMessage
+		} else {
+			res.FinalMessage = ""
+		}
+		return res, err
+	}
+	caseCfg := &config.CaseConfig{ID: "empty-failed", Input: config.Input{Turns: []config.Turn{
+		{Role: "user", Content: "turn 1"},
+		{Role: "user", Content: "turn 2", PostCondition: &config.PostCondition{
+			MustContainAll: []string{"refund issued"}, OnFail: "skip_remaining",
+		}},
+		{Role: "user", Content: "turn 3"},
+	}}}
+	evalCfg := &config.EvalConfig{Judge: config.JudgeConfig{Type: "rule_based", Success: []config.Rule{
+		{OutputContains: &config.OutputContainsRule{All: []string{"eligible for a refund"}}},
+	}}}
+	e := newTestEvaluator(EvalOptions{Agent: ag, EvalCfg: evalCfg})
+
+	result := e.executeCase(context.Background(), caseCfg, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, ag)
+
+	if result.Error != nil || result.Status != judge.StatusFail {
+		t.Fatalf("status=%s error=%v, want FAIL", result.Status, result.Error)
+	}
+	if result.Grading == nil {
+		t.Fatal("judge did not run")
+	}
+	if len(result.TurnResults) != 3 || result.TurnResults[1].Status != TurnFailed {
+		t.Fatalf("turn results=%+v, want turn 2 of 3 failed", result.TurnResults)
+	}
+	if result.FinalMessage != "" {
+		t.Fatalf("final message=%q, want the failed turn's empty reply", result.FinalMessage)
+	}
 }
 
 func runPostConditionPolicyCase(t *testing.T, tt postConditionPolicyCase, judgeCount int, ag *mockResumerAgent) {
@@ -1244,12 +1300,12 @@ func runPostConditionPolicyCase(t *testing.T, tt postConditionPolicyCase, judgeC
 		}
 		assertPostConditionJudgeOutcomes(t, result.JudgeResults, wantOutcome)
 	}
-	if result.FinalMessage != tt.wantFinal {
-		t.Fatalf("final message=%q, want %q", result.FinalMessage, tt.wantFinal)
-	}
 	wantTurns := tt.gateTurn
 	if tt.onFail == "skip_remaining" {
 		wantTurns = tt.turnCount
+		if result.FinalMessage != tt.wantFinal {
+			t.Fatalf("final message=%q, want %q", result.FinalMessage, tt.wantFinal)
+		}
 	}
 	if len(result.TurnResults) != wantTurns {
 		t.Fatalf("turn results=%d, want %d", len(result.TurnResults), wantTurns)

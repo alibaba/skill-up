@@ -957,11 +957,8 @@ func buildAggregateResult(state *multiTurnState, lastResult *agent.SessionResult
 	if state.artifacts != nil {
 		agg.Artifacts = state.artifacts
 	}
-	// FinalMessage is the response from the last turn the agent answered. A
-	// turn that failed its post_condition counts: its reply is what the
-	// aggregate transcript ends with, so engines with and without a
-	// transcript are graded on the same text.
-	if msg := lastAnsweredResponse(state.turnResults); msg != "" {
+	// FinalMessage is the response from the last completed turn.
+	if msg := lastCompletedResponse(state.turnResults); msg != "" {
 		agg.FinalMessage = msg
 	}
 	return &agg
@@ -978,15 +975,24 @@ func countCompletedTurns(results []TurnResult) int {
 	return n
 }
 
-// lastAnsweredResponse returns the Response from the last turn that reached an
-// agent response: a completed turn, or one that failed its post_condition.
-func lastAnsweredResponse(results []TurnResult) string {
+// lastCompletedResponse returns the Response from the last TurnCompleted result.
+func lastCompletedResponse(results []TurnResult) string {
 	for i := len(results) - 1; i >= 0; i-- {
-		if results[i].Status == TurnCompleted || results[i].Status == TurnFailed {
+		if results[i].Status == TurnCompleted {
 			return results[i].Response
 		}
 	}
 	return ""
+}
+
+// lastFailedTurn returns the last turn that failed its post_condition, or nil.
+func lastFailedTurn(results []TurnResult) *TurnResult {
+	for i := len(results) - 1; i >= 0; i-- {
+		if results[i].Status == TurnFailed {
+			return &results[i]
+		}
+	}
+	return nil
 }
 
 // multiTurnStatus determines the overall case status from turn results.
@@ -1117,6 +1123,13 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 
 	// All turns completed (or completed + skipped with on_fail=skip_remaining
 	// that still produced judgeable data) — proceed to judge evaluation.
+	// A failed turn here is the one skip_remaining stopped on. Grade the reply
+	// that failed its post_condition: normalization keeps an earlier turn's
+	// reply when the result has no transcript, or one with no assistant text
+	// for the failed turn.
+	if failed := lastFailedTurn(turnResults); failed != nil {
+		result.FinalMessage = failed.Response
+	}
 	turnsTotal := len(turnResults)
 	return e.evaluateCaseSession(ctx, rt, caseCfg, configName, judgeCfg, turnsTotal, runAgent, aggregateSession, result)
 }
