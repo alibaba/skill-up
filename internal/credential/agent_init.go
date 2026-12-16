@@ -128,6 +128,10 @@ func ResolveJudgeConfig(judgeCfg config.JudgeConfig, runner ResolvedAgentConfig,
 		})
 	}
 	provider, model := parseJudgeModel(judgeCfg.Model)
+	if agentkind.IsKiro(runner.Engine) {
+		// Kiro accepts opaque model IDs and has no provider namespace.
+		provider, model = "", judgeCfg.Model
+	}
 	// parseJudgeModel splits a legacy "provider/model" judge model; a judge
 	// model written as one field is the split that needs rejoining later.
 	modelSplit := provider != ""
@@ -167,11 +171,9 @@ func parseJudgeModel(value string) (provider, model string) {
 }
 
 func resolveResolvedAgentConfig(in agentResolveInput) ResolvedAgentConfig {
-	// A built-in engine ignores any engine.custom block, so it is not carried
-	// into the init params — otherwise downstream logic (e.g. the model "auto"
-	// strip) would mistake a built-in engine for a custom one.
 	custom := customengine.CloneConfig(in.engine.Custom)
-	if config.IsBuiltinEngineName(in.engine.Name) {
+	// Keep Kiro collisions visible to the factory even without YAML validation.
+	if config.IsBuiltinEngineName(in.engine.Name) && !agentkind.IsKiro(in.engine.Name) {
 		custom = nil
 	}
 	params := ResolvedAgentConfig{
@@ -264,8 +266,9 @@ func applyCLIModelOverride(params *ResolvedAgentConfig, cliProvider, cliModel st
 	if cliModel == "" {
 		return
 	}
-	if params.Engine == agentkind.OpenCode {
-		// OpenCode must not infer a provider from a slashed model ID.
+	switch params.Engine {
+	case agentkind.OpenCode, agentkind.Kiro, agentkind.KiroCLIAlias:
+		// These CLIs accept opaque model IDs containing slashes.
 		params.Model = cliModel
 		params.ModelSplit = false
 		params.ModelSource = ValueSourceCLI
@@ -306,7 +309,7 @@ func normalizeLegacyModel(params *ResolvedAgentConfig) {
 		return
 	}
 	switch params.Engine {
-	case agentkind.QoderCLI, agentkind.QoderAlias, agentkind.QoderCLIAlias:
+	case agentkind.QoderCLI, agentkind.QoderAlias, agentkind.QoderCLIAlias, agentkind.Kiro, agentkind.KiroCLIAlias:
 		return
 	default:
 		params.Model = ""
@@ -314,7 +317,8 @@ func normalizeLegacyModel(params *ResolvedAgentConfig) {
 }
 
 func resolveProviderScopedFields(params *ResolvedAgentConfig, resolver *Resolver) {
-	if params.Provider == "" {
+	// Kiro owns routing and authentication even when a reused suite names a provider.
+	if params.Provider == "" || agentkind.IsKiro(params.Engine) {
 		return
 	}
 

@@ -1839,6 +1839,27 @@ func TestEvaluateOptionsFromFlags_RejectsNegativeIteration(t *testing.T) {
 	}
 }
 
+func TestKiroCustomNameCollision(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"kiro", "kiro-cli"} {
+		engine := config.EngineConfig{
+			Name: name, Model: config.ModelConfig{Provider: "example", Name: "example-model"},
+			Custom: &config.CustomEngineConfig{Transport: "local", Local: &config.CustomLocalConfig{Command: "wrapper"}},
+		}
+		cfg := &config.EvalConfig{Engine: engine}
+		if err := config.ResolveCustomEngineConfig(cfg); err == nil || !strings.Contains(err.Error(), "rename") {
+			t.Errorf("%s runner: %v", name, err)
+		}
+		if _, err := config.ResolveJudgeEngineConfig(config.JudgeConfig{Type: agentJudgeType, Engine: &engine}); err == nil || !strings.Contains(err.Error(), "rename") {
+			t.Errorf("%s judge: %v", name, err)
+		}
+		cfg.Engine.Name = "other-wrapper"
+		if err := config.ResolveCustomEngineConfig(resolveEvalConfig(cfg, name)); err != nil {
+			t.Errorf("%s override: %v", name, err)
+		}
+	}
+}
+
 func TestResolveEvalConfig_OnlyResolvesEngine(t *testing.T) {
 	t.Parallel()
 	cfg := config.DefaultEvalConfig()

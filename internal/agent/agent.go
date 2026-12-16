@@ -232,6 +232,7 @@ var (
 	_ SessionResumer = (*ClaudeCodeAgent)(nil)
 	_ SessionResumer = (*QoderCLIAgent)(nil)
 	_ SessionResumer = (*CodexAgent)(nil)
+	_ SessionResumer = (*KiroAgent)(nil)
 	_ SessionResumer = (*OpenCodeAgent)(nil)
 
 	_ RuntimeReleaser = (*CodexAgent)(nil)

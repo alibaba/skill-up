@@ -18,6 +18,8 @@ const (
 	ClaudeCode      = "claude_code"
 	ClaudeCodeAlias = "claude-code"
 	Codex           = "codex"
+	Kiro            = "kiro"
+	KiroCLIAlias    = "kiro-cli"
 	OpenCode        = "opencode"
 	QoderCLI        = "qodercli"
 	QoderAlias      = "qoder"
@@ -31,6 +33,8 @@ var builtinNames = map[string]struct{}{
 	ClaudeCode:      {},
 	ClaudeCodeAlias: {},
 	Codex:           {},
+	Kiro:            {},
+	KiroCLIAlias:    {},
 	OpenCode:        {},
 	QoderCLI:        {},
 	QoderAlias:      {},
@@ -49,11 +53,18 @@ var exactVersionRegexp = regexp.MustCompile(
 )
 
 // IsBuiltin reports whether name matches a built-in agent engine.
-// A built-in engine ignores any engine.custom block.
 func IsBuiltin(name string) bool {
 	_, ok := builtinNames[name]
 	return ok
 }
+
+// IsKiro identifies both names reserved by the Kiro CLI adapter.
+func IsKiro(name string) bool {
+	return name == Kiro || name == KiroCLIAlias
+}
+
+// KiroCustomConflict explains how to retain a wrapper that predates Kiro support.
+const KiroCustomConflict = "kiro and kiro-cli are built-in engine names: rename engine.name to keep your custom wrapper or remove engine.custom to use Kiro CLI"
 
 // SupportsVersion reports whether the built-in adapter can select and enforce
 // an engine version.

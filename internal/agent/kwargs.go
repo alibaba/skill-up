@@ -25,6 +25,8 @@ const (
 	// KwargEdition selects a branded edition of an otherwise shared CLI.
 	// Qoder accepts "global" (default) and "cn".
 	KwargEdition = "edition"
+	// KwargTrustTools passes a comma-separated list of tool IDs to Kiro.
+	KwargTrustTools = "trust_tools"
 )
 
 // knownEngineKwargs is the project-wide set of recognised engine kwarg keys.
@@ -36,6 +38,7 @@ var knownEngineKwargs = map[string]struct{}{
 	KwargMaxJSONLRecordBytes: {},
 	KwargMaxJSONLOutputBytes: {},
 	KwargEdition:             {},
+	KwargTrustTools:          {},
 }
 
 // EngineKwargBool reads a boolean engine kwarg. Returns false when the key

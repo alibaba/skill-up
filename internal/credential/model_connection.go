@@ -12,6 +12,8 @@ const (
 	ProtocolOpenAI Protocol = "openai"
 	// ProtocolQoder is Qoder CLI's managed local protocol and authentication flow.
 	ProtocolQoder Protocol = "qoder"
+	// ProtocolKiro delegates authentication and routing to Kiro CLI.
+	ProtocolKiro Protocol = "kiro"
 	// ProtocolCustom delegates protocol behavior to a custom engine definition.
 	ProtocolCustom Protocol = "custom"
 )

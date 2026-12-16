@@ -88,7 +88,7 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # Optional concrete CLI version; see version lifecycle below
   model:
     provider: dashscope
@@ -179,12 +179,13 @@ to an adapter and are now explicitly ignored with migration warnings. Use
 
 `engine.kwargs` is a free-form string map. Each agent reads only the keys it recognises; unknown keys are ignored. Unrecognised keys (typos like `bypas_sandbox`) emit a DEBUG log line — run with `-v` to surface them. CLI override: `--engine-kwarg key=value` (alias `--ek`), repeatable. Precedence: `--engine-kwarg` > `engine.kwargs` > default.
 
-| key | agent | `true` behaviour | unset / `false` |
+| key | agent | configured behaviour | default |
 | :---: | :---: | :--- | :--- |
 | `bypass_sandbox` | `codex` | Forces `--dangerously-bypass-approvals-and-sandbox`; overrides the runtime-derived choice. Use when the host kernel lacks Landlock support (e.g. some CI containers) | Default: `none` runtime → `--sandbox workspace-write`, with tool calls approved for the MCP servers skill-up installed whose names match `^[A-Za-z0-9_-]+$` (other names cannot be addressed by a Codex `-c` override, so Codex still rejects their calls); other runtimes already bypass |
 | `bypass_sandbox` | `claude_code` | No-op — claude already runs with `--permission-mode=bypassPermissions` | No-op |
 | `bypass_sandbox` | `qodercli` | No-op — no equivalent flag | No-op |
 | `bypass_sandbox` | `qwen_code` | No-op — `qwen_code` never imposes its own sandbox (`--yolo` only auto-approves tool calls; it does **not** isolate). Like `claude_code`/`qodercli`, isolation is the runtime's job | No-op |
+| `trust_tools` | `kiro` | Pass comma-separated tool IDs to `--trust-tools` for [headless approval](#kiro-cli) | Keep Kiro permissions |
 | `edition` | `qodercli` | Set to `cn` to use Qoder CLI CN (`qodercn`); switches the installer, credential env, user config/session root, MCP command, and run/resume command together | `global` (Qoder CLI from qoder.com) |
 
 For custom Codex providers (including `openai` with a custom `base_url`),
@@ -271,7 +272,7 @@ When the case deadline kills a custom engine before it writes its session result
 
 ### Custom Engine
 
-When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
+When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `kiro`, `opencode`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
 
 ```yaml
 engine:
@@ -917,6 +918,7 @@ Capture semantics:
 | `claude_code` | Yes | `--resume` flag with session ID |
 | `qodercli` | Yes | `-r <session-id>` flag |
 | `codex` | Yes | `codex resume <thread-id>` command |
+| `kiro` | Yes | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | Yes | `opencode run --session <session-id>` |
 | `qwen_code` | Not yet | Falls back to batch mode |
 | `custom` | Opt-in | `conversation_mode: stateful` with `SessionInput.session_id`; otherwise batch mode |
@@ -1551,6 +1553,42 @@ skill-up run ./evals/eval.yaml --engine qodercli --provider qoder --model 'team/
 
 The provider above only disambiguates CLI parsing; Qoder still owns routing and
 authentication. Configure any custom model in Qoder first.
+
+### Kiro CLI
+
+Install `kiro-cli` in the runtime and sign in there or set `KIRO_API_KEY` in
+its environment. Use a version that supports [headless JSON output](https://kiro.dev/docs/cli/headless/)
+and `--resume-id`. Set `engine.name` to `kiro` (alias `kiro-cli`) or run:
+
+```bash
+skill-up run ./evals/eval.yaml --engine kiro
+```
+
+If your custom wrapper uses either reserved name, rename it (for example,
+`engine.name: local-kiro`) or remove `engine.custom` to use the built-in adapter.
+An explicit `--model auto` or `engine.model.name: auto` selects Kiro's automatic
+mode. Omit the model to keep the runtime default. Provider variables such as
+`ZCODE_MODEL` do not override Kiro's model selection.
+
+For `tool_called`, use the tool ID reported by Kiro. When a call has no
+explicit tool ID, the adapter uses the prefix before `_tooluse_` in the call
+ID (for example, `run_command` in `run_command_tooluse_abc`). If neither is
+available, it uses the display title.
+
+The adapter installs [workspace skills](https://kiro.dev/docs/cli/skills/) in
+`.kiro/skills/` and forwards `--model` unchanged. Kiro controls tool permissions.
+For [headless tool approval](https://kiro.dev/docs/cli/headless/), pass
+`--engine-kwarg trust_tools=fs_read` with tool IDs supported by
+your Kiro version. Kiro denies calls that require interactive approval.
+A legacy `judge.model` inherits the runner’s tool list. Configure `judge.engine`
+separately for different permissions. Trusted tools can act outside the workspace. On the
+`none` runtime they run with your host privileges.
+
+Use an authenticated runtime with a Bash shell. Generic provider, API key
+and endpoint overrides are ignored. The bundled GitHub Action image does
+not include Kiro.
+The adapter reads the final answer from `runFinished` and rejects truncated
+answers. It does not install MCP servers or select a CLI version.
 
 ### OpenCode engine
 
