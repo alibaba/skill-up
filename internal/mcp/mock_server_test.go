@@ -349,9 +349,9 @@ func TestMockedGenericServer_ToolsFormat(t *testing.T) {
 	}
 }
 
-// TestMockedGenericServer_RendersParamsByType inserts an object or array
-// argument as its JSON text and keeps the existing text for every other
-// argument type, a missing argument, and the default fallback.
+// TestMockedGenericServer_RendersParamsByType keeps the text every argument
+// type has always produced for a plain placeholder, and writes the argument
+// as JSON only when the placeholder carries the json filter.
 func TestMockedGenericServer_RendersParamsByType(t *testing.T) {
 	proc := startGenericMockServer(t, parseMockFixture(t, `tools:
   whole:
@@ -364,22 +364,40 @@ func TestMockedGenericServer_RendersParamsByType(t *testing.T) {
     response: "{{params.value.a}}"
   fallback:
     response: "{{params.value | default:'none'}}"
+  fallback_text:
+    response: "{{params.value | default:'a | json'}}"
+  unknown_filter:
+    response: "{{params.value | yaml}}"
+  json:
+    response: "{{params.value | json}}"
+  json_tight:
+    response: "{{params.value|json}}"
+  json_embedded:
+    response: '{"tags":{{params.value | json}}}'
+  json_nested:
+    response: {value: "{{params.value | json}}"}
+  json_path:
+    response: "{{params.value.a | json}}"
+  json_fallback:
+    response: "{{params.value | json | default:'[]'}}"
+  fallback_json:
+    response: "{{params.value | default:'[]' | json}}"
 `))
 
+	object := map[string]any{"a": 1}
+	array := []any{"bug", "p1"}
 	for i, tc := range []struct {
 		name string
 		tool string
 		args map[string]any
 		want string
 	}{
-		{name: "object", tool: "whole", args: map[string]any{"value": map[string]any{"a": 1}}, want: `{"a":1}`},
-		{name: "array", tool: "whole", args: map[string]any{"value": []any{"bug", "p1"}}, want: `["bug","p1"]`},
-		{name: "empty object", tool: "whole", args: map[string]any{"value": map[string]any{}}, want: `{}`},
-		{name: "empty array", tool: "whole", args: map[string]any{"value": []any{}}, want: `[]`},
-		{name: "array of objects", tool: "whole", args: map[string]any{"value": []any{map[string]any{"id": 7}}}, want: `[{"id":7}]`},
-		{name: "object inside text", tool: "embedded", args: map[string]any{"value": map[string]any{"a": 1}}, want: `value={"a":1};`},
-		{name: "array in a response object", tool: "nested", args: map[string]any{"value": []any{"bug", "p1"}}, want: `{"value":"[\"bug\",\"p1\"]"}`},
-		{name: "object with fallback", tool: "fallback", args: map[string]any{"value": map[string]any{"a": 1}}, want: `{"a":1}`},
+		{name: "object", tool: "whole", args: map[string]any{"value": object}, want: "[object Object]"},
+		{name: "array", tool: "whole", args: map[string]any{"value": array}, want: "bug,p1"},
+		{name: "empty array", tool: "whole", args: map[string]any{"value": []any{}}, want: ""},
+		{name: "object inside text", tool: "embedded", args: map[string]any{"value": object}, want: "value=[object Object];"},
+		{name: "array in a response object", tool: "nested", args: map[string]any{"value": array}, want: `{"value":"bug,p1"}`},
+		{name: "object with fallback", tool: "fallback", args: map[string]any{"value": object}, want: "[object Object]"},
 		{name: "string", tool: "whole", args: map[string]any{"value": "alpha"}, want: "alpha"},
 		{name: "string with JSON text", tool: "whole", args: map[string]any{"value": `{"a":1}`}, want: `{"a":1}`},
 		{name: "integer", tool: "whole", args: map[string]any{"value": 3}, want: "3"},
@@ -392,10 +410,38 @@ func TestMockedGenericServer_RendersParamsByType(t *testing.T) {
 		{name: "empty string", tool: "whole", args: map[string]any{"value": ""}, want: ""},
 		{name: "number inside text", tool: "embedded", args: map[string]any{"value": 3}, want: "value=3;"},
 		{name: "number in a response object", tool: "nested", args: map[string]any{"value": 3}, want: `{"value":"3"}`},
-		{name: "path into an object", tool: "path", args: map[string]any{"value": map[string]any{"a": 1}}, want: "1"},
+		{name: "path into an object", tool: "path", args: map[string]any{"value": object}, want: "1"},
 		{name: "null with fallback", tool: "fallback", args: map[string]any{"value": nil}, want: "none"},
 		{name: "missing with fallback", tool: "fallback", args: map[string]any{}, want: "none"},
+		{name: "empty string with fallback", tool: "fallback", args: map[string]any{"value": ""}, want: "none"},
 		{name: "number with fallback", tool: "fallback", args: map[string]any{"value": 3}, want: "3"},
+		{name: "fallback text that names the filter", tool: "fallback_text", args: map[string]any{}, want: "a | json"},
+		{name: "array with fallback text that names the filter", tool: "fallback_text", args: map[string]any{"value": array}, want: "bug,p1"},
+		{name: "unknown filter stays as written", tool: "unknown_filter", args: map[string]any{"value": array}, want: "{{params.value | yaml}}"},
+
+		{name: "json object", tool: "json", args: map[string]any{"value": object}, want: `{"a":1}`},
+		{name: "json array", tool: "json", args: map[string]any{"value": array}, want: `["bug","p1"]`},
+		{name: "json empty object", tool: "json", args: map[string]any{"value": map[string]any{}}, want: `{}`},
+		{name: "json empty array", tool: "json", args: map[string]any{"value": []any{}}, want: `[]`},
+		{name: "json array of objects", tool: "json", args: map[string]any{"value": []any{map[string]any{"id": 7}}}, want: `[{"id":7}]`},
+		{name: "json string", tool: "json", args: map[string]any{"value": "alpha"}, want: `"alpha"`},
+		{name: "json string with quotes", tool: "json", args: map[string]any{"value": `say "hi"`}, want: `"say \"hi\""`},
+		{name: "json empty string", tool: "json", args: map[string]any{"value": ""}, want: `""`},
+		{name: "json integer", tool: "json", args: map[string]any{"value": 3}, want: "3"},
+		{name: "json zero", tool: "json", args: map[string]any{"value": 0}, want: "0"},
+		{name: "json false", tool: "json", args: map[string]any{"value": false}, want: "false"},
+		{name: "json null", tool: "json", args: map[string]any{"value": nil}, want: "null"},
+		{name: "json missing", tool: "json", args: map[string]any{}, want: "null"},
+		{name: "json without spaces", tool: "json_tight", args: map[string]any{"value": array}, want: `["bug","p1"]`},
+		{name: "json inside JSON text", tool: "json_embedded", args: map[string]any{"value": array}, want: `{"tags":["bug","p1"]}`},
+		{name: "json in a response object", tool: "json_nested", args: map[string]any{"value": array}, want: `{"value":"[\"bug\",\"p1\"]"}`},
+		{name: "json path into an object", tool: "json_path", args: map[string]any{"value": map[string]any{"a": []any{1, 2}}}, want: `[1,2]`},
+		{name: "json array with fallback", tool: "json_fallback", args: map[string]any{"value": array}, want: `["bug","p1"]`},
+		{name: "json missing with fallback", tool: "json_fallback", args: map[string]any{}, want: `[]`},
+		{name: "json null with fallback", tool: "json_fallback", args: map[string]any{"value": nil}, want: `[]`},
+		{name: "json empty string with fallback", tool: "json_fallback", args: map[string]any{"value": ""}, want: `""`},
+		{name: "fallback before json, array", tool: "fallback_json", args: map[string]any{"value": array}, want: `["bug","p1"]`},
+		{name: "fallback before json, missing", tool: "fallback_json", args: map[string]any{}, want: `[]`},
 	} {
 		if got := callTool(t, proc, 2+i, tc.tool, tc.args); got != tc.want {
 			t.Errorf("%s: %s returned %q, want %q", tc.name, tc.tool, got, tc.want)

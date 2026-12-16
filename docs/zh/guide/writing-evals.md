@@ -396,7 +396,7 @@ tools:
 
 `tools` 下的每个条目定义一个工具：
 
-- `response` 必填。每次调用该工具都返回其 `default` 键下的值；若没有 `default` 键，则整个值即为响应。字符串值可以像示例中的 `name` 字段那样用 `params` 模板引用调用参数，并可用 `| default:'<value>'` 指定缺省值。对象或数组类型的参数会以其 JSON 文本插入，例如 `["bug","p1"]`，因此手写成 JSON 字符串的响应中，该占位符两侧不要再加引号。`response: null` 返回 null。
+- `response` 必填。每次调用该工具都返回其 `default` 键下的值；若没有 `default` 键，则整个值即为响应。字符串值可以像示例中的 `name` 字段那样用 `params` 模板引用调用参数，并可用 `| default:'<value>'` 指定缺省值。在占位符中加上 `| json` 可将参数以 JSON 文本插入，例如数组得到 `["bug","p1"]`，而普通占位符得到 `bug,p1`，对象则显示为 `[object Object]`。该过滤器会为字符串加引号并转义；参数缺失或为 null 时输出 `null`，除非同时指定了 `default`。`response: null` 返回 null。
 - `description` 和 `input_schema` 可选，决定 Agent 在 `tools/list` 中看到的内容。不填写时，Agent 看到的描述为 `Mocked MCP tool <name>`，输入 schema 接受任意对象，而不是真实 Server 的描述和参数，因此选择工具的方式可能与面对真实 Server 时不同。空的 `description` 同样沿用占位描述。
 - `input_schema` 一旦填写，就必须是 `type: object` 的映射，因为 MCP 要求输入 schema 是对象类型；空映射（`{}`）会报错，而 `input_schema: null` 沿用默认值。更深层的 JSON Schema 不做校验。schema 只用于声明：Mock Server 不会按它校验调用参数，参数缺失或多余的调用仍然返回该响应。
 - `is_error: true` 会把 `response` 作为一次失败的工具调用返回：结果带有 MCP 的 `isError: true`，真实 Server 就是这样表示工具已执行但失败（例如记录不存在、请求被拒绝）。可用它测试 Skill 如何处理失败的工具。该字段可选，默认为 `false`；`is_error: null` 沿用默认值，其他不是 `true` 或 `false` 的值会报错。`tools/list` 不会显示该字段，Agent 只有在调用工具时才会得知失败。
@@ -411,6 +411,17 @@ tools:
     response:
       default: "Project {{params.id}} not found"
 ```
+
+用 `json` 过滤器在 JSON 文本形式的响应中回显数组参数：
+
+```yaml
+tools:
+  label_issue:
+    response:
+      default: '{"labels": {{params.labels | json}}}'
+```
+
+以 `labels: ["bug","p1"]` 调用时返回 `{"labels": ["bug","p1"]}`。
 
 使用 `tool_responses` 映射的 fixture 无需修改，行为不变。其中每个条目即为该工具的 `response`，工具使用默认元数据，并且总是调用成功：
 

@@ -217,10 +217,20 @@ function selectResponse(fixture) {
 }
 function render(value, params) {
   if (typeof value === "string") {
-    return value.replace(/\{\{\s*params\.([A-Za-z0-9_.$-]+)(?:\s*\|\s*default:\s*['"]([^'"]*)['"])?\s*\}\}/g, (_match, path, fallback) => {
+    return value.replace(/\{\{\s*params\.([A-Za-z0-9_.$-]+)((?:\s*\|\s*(?:json|default:\s*['"][^'"]*['"]))*)\s*\}\}/g, (_match, path, filters) => {
+      let asJSON = false;
+      let fallback;
+      for (const filter of filters.matchAll(/\|\s*(?:(json)|default:\s*['"]([^'"]*)['"])/g)) {
+        if (filter[1]) asJSON = true;
+        else if (fallback === undefined) fallback = filter[2];
+      }
       const found = getPath(params, path);
+      if (asJSON) {
+        if (found !== undefined && found !== null) return JSON.stringify(found);
+        return fallback === undefined ? "null" : fallback;
+      }
       if (found === undefined || found === null || found === "") return fallback === undefined ? "" : fallback;
-      return typeof found === "object" ? JSON.stringify(found) : String(found);
+      return String(found);
     });
   }
   if (Array.isArray(value)) return value.map(item => render(item, params));

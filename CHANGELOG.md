@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `trust_tools` engine kwarg to approve selected tools in headless mode.
   Existing custom wrappers named `kiro` or `kiro-cli` must use a different name.
 
+- Mocked MCP tool responses accept a `| json` filter on a `params` placeholder:
+  `{{params.tags | json}}` inserts the argument as JSON text, such as
+  `["bug","p1"]`, where the plain placeholder inserts `bug,p1` and shows an
+  object as `[object Object]`. Plain placeholders render as before.
+
 ### Changed
 
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
@@ -48,12 +53,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   downloads feedback, names its download instead of saying it was saved.
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
-
-- A mocked MCP tool response now inserts an object or array argument as JSON
-  when it uses a `{{params.<name>}}` placeholder. An object used to appear as
-  `[object Object]` and an array as a comma list, such as `bug,p1` for
-  `["bug","p1"]`. Strings, numbers, booleans and missing arguments render as
-  before.
 
 - `skill-up compare` no longer reports identical start and end times as
   changed. Timestamps whose UTC offset is not a whole number of hours, such

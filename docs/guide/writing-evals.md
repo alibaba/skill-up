@@ -451,7 +451,7 @@ tools:
 
 Each entry under `tools` defines one tool:
 
-- `response` is required. Every call to the tool returns the value under its `default` key, or the whole value when there is no `default` key. String values can insert call arguments with the `params` template used in the example's `name` field, with an optional `| default:'<value>'` fallback. An object or array argument is inserted as its JSON text, such as `["bug","p1"]`, so a response written as a JSON string takes the placeholder without quotes around it. `response: null` returns null.
+- `response` is required. Every call to the tool returns the value under its `default` key, or the whole value when there is no `default` key. String values can insert call arguments with the `params` template used in the example's `name` field, with an optional `| default:'<value>'` fallback. Adding `| json` to the placeholder inserts the argument as JSON text, such as `["bug","p1"]` for an array, where the plain placeholder inserts `bug,p1` and shows an object as `[object Object]`. The filter quotes and escapes a string, and writes `null` for a missing or null argument unless a `default` is also given. `response: null` returns null.
 - `description` and `input_schema` are optional and set what the Agent sees in `tools/list`. Without them the Agent sees the description `Mocked MCP tool <name>` and an input schema that accepts any object, not the real server's descriptions and parameters, so it may pick tools differently than against the real server. An empty `description` also keeps the placeholder.
 - `input_schema`, when set, must be a mapping with `type: object`, because MCP requires an object schema; an empty mapping (`{}`) is an error, while `input_schema: null` keeps the default. Nothing deeper is validated. The schema is advertised only: the mock does not check call arguments against it, so a call with missing or extra arguments still returns the response.
 - `is_error: true` returns the `response` as a failed tool call: the result carries MCP's `isError: true`, which is how a real server reports that a tool ran and failed (a record that does not exist, a rejected request). Use it to test how the Skill handles a failing tool. It is optional and defaults to `false`; `is_error: null` keeps the default, and any other value that is not `true` or `false` is an error. `tools/list` does not show it, so the Agent learns of the failure only by calling the tool.
@@ -466,6 +466,17 @@ tools:
     response:
       default: "Project {{params.id}} not found"
 ```
+
+And a response written as JSON text that echoes an array argument with the `json` filter:
+
+```yaml
+tools:
+  label_issue:
+    response:
+      default: '{"labels": {{params.labels | json}}}'
+```
+
+A call with `labels: ["bug","p1"]` returns `{"labels": ["bug","p1"]}`.
 
 Fixtures that use the `tool_responses` map keep working unchanged. Each entry there is the tool's `response`, and the tool gets the default metadata and always succeeds:
 
