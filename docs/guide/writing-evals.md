@@ -950,6 +950,11 @@ judge:
         name: delete_file
 ```
 
+These rules read turn results, which only a case with `input.turns` or
+`user_simulator.scenario` records. Validation rejects them on a case that has
+only `input.prompt`, whether the rule sits in the case's own judge or in a judge
+the case inherits from `eval.yaml`.
+
 Failure behavior:
 
 - Missing turn (not executed) → assertion fails.

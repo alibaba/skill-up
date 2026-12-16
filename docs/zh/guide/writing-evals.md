@@ -811,6 +811,8 @@ judge:
         name: delete_file
 ```
 
+这些规则读取轮次结果，只有配置了 `input.turns` 或 `user_simulator.scenario` 的用例才会记录轮次结果。如果用例只有 `input.prompt`，无论规则写在用例自己的 judge 中，还是写在用例从 `eval.yaml` 继承的 judge 中，配置校验都会拒绝。
+
 失败行为：
 
 - 不存在的轮次（未执行） → 断言失败。

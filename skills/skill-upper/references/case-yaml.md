@@ -135,6 +135,8 @@ judge:
 
 Only turns with `status=completed` can be asserted. Referencing a missing or incomplete turn fails the assertion.
 
+Per-turn rules need a case with `input.turns` or `user_simulator.scenario`. Validation rejects them on a case with only `input.prompt`, including through a judge inherited from `eval.yaml`.
+
 ## context: initialize the workspace
 
 ```yaml
