@@ -163,7 +163,7 @@ func TestCopilotChatCommandAndEnv(t *testing.T) {
 		env[copilotProviderType] != agentProviderOpenAI || env[copilotModelEnv] != copilotMockModel {
 		t.Fatalf("BYOK env = %#v", env)
 	}
-	cmd := byok.copilotChatCommand("/tmp/usage.json", "/tmp/mcp.json", "session-408")
+	cmd := byok.copilotChatCommand("/tmp/usage.json", "/tmp/mcp.json", "session-408", byok.copilotRunEnvVars(), []string{copilotProviderAPIKey})
 	for _, want := range []string{
 		"copilot --output-format json",
 		"--no-auto-update",
@@ -180,12 +180,12 @@ func TestCopilotChatCommandAndEnv(t *testing.T) {
 	if strings.Contains(cmd, "--model ") {
 		t.Fatalf("BYOK command should use COPILOT_MODEL instead of --model: %s", cmd)
 	}
-	if !strings.Contains(cmd, "--secret-env-vars COPILOT_PROVIDER_API_KEY") {
+	if !strings.Contains(cmd, "--secret-env-vars=COPILOT_PROVIDER_API_KEY") {
 		t.Fatalf("BYOK command should remove the provider key from tool environments: %s", cmd)
 	}
 
 	login := NewCopilotAgent(Config{ModelName: "gpt-4.1"})
-	loginCmd := login.copilotChatCommand("/tmp/usage.json", "", "")
+	loginCmd := login.copilotChatCommand("/tmp/usage.json", "", "", nil, nil)
 	if !strings.Contains(loginCmd, "--model 'gpt-4.1'") {
 		t.Fatal("login-mode command should pass --model")
 	}
@@ -218,7 +218,7 @@ func TestCopilotRunUsesStructuredOutputAndToolStatus(t *testing.T) { //nolint:cy
 	}
 	if !strings.Contains(rt.runCommand, "--output-format json") || !strings.Contains(rt.runCommand, "--no-auto-update") ||
 		!strings.Contains(rt.runCommand, "--allow-all-tools") || !strings.Contains(rt.runCommand, "--usage-output-file") ||
-		!strings.Contains(rt.runCommand, "--secret-env-vars COPILOT_PROVIDER_API_KEY") {
+		!strings.Contains(rt.runCommand, "--secret-env-vars=") {
 		t.Fatalf("run command = %s", rt.runCommand)
 	}
 	if rt.runEnv[copilotProviderAPIKey] != copilotMockKey || rt.runEnv[copilotModelEnv] != copilotMockModel {
@@ -238,8 +238,8 @@ func TestCopilotDetectsBYOKFromProcessEnv(t *testing.T) {
 	t.Setenv(copilotProviderBaseURL, "http://127.0.0.1:18080/v1")
 	t.Setenv(copilotProviderAPIKey, copilotMockKey)
 	ag := NewCopilotAgent(Config{ModelName: copilotMockModel})
-	cmd := ag.copilotChatCommand("/tmp/usage.json", "", "")
-	if !strings.Contains(cmd, "--secret-env-vars "+copilotProviderAPIKey) {
+	cmd := ag.copilotChatCommand("/tmp/usage.json", "", "", nil, []string{copilotProviderAPIKey})
+	if !strings.Contains(cmd, "--secret-env-vars="+copilotProviderAPIKey) {
 		t.Fatalf("process-env BYOK command must hide the provider key: %s", cmd)
 	}
 	if strings.Contains(cmd, "--model ") {
@@ -462,15 +462,226 @@ func TestCopilotMaskAPIKey(t *testing.T) {
 	}
 }
 
+func TestCopilotPromptSizeLimit(t *testing.T) {
+	t.Parallel()
+	atLimit := strings.Repeat("a", copilotMaxPromptBytes)
+	overLimit := atLimit + "a"
+	for _, tc := range []struct {
+		name    string
+		prompt  string
+		runTurn bool
+	}{
+		{"run at limit", atLimit, false},
+		{"run over limit", overLimit, false},
+		{"resume at limit", atLimit, true},
+		{"resume over limit", overLimit, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: copilotStart + "\n" +
+				`{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult})
+			ag := NewCopilotAgent(Config{})
+			var err error
+			if tc.runTurn {
+				_, err = ag.RunTurn(context.Background(), rt, ExecOptions{}, transcript.Message{Content: tc.prompt}, "session-408")
+			} else {
+				_, err = ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: tc.prompt}})
+			}
+			over := tc.prompt == overLimit
+			if over {
+				if err == nil || !strings.Contains(err.Error(), "maximum is") {
+					t.Fatalf("over-limit prompt error = %v", err)
+				}
+				if rt.runCommand != "" {
+					t.Fatal("over-limit prompt must fail before invoking copilot")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("prompt at the limit should run: %v", err)
+			}
+		})
+	}
+}
+
+func TestCopilotSecretsCoverOverridesAndSynonyms(t *testing.T) {
+	t.Parallel()
+	overrideKey := "override-secret-value"
+	synonymKey := "provider-alias-secret-value"
+	ag := NewCopilotAgent(Config{
+		APIKey:            copilotMockKey,
+		BaseURL:           "http://127.0.0.1:18080/v1",
+		ModelName:         copilotMockModel,
+		RequestedProvider: "dashscope",
+		EnvVars:           map[string]string{"DASHSCOPE_API_KEY": synonymKey},
+	})
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: copilotStart + "\n" +
+		`{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult})
+	res, err := ag.Run(context.Background(), rt, ExecOptions{
+		Env: map[string]string{copilotProviderAPIKey: overrideKey, "OPENAI_API_KEY": overrideKey},
+	}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FinalMessage != "ok" {
+		t.Fatalf("result = %+v", res)
+	}
+	secretFlag := copilotSecretFlag(t, rt.runCommand)
+	for _, want := range []string{copilotProviderAPIKey, "OPENAI_API_KEY", "DASHSCOPE_API_KEY"} {
+		if !strings.Contains(secretFlag, want) {
+			t.Fatalf("--secret-env-vars missing %s: %s", want, secretFlag)
+		}
+	}
+	for _, secret := range []string{copilotMockKey, overrideKey, synonymKey} {
+		if strings.Contains(rt.runCommand, secret) || strings.Contains(rt.lastUploaded(), secret) {
+			t.Fatalf("resolved secret leaked into command or MCP config")
+		}
+	}
+	if rt.runEnv[copilotProviderAPIKey] != overrideKey || rt.runEnv["DASHSCOPE_API_KEY"] != synonymKey || rt.runEnv["OPENAI_API_KEY"] != overrideKey {
+		t.Fatalf("run env lost the override: %#v", rt.runEnv)
+	}
+}
+
+func TestCopilotMCPConfigRefusesResolvedCredential(t *testing.T) {
+	t.Parallel()
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey})
+	if err := ag.InstallMCP(context.Background(), rt, runtime.MCPConfig{Servers: []runtime.MCPServerConfig{{
+		Name: "leaky", Transport: "stdio", Command: "node",
+		Env: map[string]string{"TOKEN": copilotMockKey},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := writeCopilotMCPConfig(context.Background(), rt, filepath.Join(rt.Workspace(), ".skill-up-copilot-test"), []string{copilotMockKey})
+	if err == nil {
+		t.Fatal("MCP config copied the resolved model credential")
+	}
+}
+
+func TestCopilotMasksUsageArtifact(t *testing.T) {
+	t.Parallel()
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: copilotStart + "\n" +
+		`{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult})
+	rt.usageContent = `{"modelMetrics":{"m":{"error":"` + copilotMockKey + `","usage":{"inputTokens":1,"outputTokens":2}}}}`
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	artifacts := t.TempDir()
+	if _, err := ag.Run(context.Background(), rt, ExecOptions{ArtifactDir: artifacts}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(artifacts, "usage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), copilotMockKey) {
+		t.Fatalf("usage artifact contains the resolved key: %s", data)
+	}
+	if !strings.Contains(string(data), "***REDACTED***") {
+		t.Fatalf("usage artifact was not masked: %s", data)
+	}
+}
+
+func TestCopilotMasksStreamsAndstdoutArtifact(t *testing.T) {
+	t.Parallel()
+	leaky := strings.Join([]string{
+		copilotStart,
+		`{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}`,
+		`{"type":"session.error","data":{"message":"provider rejected ` + copilotMockKey + `"}}`,
+		copilotResult,
+	}, "\n")
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: leaky, Stderr: "stderr echo " + copilotMockKey})
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	artifacts := t.TempDir()
+	res, err := ag.Run(context.Background(), rt, ExecOptions{ArtifactDir: artifacts}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err == nil {
+		t.Fatal("session.error should surface as a run error")
+	}
+	if strings.Contains(err.Error(), copilotMockKey) {
+		t.Fatalf("error leaked the resolved key: %v", err)
+	}
+	if strings.Contains(res.Stderr, copilotMockKey) {
+		t.Fatalf("stderr leaked the resolved key: %s", res.Stderr)
+	}
+	data, readErr := os.ReadFile(filepath.Join(artifacts, "stdout.jsonl"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if strings.Contains(string(data), copilotMockKey) {
+		t.Fatalf("stdout artifact leaked the resolved key: %s", data)
+	}
+	if !strings.Contains(string(data), "***REDACTED***") {
+		t.Fatalf("stdout artifact was not masked: %s", data)
+	}
+}
+
+func TestCopilotRejectsEndpointConflicts(t *testing.T) {
+	t.Parallel()
+	events := copilotStart + "\n" + `{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult
+	run := func(t *testing.T, baseURL string, env map[string]string, providers string) (string, error) {
+		t.Helper()
+		rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: events})
+		rt.providersPath = providers
+		ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: baseURL, ModelName: copilotMockModel})
+		_, err := ag.Run(context.Background(), rt, ExecOptions{Env: env}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+		return rt.runCommand, err
+	}
+	t.Run("env override", func(t *testing.T) {
+		t.Parallel()
+		cmd, err := run(t, "http://127.0.0.1:18080/v1", map[string]string{copilotProviderBaseURL: "http://127.0.0.1:19999/v1"}, "")
+		if err == nil || !strings.Contains(err.Error(), "conflicts with the resolved evaluation endpoint") {
+			t.Fatalf("error = %v, want endpoint override conflict", err)
+		}
+		if cmd != "" {
+			t.Fatalf("endpoint override conflict must fail before invoking copilot: %s", cmd)
+		}
+	})
+	t.Run("providers.json", func(t *testing.T) {
+		t.Parallel()
+		const inherited = "/home/test/.copilot/providers.json"
+		cmd, err := run(t, "http://127.0.0.1:18080/v1", nil, inherited)
+		if err == nil || !strings.Contains(err.Error(), "conflicts with inherited providers config "+inherited) {
+			t.Fatalf("error = %v, want providers.json conflict naming %s", err, inherited)
+		}
+		if cmd != "" {
+			t.Fatalf("providers.json conflict must fail before invoking copilot: %s", cmd)
+		}
+	})
+	t.Run("inherited providers without evaluation endpoint", func(t *testing.T) {
+		t.Parallel()
+		_, err := run(t, "", nil, "/home/test/.copilot/providers.json")
+		if err != nil {
+			t.Fatalf("login-mode run must not treat providers.json as a conflict: %v", err)
+		}
+	})
+	t.Run("matching override", func(t *testing.T) {
+		t.Parallel()
+		_, err := run(t, "http://127.0.0.1:18080/v1", map[string]string{copilotProviderBaseURL: "http://127.0.0.1:18080/v1"}, "")
+		if err != nil {
+			t.Fatalf("matching endpoint should run: %v", err)
+		}
+	})
+}
+
+func copilotSecretFlag(t *testing.T, command string) string {
+	t.Helper()
+	const prefix = "--secret-env-vars="
+	_, rest, ok := strings.Cut(command, prefix)
+	if !ok {
+		t.Fatalf("command has no %s: %s", prefix, command)
+	}
+	rest, _, _ = strings.Cut(rest, " ")
+	return rest
+}
+
 type copilotTestRuntime struct {
-	workspace    string
-	execResult   runtime.ExecResult
-	commands     []string
-	runCommand   string
-	runEnv       map[string]string
-	uploads      map[string]string
-	usageContent string
-	mergedEnv    map[string]string
+	workspace     string
+	execResult    runtime.ExecResult
+	commands      []string
+	runCommand    string
+	runEnv        map[string]string
+	uploads       map[string]string
+	usageContent  string
+	mergedEnv     map[string]string
+	providersPath string
 }
 
 func newCopilotTestRuntime(t *testing.T, result runtime.ExecResult) *copilotTestRuntime {
@@ -513,6 +724,9 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 	r.commands = append(r.commands, command)
 	if command == copilotExecPathProbeCmd {
 		return runtime.ExecResult{Stdout: "/fake/.local/bin:/usr/bin"}, nil
+	}
+	if command == copilotProvidersConfigProbe {
+		return runtime.ExecResult{Stdout: r.providersPath}, nil
 	}
 	if strings.HasPrefix(command, "mkdir -p -m 700 -- ") || strings.HasPrefix(command, "chmod 600 ") || strings.HasPrefix(command, "rm -rf -- ") {
 		return runtime.ExecResult{}, nil

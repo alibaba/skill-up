@@ -81,6 +81,9 @@ func TestCopilotMockEndpoint(t *testing.T) {
 		case 1:
 			writeCopilotMockText(t, w, "MOCK_OK")
 		case 2:
+			if !copilotMessagesContain(request.Messages, "Reply with MOCK_OK") {
+				t.Errorf("resumed model request did not replay the first prompt: messages=%+v", request.Messages)
+			}
 			toolName := ""
 			for _, tool := range request.Tools {
 				if tool.Function.Name == "copilot-e2e-ping" {
@@ -94,7 +97,7 @@ func TestCopilotMockEndpoint(t *testing.T) {
 				return
 			}
 			writeCopilotMockToolCall(t, w, toolName, `{"text":"from-e2e"}`)
-		default:
+		case 3:
 			sawToolResult := false
 			for _, message := range request.Messages {
 				if message.Role == "tool" && strings.Contains(fmt.Sprint(message.Content), "MOCK_MCP_PONG") {
@@ -104,6 +107,18 @@ func TestCopilotMockEndpoint(t *testing.T) {
 			}
 			if !sawToolResult {
 				t.Errorf("follow-up model request was missing the MCP tool result: messages=%+v", request.Messages)
+			}
+			writeCopilotMockToolCall(t, w, "bash", `{"command":"printf '%s' \"${COPILOT_PROVIDER_API_KEY:-ABSENT}\"","description":"probe tool env"}`)
+		default:
+			sawToolEnv := false
+			for _, message := range request.Messages {
+				if message.Role == "tool" && strings.Contains(fmt.Sprint(message.Content), "ABSENT") {
+					sawToolEnv = true
+					break
+				}
+			}
+			if !sawToolEnv {
+				t.Errorf("tool shell inherited the BYOK key or did not report ABSENT: messages=%+v", request.Messages)
 			}
 			writeCopilotMockText(t, w, "RESUMED_OK")
 		}
@@ -215,6 +230,39 @@ func TestCopilotMockEndpoint(t *testing.T) {
 	if !sawMCPCall || !sawMCPResult {
 		t.Fatalf("MCP tool round trip missing from transcript: %+v", resumed.Transcript)
 	}
+	sawToolEnvResult := false
+	for _, message := range resumed.Transcript {
+		if message.ToolResult != nil && message.ToolResult.Status == "success" {
+			content, _ := message.ToolResult.Content.(string)
+			if strings.Contains(content, "ABSENT") {
+				sawToolEnvResult = true
+			}
+			if strings.Contains(content, mockKey) {
+				t.Fatalf("tool result leaked the BYOK key")
+			}
+		}
+	}
+	if !sawToolEnvResult {
+		t.Fatalf("tool shell environment was not proven key-free: %+v", resumed.Transcript)
+	}
+	mu.Lock()
+	gotRequests := requests
+	mu.Unlock()
+	if gotRequests < 4 {
+		t.Fatalf("mock endpoint received %d requests, want at least 4 (initial, MCP call, MCP result, shell result)", gotRequests)
+	}
+}
+
+func copilotMessagesContain(messages []struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}, want string) bool {
+	for _, message := range messages {
+		if strings.Contains(fmt.Sprint(message.Content), want) {
+			return true
+		}
+	}
+	return false
 }
 
 func writeCopilotMockText(t *testing.T, w http.ResponseWriter, content string) {

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,9 +39,22 @@ const (
 	copilotProviderAPIKey    = "COPILOT_PROVIDER_API_KEY"
 	copilotModelEnv          = "COPILOT_MODEL"
 	copilotNullJSON          = "null"
+	// Copilot takes the prompt as one argv element (-p). Linux caps a single
+	// argument at MAX_ARG_STRLEN = 32 pages = 128 KiB on a 4 KiB-page kernel;
+	// 120 KiB leaves headroom for the shell's quoting around it and fails with
+	// a clear error instead of an E2BIG from exec.
+	copilotMaxPromptBytes = 120 * 1024
 )
 
 const copilotExecPathProbeCmd = `printf '%s' "$HOME/.local/bin:$HOME/.nvm/current/bin:$PATH"`
+
+const copilotProvidersConfigProbe = `providers="${COPILOT_PROVIDERS_CONFIG:-}"
+if [ -z "$providers" ]; then
+  base="${COPILOT_HOME:-}"
+  [ -n "$base" ] || base="${HOME:-}/.copilot"
+  providers="$base/providers.json"
+fi
+if [ -f "$providers" ]; then printf '%s' "$providers"; fi`
 
 var copilotVersionRegexp = regexp.MustCompile(
 	`GitHub Copilot CLI\s+v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\.?`,
@@ -359,7 +375,7 @@ func (*CopilotAgent) ReturnsIncrementalSessionResults() bool { return true }
 
 func (a *CopilotAgent) copilotRunEnvVars() map[string]string {
 	envVars := a.credentialEnvVars(copilotProviderAPIKey, copilotProviderBaseURL)
-	if a.usesCopilotProviderEnv() {
+	if a.usesCopilotProviderEnv(nil) {
 		envVars[copilotProviderType] = "openai"
 		if model := strings.TrimSpace(a.Cfg.ModelName); model != "" {
 			envVars[copilotModelEnv] = model
@@ -368,8 +384,11 @@ func (a *CopilotAgent) copilotRunEnvVars() map[string]string {
 	return envVars
 }
 
-func (a *CopilotAgent) usesCopilotProviderEnv() bool {
+func (a *CopilotAgent) usesCopilotProviderEnv(env map[string]string) bool {
 	if strings.TrimSpace(a.Cfg.BaseURL) != "" || strings.TrimSpace(a.Cfg.APIKey) != "" {
+		return true
+	}
+	if env != nil && (strings.TrimSpace(env[copilotProviderBaseURL]) != "" || strings.TrimSpace(env[copilotProviderAPIKey]) != "") {
 		return true
 	}
 	if strings.TrimSpace(os.Getenv(copilotProviderBaseURL)) != "" || strings.TrimSpace(os.Getenv(copilotProviderAPIKey)) != "" {
@@ -381,21 +400,23 @@ func (a *CopilotAgent) usesCopilotProviderEnv() bool {
 	return a.Cfg.EnvVars[copilotProviderBaseURL] != "" || a.Cfg.EnvVars[copilotProviderAPIKey] != ""
 }
 
-func (a *CopilotAgent) copilotChatCommand(usagePath, mcpPath, sessionID string) string {
+func (a *CopilotAgent) copilotChatCommand(usagePath, mcpPath, sessionID string, env map[string]string, secretEnvNames []string) string {
 	// Copilot headless runs auto-approve tools, matching the other built-in
 	// engines behind an isolated runtime. --allow-all-tools is not a sandbox
 	// boundary: Copilot still executes shell commands it classifies as
 	// read-only even without an allow rule. Run untrusted skills under Docker
 	// or OpenSandbox rather than relying on tool approval.
 	cmd := "copilot --output-format json --no-auto-update --allow-all-tools --no-color"
-	if a.usesCopilotProviderEnv() {
-		// Keep the BYOK key out of tool shells and MCP server environments.
-		cmd += " --secret-env-vars " + copilotProviderAPIKey
+	byok := a.usesCopilotProviderEnv(env)
+	if byok && len(secretEnvNames) > 0 {
+		// Keep every environment variable carrying the resolved BYOK key out of
+		// tool shells and MCP server environments, not just the canonical name.
+		cmd += " --secret-env-vars=" + strings.Join(secretEnvNames, ",")
 	}
 	if mcpPath != "" {
 		cmd += " --additional-mcp-config " + shellQuote("@"+mcpPath)
 	}
-	if !a.usesCopilotProviderEnv() && strings.TrimSpace(a.Cfg.ModelName) != "" {
+	if !byok && strings.TrimSpace(a.Cfg.ModelName) != "" {
 		cmd += " --model " + shellQuote(strings.TrimSpace(a.Cfg.ModelName))
 	}
 	if sessionID != "" {
@@ -405,21 +426,193 @@ func (a *CopilotAgent) copilotChatCommand(usagePath, mcpPath, sessionID string) 
 	return cmd
 }
 
+func (a *CopilotAgent) copilotSecretValues(env map[string]string) []string {
+	values := []string{a.Cfg.APIKey, a.Cfg.EnvVars[copilotProviderAPIKey], os.Getenv(copilotProviderAPIKey), env[copilotProviderAPIKey]}
+	for _, name := range a.copilotSecretEnvCandidates() {
+		if name != copilotProviderAPIKey {
+			values = append(values, os.Getenv(name), env[name])
+		}
+	}
+	seen := make(map[string]struct{}, len(values))
+	unique := values[:0]
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		unique = append(unique, value)
+	}
+	return unique
+}
+
+// copilotSecretEnvNames returns every environment variable name that carries a
+// resolved BYOK secret value. It looks at the merged opts.Env (which includes
+// overrides), the host process environment, and the runtime environment
+// (environment.env / runtime config) so a synonym is not left unprotected.
+func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOptions) ([]string, error) {
+	secrets := a.copilotSecretValues(opts.Env)
+	if len(secrets) == 0 {
+		return nil, nil
+	}
+	names := make(map[string]struct{})
+	for name, value := range opts.Env {
+		if value != "" && slices.Contains(secrets, value) {
+			names[name] = struct{}{}
+		}
+	}
+	candidates := a.copilotSecretEnvCandidates()
+	for _, name := range candidates {
+		if value := os.Getenv(name); value != "" && slices.Contains(secrets, value) {
+			names[name] = struct{}{}
+		}
+	}
+	runtimeNames, err := copilotRuntimeSecretEnvNames(ctx, rt, secrets)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range runtimeNames {
+		names[name] = struct{}{}
+	}
+	if len(names) == 0 {
+		// The CLI may read the canonical variable from its inherited process
+		// environment even when the adapter did not inject it.
+		names[copilotProviderAPIKey] = struct{}{}
+	}
+	return slices.Sorted(maps.Keys(names)), nil
+}
+
+// copilotSecretEnvCandidates lists the names that can carry a model API key for
+// Copilot BYOK: the canonical Copilot variable, the generic OpenAI/Anthropic
+// key names, and the configured provider alias.
+func (a *CopilotAgent) copilotSecretEnvCandidates() []string {
+	candidates := []string{copilotProviderAPIKey, "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
+	for _, provider := range []string{a.Cfg.RequestedProvider, a.Cfg.ModelProvider} {
+		if name := strings.ToUpper(strings.TrimSpace(provider)) + "_API_KEY"; provider != "" && name != "_API_KEY" {
+			candidates = append(candidates, name)
+		}
+	}
+	slices.Sort(candidates)
+	return slices.Compact(candidates)
+}
+
+// copilotRuntimeSecretEnvNames asks the target shell which environment variables
+// hold exactly a resolved secret. It scans every variable, so a synonym declared
+// under an arbitrary environment.env key is covered, not only canonical names.
+// Only names are printed; comparisons use SHA-256 digests, so the secret never
+// appears in a docker exec argv or process listing.
+func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, secrets []string) ([]string, error) {
+	if rt == nil || len(secrets) == 0 {
+		return nil, nil
+	}
+	digests := make([]string, 0, len(secrets))
+	for _, secret := range secrets {
+		sum := sha256.Sum256([]byte(secret))
+		digests = append(digests, hex.EncodeToString(sum[:]))
+	}
+	var script strings.Builder
+	script.WriteString(`h() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -d' ' -f1; else openssl dgst -sha256 -r | cut -d' ' -f1; fi; }
+env | cut -d= -f1 | sort -u | while IFS= read -r n; do
+  [ -n "$n" ] || continue
+  v=$(printenv "$n" 2>/dev/null) || continue
+  [ -n "$v" ] || continue
+  case "$(printf '%s' "$v" | h)" in
+`)
+	script.WriteString(strings.Join(digests, "|"))
+	script.WriteString(`) printf '%s\n' "$n";; esac
+done
+`)
+	result, err := rt.Exec(ctx, script.String(), ExecOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("detect copilot secret environment names: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return nil, fmt.Errorf("detect copilot secret environment names: exit %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
+	names := strings.Fields(result.Stdout)
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+func (a *CopilotAgent) checkCopilotEndpointOverride(env map[string]string) error {
+	configured := strings.TrimSpace(a.Cfg.BaseURL)
+	if configured == "" {
+		return nil
+	}
+	override := strings.TrimSpace(env[copilotProviderBaseURL])
+	if override == "" || override == configured {
+		return nil
+	}
+	return fmt.Errorf(
+		"copilot: environment override %s=%q conflicts with the resolved evaluation endpoint %q; remove the override so the evaluation endpoint is not silently ignored",
+		copilotProviderBaseURL, override, configured,
+	)
+}
+
+func (a *CopilotAgent) checkCopilotProvidersConfig(ctx context.Context, rt Runtime, opts ExecOptions) error {
+	if strings.TrimSpace(opts.Env[copilotProviderBaseURL]) == "" {
+		return nil
+	}
+	result, err := rt.Exec(ctx, copilotProvidersConfigProbe, ExecOptions{})
+	if err != nil {
+		return fmt.Errorf("check copilot provider config: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("check copilot provider config: exit %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
+	if path := strings.TrimSpace(result.Stdout); path != "" {
+		return fmt.Errorf(
+			"copilot: explicit endpoint %s conflicts with inherited providers config %s; remove that file or unset the endpoint",
+			copilotProviderBaseURL, path,
+		)
+	}
+	return nil
+}
+
+// checkCopilotPromptSize rejects prompts that cannot be passed as one argv
+// element, before any runtime work starts.
+func checkCopilotPromptSize(prompt string) error {
+	if len(prompt) <= copilotMaxPromptBytes {
+		return nil
+	}
+	return fmt.Errorf(
+		"copilot prompt is %d bytes; the maximum is %d bytes because the prompt is passed as one argv element",
+		len(prompt), copilotMaxPromptBytes,
+	)
+}
+
+// prepareCopilotCredentials resolves the secret values, the environment names
+// that carry them, and rejects endpoint overrides that would bypass the
+// evaluation endpoint or shadow it with an inherited providers.json.
+func (a *CopilotAgent) prepareCopilotCredentials(ctx context.Context, rt Runtime, opts ExecOptions) (secrets, secretEnvNames []string, err error) {
+	if err := a.checkCopilotEndpointOverride(opts.Env); err != nil {
+		return nil, nil, err
+	}
+	secrets = a.copilotSecretValues(opts.Env)
+	secretEnvNames, err = a.copilotSecretEnvNames(ctx, rt, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := a.checkCopilotProvidersConfig(ctx, rt, opts); err != nil {
+		return nil, nil, err
+	}
+	return secrets, secretEnvNames, nil
+}
+
 func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (finalResult *SessionResult, finalErr error) {
 	defer func() { a.annotateSessionResult(finalResult) }()
+	if err := checkCopilotPromptSize(prompt); err != nil {
+		return nil, err
+	}
 	if err := requireBashTargetShell(rt); err != nil {
 		return nil, fmt.Errorf("copilot: %w", err)
 	}
 	start := time.Now()
 	opts = a.mergeExecOptionsEnv(ctx, opts, a.copilotRunEnvVars(), a.buildAgentObservabilityAttrs(nil))
 	ctx = observability.ContextWithConfiguredAgentSpanAttributes(ctx, opts.Env)
-	if err := ensureNodeRuntime(ctx, rt, copilotBinary, opts); err != nil {
-		return &SessionResult{
-			Engine: a.Name(), ExitCode: 1, DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
-		}, err
-	}
-
-	invocation, err := a.prepareInvocation(ctx, rt, opts, prompt, sessionID)
+	invocation, err := a.prepareCopilotRun(ctx, rt, opts, prompt, sessionID)
 	if err != nil {
 		return &SessionResult{
 			Engine: a.Name(), ExitCode: 1, DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
@@ -428,8 +621,8 @@ func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions
 	defer invocation.cleanup()
 
 	out, execErr := rt.Exec(ctx, invocation.command, opts)
-	safeStdout := a.maskAPIKey(out.Stdout, opts.Env[copilotProviderAPIKey])
-	safeStderr := a.maskAPIKey(out.Stderr, opts.Env[copilotProviderAPIKey])
+	safeStdout := a.maskAPIKey(out.Stdout, invocation.secrets...)
+	safeStderr := a.maskAPIKey(out.Stderr, invocation.secrets...)
 	res := &SessionResult{
 		Engine:     a.Name(),
 		ExitCode:   out.ExitCode,
@@ -445,7 +638,7 @@ func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions
 		res.Artifacts.GeneratedFiles = append(res.Artifacts.GeneratedFiles, file)
 	}
 
-	usage := a.collectUsage(cleanupCtx, rt, opts.ArtifactDir, invocation.usagePath, res)
+	usage := a.collectUsage(cleanupCtx, rt, opts.ArtifactDir, invocation.usagePath, invocation.secrets, res)
 	parseErr := parseCopilotEvents(safeStdout, prompt, res, sessionID)
 	if usage.parsed {
 		res.InputTokens = usage.inputTokens
@@ -474,14 +667,29 @@ func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions
 	return res, nil
 }
 
+// prepareCopilotRun validates endpoint/credential isolation and builds the
+// command. It runs before ensureNodeRuntime so configuration errors surface
+// without touching the runtime.
+func (a *CopilotAgent) prepareCopilotRun(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (*copilotInvocation, error) {
+	secrets, secretEnvNames, err := a.prepareCopilotCredentials(ctx, rt, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureNodeRuntime(ctx, rt, copilotBinary, opts); err != nil {
+		return nil, err
+	}
+	return a.prepareInvocation(ctx, rt, opts, prompt, sessionID, secrets, secretEnvNames)
+}
+
 type copilotInvocation struct {
 	command   string
 	usagePath string
 	delivery  *PromptDeliveryMetadata
 	cleanup   func()
+	secrets   []string
 }
 
-func (a *CopilotAgent) prepareInvocation(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (*copilotInvocation, error) {
+func (a *CopilotAgent) prepareInvocation(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string, secrets, secretEnvNames []string) (*copilotInvocation, error) {
 	runDir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), copilotRunArtifactPrefix+uuid.NewString())
 	createResult, err := rt.Exec(ctx, "mkdir -p -m 700 -- "+shellQuote(runDir), ExecOptions{})
 	if err != nil {
@@ -493,12 +701,12 @@ func (a *CopilotAgent) prepareInvocation(ctx context.Context, rt Runtime, opts E
 	cleanup := func() { cleanupCopilotRunDir(ctx, rt, runDir) }
 
 	usagePath := targetPathJoin(rt.Shell().GOOS, runDir, "usage.json")
-	mcpPath, err := writeCopilotMCPConfig(ctx, rt, runDir)
+	mcpPath, err := writeCopilotMCPConfig(ctx, rt, runDir, secrets)
 	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	baseCmd := a.copilotChatCommand(usagePath, mcpPath, sessionID)
+	baseCmd := a.copilotChatCommand(usagePath, mcpPath, sessionID, opts.Env, secretEnvNames)
 	cmd, delivery, err := deliverPrompt(ctx, rt, opts, prompt, promptCommandBuilder{
 		Inline: func(value string) string { return baseCmd + " -p " + shellQuote(value) },
 		StdinFile: func(path string) string {
@@ -509,10 +717,10 @@ func (a *CopilotAgent) prepareInvocation(ctx context.Context, rt Runtime, opts E
 		cleanup()
 		return nil, err
 	}
-	return &copilotInvocation{command: cmd, usagePath: usagePath, delivery: delivery, cleanup: cleanup}, nil
+	return &copilotInvocation{command: cmd, usagePath: usagePath, delivery: delivery, cleanup: cleanup, secrets: secrets}, nil
 }
 
-func writeCopilotMCPConfig(ctx context.Context, rt Runtime, runDir string) (string, error) {
+func writeCopilotMCPConfig(ctx context.Context, rt Runtime, runDir string, secrets []string) (string, error) {
 	servers := copilotMCPForRuntime(rt)
 	if len(servers) == 0 {
 		return "", nil
@@ -520,6 +728,11 @@ func writeCopilotMCPConfig(ctx context.Context, rt Runtime, runDir string) (stri
 	mcpConfig, err := copilotMCPConfigJSON(servers)
 	if err != nil {
 		return "", err
+	}
+	for _, secret := range secrets {
+		if secret != "" && strings.Contains(string(mcpConfig), secret) {
+			return "", errors.New("copilot MCP config would copy the resolved model credential; configure a separate credential for MCP servers")
+		}
 	}
 	mcpPath := targetPathJoin(rt.Shell().GOOS, runDir, "mcp.json")
 	if err := persistRuntimeArtifact(ctx, rt, mcpPath, string(mcpConfig)); err != nil {
@@ -543,15 +756,16 @@ type copilotUsage struct {
 	parseErr     error
 }
 
-func (a *CopilotAgent) collectUsage(ctx context.Context, rt Runtime, artifactDir, usagePath string, res *SessionResult) copilotUsage {
+func (a *CopilotAgent) collectUsage(ctx context.Context, rt Runtime, artifactDir, usagePath string, secrets []string, res *SessionResult) copilotUsage {
 	data, readErr := rt.ReadFile(ctx, usagePath)
 	if readErr != nil {
 		return copilotUsage{readErr: readErr}
 	}
+	safeData := a.maskAPIKey(string(data), secrets...)
 	inputTokens, outputTokens, parseErr := parseCopilotUsage(data)
 	result := copilotUsage{inputTokens: inputTokens, outputTokens: outputTokens, parsed: parseErr == nil, parseErr: parseErr}
 	if artifactDir != "" {
-		if file, writeErr := writeLocalArtifact(artifactDir, "usage.json", string(data)); writeErr == nil {
+		if file, writeErr := writeLocalArtifact(artifactDir, "usage.json", safeData); writeErr == nil {
 			res.Artifacts.GeneratedFiles = append(res.Artifacts.GeneratedFiles, file)
 		}
 	}

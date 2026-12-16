@@ -144,10 +144,30 @@ jobs:
           # Reuse persistent runner caches without remote archive transfers.
           cache: false
 
+      # The Copilot engine test needs the pinned CLI; without it the test
+      # skips and the job would stay green without exercising the engine.
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install pinned GitHub Copilot CLI
+        run: |
+          set -euo pipefail
+          npm install -g --include=optional "@github/copilot@1.0.126"
+          echo "COPILOT_BIN=$(command -v copilot)" >> "$GITHUB_ENV"
+
+      - name: Prove GitHub Copilot CLI is runnable
+        run: |
+          set -euo pipefail
+          command -v copilot
+          copilot --version
+
       - name: Run deterministic e2e suite
         run: go test -tags e2e -timeout 1200s -count=1 -v ./e2e
         env:
           SKILL_UP_E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts
+          SKILL_UP_COPILOT_E2E: "1"
 
       - name: Upload e2e workspace artifacts
         if: always() && hashFiles('e2e-artifacts/**') != ''
