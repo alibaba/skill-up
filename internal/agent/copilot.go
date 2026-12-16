@@ -460,7 +460,8 @@ func (a *CopilotAgent) copilotSecretValues(env map[string]string) []string {
 // (environment.env / runtime config) so a synonym is not left unprotected.
 func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOptions) ([]string, error) {
 	secrets := a.copilotSecretValues(opts.Env)
-	if len(secrets) == 0 {
+	candidates := a.copilotSecretEnvCandidates()
+	if len(secrets) == 0 && !a.usesCopilotProviderEnv(opts.Env) {
 		return nil, nil
 	}
 	names := make(map[string]struct{})
@@ -469,13 +470,12 @@ func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, op
 			names[name] = struct{}{}
 		}
 	}
-	candidates := a.copilotSecretEnvCandidates()
 	for _, name := range candidates {
 		if value := os.Getenv(name); value != "" && slices.Contains(secrets, value) {
 			names[name] = struct{}{}
 		}
 	}
-	runtimeNames, err := copilotRuntimeSecretEnvNames(ctx, rt, secrets)
+	runtimeNames, err := copilotRuntimeSecretEnvNames(ctx, rt, secrets, candidates)
 	if err != nil {
 		return nil, err
 	}
@@ -518,9 +518,17 @@ func (a *CopilotAgent) copilotSecretEnvCandidates() []string {
 // under an arbitrary environment.env key is covered, not only canonical names.
 // Only names are printed; comparisons use SHA-256 digests, so the secret never
 // appears in a docker exec argv or process listing.
-func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, secrets []string) ([]string, error) {
-	if rt == nil || len(secrets) == 0 {
+func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, secrets, candidateNames []string) ([]string, error) {
+	if rt == nil || (len(secrets) == 0 && len(candidateNames) == 0) {
 		return nil, nil
+	}
+	for _, name := range candidateNames {
+		if !shellEnvNamePattern.MatchString(name) {
+			return nil, fmt.Errorf(
+				"copilot: credential environment name %q cannot be scanned; it must match %s",
+				name, shellEnvNamePattern.String(),
+			)
+		}
 	}
 	digests := make([]string, 0, len(secrets))
 	for _, secret := range secrets {
@@ -539,14 +547,36 @@ else
   printf '%s\n' 'copilot credential isolation requires sha256sum, shasum -a 256, or openssl dgst -sha256 in the target shell' >&2
   exit ` + strconv.Itoa(copilotEnvScanExitNoHashTool) + `
 fi
+basis=''
+for d in`)
+	for _, digest := range digests {
+		script.WriteString(" " + shellQuote(digest))
+	}
+	script.WriteString(`; do basis="${basis:+$basis|}$d"; done
+# A credential may exist only in the runtime environment, under a known provider
+# name. Add its digest to the basis so a synonym under an arbitrary key is still
+# found. Only digests are compared here; no value is printed.
+for n in`)
+	for _, name := range candidateNames {
+		script.WriteString(" " + shellQuote(name))
+	}
+	script.WriteString(`; do
+  v=$(printenv "$n" 2>/dev/null) || continue
+  [ -n "$v" ] || continue
+  d=$(printf '%s' "$v" | h)
+  [ -n "$d" ] || continue
+  basis="${basis:+$basis|}$d"
+done
+[ -n "$basis" ] || exit 0
 env | cut -d= -f1 | sort -u | while IFS= read -r n; do
   [ -n "$n" ] || continue
   v=$(printenv "$n" 2>/dev/null) || continue
   [ -n "$v" ] || continue
-  case "$(printf '%s' "$v" | h)" in
-`)
-	script.WriteString(strings.Join(digests, "|"))
-	script.WriteString(`) printf '%s\n' "$n";; esac
+  d=$(printf '%s' "$v" | h)
+  [ -n "$d" ] || continue
+  for want in $(printf '%s' "$basis" | tr '|' ' '); do
+    if [ "$d" = "$want" ]; then printf '%s\n' "$n"; break; fi
+  done
 done
 `)
 	result, err := rt.Exec(ctx, script.String(), ExecOptions{})
@@ -567,18 +597,31 @@ done
 }
 
 func (a *CopilotAgent) checkCopilotEndpointOverride(env map[string]string) error {
-	configured := strings.TrimSpace(a.Cfg.BaseURL)
-	if configured == "" {
-		return nil
+	type source struct {
+		name  string
+		value string
 	}
-	override := strings.TrimSpace(env[copilotProviderBaseURL])
-	if override == "" || override == configured {
-		return nil
+	sources := []source{
+		{"resolved evaluation endpoint", strings.TrimSpace(a.Cfg.BaseURL)},
+		{"run environment", strings.TrimSpace(env[copilotProviderBaseURL])},
+		{"host environment", strings.TrimSpace(os.Getenv(copilotProviderBaseURL))},
 	}
-	return fmt.Errorf(
-		"copilot: environment override %s=%q conflicts with the resolved evaluation endpoint %q; remove the override so the evaluation endpoint is not silently ignored",
-		copilotProviderBaseURL, override, configured,
-	)
+	var seen []source
+	for _, src := range sources {
+		if src.value == "" {
+			continue
+		}
+		for _, prior := range seen {
+			if prior.value != src.value {
+				return fmt.Errorf(
+					"copilot: %s %s=%q conflicts with the %s %q; remove the override so the evaluation endpoint is not silently ignored",
+					src.name, copilotProviderBaseURL, src.value, prior.name, prior.value,
+				)
+			}
+		}
+		seen = append(seen, src)
+	}
+	return nil
 }
 
 func (a *CopilotAgent) checkCopilotProvidersConfig(ctx context.Context, rt Runtime, opts ExecOptions) error {

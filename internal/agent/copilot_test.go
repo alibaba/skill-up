@@ -2,11 +2,15 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -677,26 +681,149 @@ func TestCopilotFailsClosedWithoutHashTool(t *testing.T) {
 
 func TestCopilotRejectsInvalidSecretEnvNames(t *testing.T) {
 	t.Parallel()
-	const invalidName = "COPILOT_KEY;touch /tmp/pwned"
-	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
-	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
-	_, err := ag.Run(context.Background(), rt, ExecOptions{
-		Env: map[string]string{invalidName: copilotMockKey},
-	}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
-	if err == nil || !strings.Contains(err.Error(), "cannot be passed to --secret-env-vars") {
-		t.Fatalf("error = %v, want an invalid environment name rejection", err)
+	// Names come from three places: the merged opts.Env keys, host candidates,
+	// and the runtime scan. Any invalid one must abort the run as a whole.
+	for _, invalidName := range []string{"COPILOT_KEY;touch /tmp/pwned", "COPILOT_KEY,OTHER", "COPILOT KEY", "COPILOT_KEY$(id)"} {
+		t.Run(invalidName, func(t *testing.T) {
+			t.Parallel()
+			rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+			ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+			_, err := ag.Run(context.Background(), rt, ExecOptions{
+				Env: map[string]string{invalidName: copilotMockKey},
+			}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+			if err == nil || !strings.Contains(err.Error(), "cannot be passed to --secret-env-vars") {
+				t.Fatalf("error = %v, want an invalid environment name rejection", err)
+			}
+			if rt.runCommand != "" {
+				t.Fatalf("an invalid environment name must fail before invoking copilot: %s", rt.runCommand)
+			}
+			for _, command := range rt.commands {
+				if strings.Contains(command, "--secret-env-vars="+invalidName) {
+					t.Fatalf("unsafe environment name reached the flag: %s", command)
+				}
+			}
+		})
 	}
-	if !strings.Contains(err.Error(), "COPILOT_KEY") {
-		t.Fatalf("error = %v, want the offending name identified", err)
+}
+
+func TestCopilotRejectsInvalidProviderCandidateName(t *testing.T) {
+	const provider = "bad provider"
+	t.Setenv(strings.ToUpper(provider)+"_API_KEY", copilotMockKey)
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	ag := NewCopilotAgent(Config{
+		APIKey:            copilotMockKey,
+		BaseURL:           "http://127.0.0.1:18080/v1",
+		ModelName:         copilotMockModel,
+		RequestedProvider: provider,
+	})
+	_, err := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err == nil || !strings.Contains(err.Error(), "cannot be scanned") {
+		t.Fatalf("error = %v, want the provider-derived candidate name rejected before scanning", err)
 	}
 	if rt.runCommand != "" {
-		t.Fatalf("an invalid environment name must fail before invoking copilot: %s", rt.runCommand)
+		t.Fatalf("an invalid provider candidate must fail before invoking copilot: %s", rt.runCommand)
 	}
-	for _, command := range rt.commands {
-		if strings.Contains(command, invalidName) {
-			t.Fatalf("unsafe environment name reached a shell command: %s", command)
+}
+
+func TestCopilotRejectsInvalidRuntimeSecretEnvNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		secret string
+	}{
+		// A scanned name with a delimiter would split --secret-env-vars, and one
+		// with shell metacharacters would be interpreted by the shell. Whitespace
+		// is covered by the opts.Env path: a shell `env` line cannot express it.
+		{"comma", "A,B"},
+		{"semicolon", "A;B"},
+		{"substitution", "A$(id)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+			rt.scanEnv = map[string]string{tc.secret: copilotMockKey, "PATH": "/usr/bin"}
+			ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+			_, err := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+			if err == nil || !strings.Contains(err.Error(), "cannot be passed to --secret-env-vars") {
+				t.Fatalf("error = %v, want a rejection of the runtime-scan name %q", err, tc.secret)
+			}
+			if rt.runCommand != "" {
+				t.Fatalf("an invalid runtime-scan name must fail before invoking copilot: %s", rt.runCommand)
+			}
+			for _, command := range rt.commands {
+				if strings.Contains(command, "--secret-env-vars="+tc.secret) {
+					t.Fatalf("invalid name reached a --secret-env-vars flag: %s", command)
+				}
+			}
+		})
+	}
+}
+
+func TestCopilotRuntimeSecretEnvNamesIncludesNonCandidateKeys(t *testing.T) {
+	t.Parallel()
+	const synonym = "MY_CO_KEY"
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: copilotStart + "\n" +
+		`{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult})
+	// The resolved key exists only in the runtime environment, under the
+	// canonical name, so the digest basis must come from there; a synonym under
+	// an unrelated key must then be matched too.
+	rt.scanEnv = map[string]string{
+		copilotProviderAPIKey: copilotMockKey,
+		synonym:               copilotMockKey,
+		"PATH":                "/usr/bin",
+		"HOME":                "/home/test",
+	}
+	ag := NewCopilotAgent(Config{BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	res, err := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FinalMessage != "ok" {
+		t.Fatalf("result = %+v", res)
+	}
+	flag := strings.Split(copilotSecretFlag(t, rt.runCommand), ",")
+	found := map[string]bool{}
+	for _, name := range flag {
+		found[name] = true
+		if name == "PATH" || name == "HOME" {
+			t.Fatalf("unrelated runtime variable %q was added to --secret-env-vars", name)
 		}
 	}
+	for _, want := range []string{copilotProviderAPIKey, synonym} {
+		if !found[want] {
+			t.Fatalf("--secret-env-vars = %v, want %s", flag, want)
+		}
+	}
+}
+
+func TestCopilotRejectsConflictingEndpointSources(t *testing.T) {
+	events := copilotStart + "\n" + `{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult
+	const runEndpoint = "http://127.0.0.1:18080/v1"
+	const hostEndpoint = "http://127.0.0.1:19999/v1"
+	t.Run("run and host environment", func(t *testing.T) {
+		t.Setenv(copilotProviderBaseURL, hostEndpoint)
+		rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: events})
+		ag := NewCopilotAgent(Config{APIKey: copilotMockKey, ModelName: copilotMockModel})
+		_, err := ag.Run(context.Background(), rt, ExecOptions{
+			Env: map[string]string{copilotProviderBaseURL: runEndpoint},
+		}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+		if err == nil || !strings.Contains(err.Error(), "conflicts with") {
+			t.Fatalf("error = %v, want a conflict between the run and host endpoints", err)
+		}
+		if rt.runCommand != "" {
+			t.Fatalf("conflicting endpoint sources must fail before invoking copilot: %s", rt.runCommand)
+		}
+	})
+	t.Run("run environment matches host", func(t *testing.T) {
+		t.Setenv(copilotProviderBaseURL, runEndpoint)
+		rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: events})
+		ag := NewCopilotAgent(Config{APIKey: copilotMockKey, ModelName: copilotMockModel})
+		if _, err := ag.Run(context.Background(), rt, ExecOptions{
+			Env: map[string]string{copilotProviderBaseURL: runEndpoint},
+		}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}}); err != nil {
+			t.Fatalf("matching endpoint sources should run: %v", err)
+		}
+	})
 }
 
 func TestCopilotProvidersConfigProbeUsesRunEnvironment(t *testing.T) {
@@ -715,6 +842,26 @@ func TestCopilotProvidersConfigProbeUsesRunEnvironment(t *testing.T) {
 	}
 	if rt.runCommand != "" {
 		t.Fatalf("an inherited providers.json conflict must fail before invoking copilot: %s", rt.runCommand)
+	}
+}
+
+func TestCopilotProvidersConfigProbeUsesRunHome(t *testing.T) {
+	t.Parallel()
+	copilotHome := t.TempDir()
+	providers := filepath.Join(copilotHome, "providers.json")
+	if err := os.WriteFile(providers, []byte(`{"providers":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	_, err := ag.Run(context.Background(), rt, ExecOptions{
+		Env: map[string]string{"COPILOT_HOME": copilotHome},
+	}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err == nil || !strings.Contains(err.Error(), "conflicts with inherited providers config "+providers) {
+		t.Fatalf("error = %v, want a providers.json conflict resolved through COPILOT_HOME", err)
+	}
+	if rt.runCommand != "" {
+		t.Fatalf("a COPILOT_HOME providers.json conflict must fail before invoking copilot: %s", rt.runCommand)
 	}
 }
 
@@ -740,6 +887,7 @@ type copilotTestRuntime struct {
 	mergedEnv     map[string]string
 	providersPath string
 	noHashTool    bool
+	scanEnv       map[string]string
 }
 
 func newCopilotTestRuntime(t *testing.T, result runtime.ExecResult) *copilotTestRuntime {
@@ -784,11 +932,8 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 		return runtime.ExecResult{Stdout: "/fake/.local/bin:/usr/bin"}, nil
 	}
 	if command == copilotProvidersConfigProbe {
-		if path := opts.Env["COPILOT_PROVIDERS_CONFIG"]; path != "" {
-			if _, err := os.Stat(path); err == nil {
-				return runtime.ExecResult{Stdout: path}, nil
-			}
-			return runtime.ExecResult{}, nil
+		if path := r.providersConfigPath(opts); path != "" {
+			return runtime.ExecResult{Stdout: path}, nil
 		}
 		return runtime.ExecResult{Stdout: r.providersPath}, nil
 	}
@@ -799,7 +944,7 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 				Stderr:   "copilot credential isolation requires sha256sum, shasum -a 256, or openssl dgst -sha256 in the target shell\n",
 			}, nil
 		}
-		return runtime.ExecResult{}, nil
+		return runtime.ExecResult{Stdout: strings.Join(r.scanSecretEnvNames(command), "\n")}, nil
 	}
 	if strings.HasPrefix(command, "mkdir -p -m 700 -- ") || strings.HasPrefix(command, "chmod 600 ") || strings.HasPrefix(command, "rm -rf -- ") {
 		return runtime.ExecResult{}, nil
@@ -839,4 +984,59 @@ func (r *copilotTestRuntime) lastUploaded() string {
 		joined.WriteString(content)
 	}
 	return joined.String()
+}
+
+// providersConfigPath mirrors the probe script: COPILOT_PROVIDERS_CONFIG wins,
+// then COPILOT_HOME/providers.json, and an unset COPILOT_HOME falls back to
+// the host HOME that the probe and the CLI share.
+func (r *copilotTestRuntime) providersConfigPath(opts runtime.ExecOptions) string {
+	path := opts.Env["COPILOT_PROVIDERS_CONFIG"]
+	if path == "" {
+		if home := opts.Env["COPILOT_HOME"]; home != "" {
+			path = filepath.Join(home, "providers.json")
+		}
+	}
+	if path == "" {
+		return ""
+	}
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	return path
+}
+
+// scanSecretEnvNames emulates the scan script: it derives the digest basis from
+// the resolved secrets plus the candidate names present in the fake runtime
+// environment, then prints only the names whose value matches.
+func (r *copilotTestRuntime) scanSecretEnvNames(command string) []string {
+	basis := make(map[string]struct{})
+	for _, match := range regexp.MustCompile(`for d in (.+?) *; do`).FindAllStringSubmatch(command, -1) {
+		for field := range strings.FieldsSeq(match[1]) {
+			basis[strings.Trim(field, "'")] = struct{}{}
+		}
+	}
+	candidates := make(map[string]struct{})
+	for _, match := range regexp.MustCompile(`for n in (.+?) *; do`).FindAllStringSubmatch(command, -1) {
+		for field := range strings.FieldsSeq(match[1]) {
+			candidates[strings.Trim(field, "'")] = struct{}{}
+		}
+	}
+	for name := range candidates {
+		if value := r.scanEnv[name]; value != "" {
+			digest := sha256.Sum256([]byte(value))
+			basis[hex.EncodeToString(digest[:])] = struct{}{}
+		}
+	}
+	var names []string
+	for name, value := range r.scanEnv {
+		if value == "" {
+			continue
+		}
+		digest := sha256.Sum256([]byte(value))
+		if _, ok := basis[hex.EncodeToString(digest[:])]; ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
