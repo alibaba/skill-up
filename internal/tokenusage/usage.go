@@ -20,7 +20,11 @@ const (
 // Counts holds reported token counters. A nil field means the producer did not
 // report that counter; a non-nil zero is an explicit zero. Partial marks an
 // additive aggregate where at least one contributing attempt did not report a
-// counter; known counters then contain only the reported portion.
+// counter; known counters then contain only the reported portion. Aggregate
+// marks counters merged from multiple contributions: their total is derived at
+// each contribution boundary, so a missing TotalTokens on an Aggregate row
+// stays unknown and is never re-derived from the merged input/output. Older
+// JSON without aggregate decodes as a non-aggregate contribution.
 type Counts struct {
 	InputTokens      *int `json:"input_tokens,omitempty"`
 	OutputTokens     *int `json:"output_tokens,omitempty"`
@@ -28,8 +32,7 @@ type Counts struct {
 	CacheWriteTokens *int `json:"cache_write_input_tokens,omitempty"`
 	TotalTokens      *int `json:"total_tokens,omitempty"`
 	Partial          bool `json:"partial,omitempty"`
-
-	aggregate bool
+	Aggregate        bool `json:"aggregate,omitempty"`
 }
 
 // Entry attributes one role's usage to the configuration and model it ran under.
@@ -99,7 +102,7 @@ func (c Counts) EffectiveTotal() *int {
 	if c.TotalTokens != nil {
 		return c.TotalTokens
 	}
-	if c.aggregate {
+	if c.Aggregate {
 		return nil
 	}
 	if c.InputTokens != nil && c.OutputTokens != nil {
@@ -125,7 +128,7 @@ func Sum(a, b *Counts) *Counts {
 	}
 	sum := &Counts{
 		Partial:   a.Partial || b.Partial,
-		aggregate: true,
+		Aggregate: true,
 	}
 	sum.InputTokens = sumPtr(a.InputTokens, b.InputTokens, &sum.Partial)
 	sum.OutputTokens = sumPtr(a.OutputTokens, b.OutputTokens, &sum.Partial)
@@ -152,6 +155,7 @@ func Max(a, b *Counts) *Counts {
 	}
 	maxed := &Counts{
 		Partial:          a.Partial || b.Partial,
+		Aggregate:        a.Aggregate || b.Aggregate,
 		InputTokens:      maxPtr(a.InputTokens, b.InputTokens),
 		OutputTokens:     maxPtr(a.OutputTokens, b.OutputTokens),
 		CacheReadTokens:  maxPtr(a.CacheReadTokens, b.CacheReadTokens),

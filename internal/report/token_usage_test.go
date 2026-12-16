@@ -93,6 +93,105 @@ func TestJSONReporterPreservesPerRoleTokenUsage(t *testing.T) {
 	assertJSONJudgeUsage(t, raw.TokenUsage.Judges)
 }
 
+func TestResultJSONRoundTripKeepsUnknownAggregateTotalAndKnownZeroTotalDistinct(t *testing.T) {
+	t.Parallel()
+
+	rawJSON := writeAggregateResultJSON(t, "result.json")
+	assertAggregateResultJSONShape(t, rawJSON)
+	assertAggregateResultJSONReload(t, rawJSON)
+}
+
+func writeAggregateResultJSON(t *testing.T, name string) []byte {
+	t.Helper()
+
+	input := Input{
+		SkillName: "aggregate-total",
+		TokenUsage: &tokenusage.Report{
+			EvaluatedAgent: []tokenusage.Entry{
+				{
+					Role:          tokenusage.RoleEvaluatedAgent,
+					Configuration: "with_skill",
+					Counts: tokenusage.Counts{
+						InputTokens:  tokenusage.Ptr(100),
+						OutputTokens: tokenusage.Ptr(20),
+						Partial:      true,
+						Aggregate:    true,
+					},
+				},
+				{
+					Role:          tokenusage.RoleEvaluatedAgent,
+					Configuration: "without_skill",
+					Counts: tokenusage.Counts{
+						InputTokens:  tokenusage.Ptr(0),
+						OutputTokens: tokenusage.Ptr(0),
+						TotalTokens:  tokenusage.Ptr(0),
+					},
+				},
+			},
+		},
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if err := (&JSONReporter{OutputPath: path}).Write(context.Background(), input); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func assertAggregateResultJSONShape(t *testing.T, rawJSON []byte) {
+	t.Helper()
+
+	var raw struct {
+		TokenUsage struct {
+			EvaluatedAgent []map[string]any `json:"evaluated_agent"`
+		} `json:"token_usage"`
+	}
+	if err := json.Unmarshal(rawJSON, &raw); err != nil {
+		t.Fatalf("invalid result.json: %v", err)
+	}
+	unknownRow, zeroRow := raw.TokenUsage.EvaluatedAgent[0], raw.TokenUsage.EvaluatedAgent[1]
+	aggregate, _ := unknownRow["aggregate"].(bool)
+	partial, _ := unknownRow["partial"].(bool)
+	if !aggregate || !partial {
+		t.Fatalf("unknown aggregate flags missing from result.json: %#v", unknownRow)
+	}
+	if _, ok := unknownRow["total_tokens"]; ok {
+		t.Fatalf("unknown aggregate total must stay absent: %#v", unknownRow)
+	}
+	if zeroRow["total_tokens"] != float64(0) {
+		t.Fatalf("explicit zero total must be serialized: %#v", zeroRow)
+	}
+	if _, ok := zeroRow["aggregate"]; ok {
+		t.Fatalf("non-aggregate contribution must not claim aggregate: %#v", zeroRow)
+	}
+}
+
+func assertAggregateResultJSONReload(t *testing.T, rawJSON []byte) {
+	t.Helper()
+
+	var reloaded Input
+	if err := json.Unmarshal(rawJSON, &reloaded); err != nil {
+		t.Fatalf("reload result.json: %v", err)
+	}
+	unknownCounts := reloaded.TokenUsage.EvaluatedAgent[0].Counts
+	if !unknownCounts.Aggregate || !unknownCounts.Partial || unknownCounts.TotalTokens != nil {
+		t.Fatalf("reloaded aggregate counts = %#v", unknownCounts)
+	}
+	if total := unknownCounts.EffectiveTotal(); total != nil {
+		t.Fatalf("reloaded aggregate effective total = %d, want nil", *total)
+	}
+	if resolved := resolveTokenUsageTotals(reloaded.TokenUsage); resolved.EvaluatedAgent[0].TotalTokens != nil {
+		t.Fatalf("report resolution re-derived aggregate total: %#v", resolved.EvaluatedAgent[0])
+	}
+	zeroCounts := reloaded.TokenUsage.EvaluatedAgent[1].Counts
+	if zeroCounts.EffectiveTotal() == nil || *zeroCounts.EffectiveTotal() != 0 {
+		t.Fatalf("reloaded explicit zero total = %v, want 0", zeroCounts.EffectiveTotal())
+	}
+}
+
 func writeTokenUsageJSON(t *testing.T) []byte {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "result.json")

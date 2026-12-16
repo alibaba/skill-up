@@ -963,6 +963,7 @@ func usageDelta(current, base *tokenusage.Counts) *tokenusage.Counts {
 		CacheWriteTokens: deltaPtr(current.CacheWriteTokens, baseCacheWrite),
 		TotalTokens:      deltaPtr(current.TotalTokens, baseTotal),
 		Partial:          current.Partial || (base != nil && base.Partial),
+		Aggregate:        current.Aggregate || (base != nil && base.Aggregate),
 	}
 	if !delta.Known() {
 		return nil

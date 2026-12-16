@@ -43,6 +43,146 @@ func TestCountsJSONPreservesUnknownVersusZero(t *testing.T) {
 	}
 }
 
+func TestCountsJSONRoundTripPreservesAggregateAndPartialSemantics(t *testing.T) {
+	t.Parallel()
+
+	assertAggregateUnknownTotalRoundTrip(t)
+	assertExplicitZeroTotalRoundTrip(t)
+	assertCompleteAggregateAndPartialContributionDistinct(t)
+	assertLegacyJSONStaysDerivable(t)
+}
+
+func assertAggregateUnknownTotalRoundTrip(t *testing.T) {
+	t.Helper()
+
+	data, err := json.Marshal(Sum(&Counts{InputTokens: Ptr(100)}, &Counts{OutputTokens: Ptr(20)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, `"input_tokens":100`) || !strings.Contains(text, `"output_tokens":20`) ||
+		!strings.Contains(text, `"partial":true`) || !strings.Contains(text, `"aggregate":true`) ||
+		strings.Contains(text, `"total_tokens"`) {
+		t.Fatalf("aggregate JSON = %s", text)
+	}
+	var decoded Counts
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.Aggregate || !decoded.Partial || decoded.TotalTokens != nil {
+		t.Fatalf("decoded aggregate = %#v", decoded)
+	}
+	if total := decoded.EffectiveTotal(); total != nil {
+		t.Fatalf("round-tripped aggregate effective total = %d, want unknown", *total)
+	}
+}
+
+func assertExplicitZeroTotalRoundTrip(t *testing.T) {
+	t.Helper()
+
+	data, err := json.Marshal(Counts{InputTokens: Ptr(0), OutputTokens: Ptr(0), TotalTokens: Ptr(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"total_tokens":0`) || strings.Contains(string(data), `"aggregate"`) {
+		t.Fatalf("explicit zero total JSON = %s", data)
+	}
+	var decoded Counts
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.TotalTokens == nil || *decoded.TotalTokens != 0 || decoded.EffectiveTotal() == nil || *decoded.EffectiveTotal() != 0 {
+		t.Fatalf("explicit zero total did not survive round trip: %#v", decoded)
+	}
+}
+
+func assertCompleteAggregateAndPartialContributionDistinct(t *testing.T) {
+	t.Helper()
+
+	assertCompleteAggregateStaysUnknown(t)
+	assertPartialContributionStaysDerivable(t)
+}
+
+func assertCompleteAggregateStaysUnknown(t *testing.T) {
+	t.Helper()
+
+	complete := Counts{InputTokens: Ptr(100), OutputTokens: Ptr(20), Aggregate: true}
+	data, err := json.Marshal(complete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"aggregate":true`) ||
+		strings.Contains(string(data), `"partial"`) ||
+		strings.Contains(string(data), `"total_tokens"`) {
+		t.Fatalf("complete aggregate JSON = %s", data)
+	}
+	var decoded Counts
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.Aggregate || decoded.Partial || decoded.TotalTokens != nil || decoded.EffectiveTotal() != nil {
+		t.Fatalf("complete aggregate round trip = %#v", decoded)
+	}
+	if complete.EffectiveTotal() != nil {
+		t.Fatal("in-memory complete aggregate must not derive a total")
+	}
+}
+
+func assertPartialContributionStaysDerivable(t *testing.T) {
+	t.Helper()
+
+	partial := Counts{InputTokens: Ptr(100), OutputTokens: Ptr(20), Partial: true}
+	data, err := json.Marshal(partial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"partial":true`) || strings.Contains(string(data), `"aggregate"`) {
+		t.Fatalf("partial contribution must not serialize as aggregate: %s", data)
+	}
+	if total := partial.EffectiveTotal(); total == nil || *total != 120 {
+		t.Fatalf("partial contribution total = %v, want derived 120", total)
+	}
+}
+
+func assertLegacyJSONStaysDerivable(t *testing.T) {
+	t.Helper()
+
+	var legacy Counts
+	if err := json.Unmarshal([]byte(`{"input_tokens":100,"output_tokens":20}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Aggregate || legacy.Partial {
+		t.Fatalf("legacy JSON without new fields decoded with aggregate/partial set: %#v", legacy)
+	}
+	if total := legacy.EffectiveTotal(); total == nil || *total != 120 {
+		t.Fatalf("legacy result.json behavior changed: effective total = %v, want derived 120", total)
+	}
+}
+
+func TestMaxKeepsCumulativeSnapshotsDerivableUnlessAnInputIsAggregate(t *testing.T) {
+	t.Parallel()
+
+	snapshots := Max(
+		&Counts{InputTokens: Ptr(10), OutputTokens: Ptr(2)},
+		&Counts{InputTokens: Ptr(20), OutputTokens: Ptr(5)},
+	)
+	if snapshots.Aggregate || snapshots.EffectiveTotal() == nil || *snapshots.EffectiveTotal() != 25 {
+		t.Fatalf("max of cumulative snapshots = %#v, want derivable total 25", snapshots)
+	}
+
+	aggregate := &Counts{InputTokens: Ptr(100), OutputTokens: Ptr(20), Aggregate: true}
+	fromAggregate := Max(aggregate, &Counts{InputTokens: Ptr(150), OutputTokens: Ptr(30)})
+	if !fromAggregate.Aggregate || fromAggregate.EffectiveTotal() != nil {
+		t.Fatalf("max with aggregate input = %#v, want aggregate with unknown total", fromAggregate)
+	}
+
+	knownTotalAggregate := &Counts{InputTokens: Ptr(100), OutputTokens: Ptr(20), TotalTokens: Ptr(120), Aggregate: true}
+	withKnownTotal := Max(knownTotalAggregate, &Counts{InputTokens: Ptr(150), OutputTokens: Ptr(30), TotalTokens: Ptr(180)})
+	if total := withKnownTotal.EffectiveTotal(); total == nil || *total != 180 {
+		t.Fatalf("max with explicit totals = %#v, want total 180", withKnownTotal)
+	}
+}
+
 func TestMergeReportsSumsMatchingEntriesAndKeepsIdentitiesSeparate(t *testing.T) {
 	t.Parallel()
 
@@ -215,7 +355,7 @@ func TestSumTotalIsOrderIndependentAcrossContributions(t *testing.T) {
 	totalOnly := &Counts{TotalTokens: Ptr(75)}
 
 	partialPair := Sum(inputOnly, outputOnly)
-	assertCountsShape(t, partialPair, 100, 20, -1, true)
+	assertPartialCountsShape(t, partialPair, 100, 20, -1)
 	if total := partialPair.EffectiveTotal(); total != nil {
 		t.Fatalf("aggregate effective total = %d, want unknown", *total)
 	}
@@ -225,18 +365,18 @@ func TestSumTotalIsOrderIndependentAcrossContributions(t *testing.T) {
 		{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0},
 	} {
 		a, b, c := contributions[order[0]], contributions[order[1]], contributions[order[2]]
-		assertCountsShape(t, Sum(Sum(a, b), c), 100, 20, 75, true)
-		assertCountsShape(t, Sum(a, Sum(b, c)), 100, 20, 75, true)
+		assertPartialCountsShape(t, Sum(Sum(a, b), c), 100, 20, 75)
+		assertPartialCountsShape(t, Sum(a, Sum(b, c)), 100, 20, 75)
 	}
 }
 
-func assertCountsShape(t *testing.T, got *Counts, wantInput, wantOutput, wantTotal int, wantPartial bool) {
+func assertPartialCountsShape(t *testing.T, got *Counts, wantInput, wantOutput, wantTotal int) {
 	t.Helper()
 	if got == nil {
 		t.Fatal("sum = nil")
 	}
-	if got.InputTotal() != wantInput || got.OutputTotal() != wantOutput || got.Partial != wantPartial {
-		t.Fatalf("sum = %#v, want input %d output %d partial %t", got, wantInput, wantOutput, wantPartial)
+	if got.InputTotal() != wantInput || got.OutputTotal() != wantOutput || !got.Partial {
+		t.Fatalf("sum = %#v, want input %d output %d partial", got, wantInput, wantOutput)
 	}
 	if wantTotal < 0 {
 		if got.TotalTokens != nil {

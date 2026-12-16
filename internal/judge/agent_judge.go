@@ -421,6 +421,7 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 			usage.Partial = true
 			aggregate.Usage = usage
 		}
+		aggregate.UsageByModel = markUsageByModelPartial(first.UsageByModel)
 		return &aggregate
 	}
 
@@ -430,6 +431,7 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 		aggregate.InputTokens = max(first.InputTokens, second.InputTokens)
 		aggregate.OutputTokens = max(first.OutputTokens, second.OutputTokens)
 		aggregate.Usage = tokenusage.Max(first.ReportedUsage(), second.ReportedUsage())
+		aggregate.UsageByModel = maxUsageByModel(first.UsageByModel, second.UsageByModel)
 		aggregate.Turns = max(first.Turns, second.Turns)
 	} else {
 		aggregate.InputTokens = first.InputTokens + second.InputTokens
@@ -442,6 +444,7 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 			secondUsage = &tokenusage.Counts{}
 		}
 		aggregate.Usage = tokenusage.Sum(firstUsage, secondUsage)
+		aggregate.UsageByModel = sumUsageByModel(first.UsageByModel, second.UsageByModel)
 		aggregate.Turns = first.Turns + second.Turns
 	}
 	if aggregate.Model == "" {
@@ -464,6 +467,56 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 		aggregate.PromptDelivery = first.PromptDelivery
 	}
 	return &aggregate
+}
+
+func markUsageByModelPartial(entries []tokenusage.ModelUsage) []tokenusage.ModelUsage {
+	if len(entries) == 0 {
+		return entries
+	}
+	marked := make([]tokenusage.ModelUsage, len(entries))
+	for i, entry := range entries {
+		counts := *entry.Clone()
+		counts.Partial = true
+		marked[i] = tokenusage.ModelUsage{Counts: counts, Model: entry.Model}
+	}
+	return marked
+}
+
+func sumUsageByModel(first, second []tokenusage.ModelUsage) []tokenusage.ModelUsage {
+	if len(first) == 0 && len(second) == 0 {
+		return nil
+	}
+	return mergeUsageByModel(first, second, tokenusage.Sum)
+}
+
+func maxUsageByModel(first, second []tokenusage.ModelUsage) []tokenusage.ModelUsage {
+	if len(first) == 0 && len(second) == 0 {
+		return nil
+	}
+	return mergeUsageByModel(first, second, tokenusage.Max)
+}
+
+func mergeUsageByModel(
+	first, second []tokenusage.ModelUsage,
+	combine func(a, b *tokenusage.Counts) *tokenusage.Counts,
+) []tokenusage.ModelUsage {
+	merged := make([]tokenusage.ModelUsage, 0, len(first)+len(second))
+	index := make(map[string]int, len(first)+len(second))
+	for _, entry := range first {
+		index[entry.Model] = len(merged)
+		merged = append(merged, tokenusage.ModelUsage{Counts: *entry.Clone(), Model: entry.Model})
+	}
+	for _, entry := range second {
+		if i, ok := index[entry.Model]; ok {
+			if counts := combine(&merged[i].Counts, &entry.Counts); counts != nil {
+				merged[i].Counts = *counts
+			}
+			continue
+		}
+		index[entry.Model] = len(merged)
+		merged = append(merged, tokenusage.ModelUsage{Counts: *entry.Clone(), Model: entry.Model})
+	}
+	return merged
 }
 
 func judgeSessionMetricsAreCumulative(first, second *agent.SessionResult) bool {
