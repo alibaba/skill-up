@@ -840,7 +840,14 @@ func discoverAutoEvalRootFromSkillTree() (string, error) {
 
 func resolveEvalPath(ctx context.Context, args []string) (string, error) {
 	if len(args) > 0 {
-		return args[0], nil
+		if !isDirectory(args[0]) {
+			return args[0], nil
+		}
+		evalPath := filepath.Join(args[0], "evals", "eval.yaml")
+		if !isRegularFile(evalPath) {
+			return "", fmt.Errorf("eval.yaml not found at %s", args[0])
+		}
+		return evalPath, nil
 	}
 
 	p, err := discoverEvalYAMLFromSkillTree()
