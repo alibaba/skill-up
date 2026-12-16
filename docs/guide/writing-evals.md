@@ -894,7 +894,8 @@ Fields:
 - `on_fail`: what happens when the condition fails:
   - `fail` (default): mark the case as FAIL immediately.
   - `skip_remaining`: skip all subsequent turns; the case result depends on
-    what the judge sees.
+    what the judge sees. The final response the judge receives is the reply of
+    the turn that failed the condition, not an earlier turn's.
 
 ### `capture` — template variables
 

@@ -758,7 +758,7 @@ input:
 - `must_not_contain`：所列字符串均不能出现。
 - `on_fail`：条件失败时的行为：
   - `fail`（默认）：立即将用例标记为 FAIL。
-  - `skip_remaining`：跳过后续所有轮次；最终结果取决于 judge 评判。
+  - `skip_remaining`：跳过后续所有轮次；最终结果取决于 judge 评判。judge 收到的最终回复是条件失败那一轮的回复，而不是更早轮次的回复。
 
 ### `capture` — 模板变量
 
