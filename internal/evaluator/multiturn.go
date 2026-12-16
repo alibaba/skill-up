@@ -957,8 +957,11 @@ func buildAggregateResult(state *multiTurnState, lastResult *agent.SessionResult
 	if state.artifacts != nil {
 		agg.Artifacts = state.artifacts
 	}
-	// FinalMessage is the response from the last completed turn.
-	if msg, _ := lastCompletedResponse(state.turnResults); msg != "" {
+	// FinalMessage is the response from the last turn the agent answered. A
+	// turn that failed its post_condition counts: its reply is what the
+	// aggregate transcript ends with, so engines with and without a
+	// transcript are graded on the same text.
+	if msg := lastAnsweredResponse(state.turnResults); msg != "" {
 		agg.FinalMessage = msg
 	}
 	return &agg
@@ -975,15 +978,15 @@ func countCompletedTurns(results []TurnResult) int {
 	return n
 }
 
-// lastCompletedResponse returns the Response from the last TurnCompleted result
-// and whether any turn completed; a completed turn may have an empty response.
-func lastCompletedResponse(results []TurnResult) (string, bool) {
+// lastAnsweredResponse returns the Response from the last turn that reached an
+// agent response: a completed turn, or one that failed its post_condition.
+func lastAnsweredResponse(results []TurnResult) string {
 	for i := len(results) - 1; i >= 0; i-- {
-		if results[i].Status == TurnCompleted {
-			return results[i].Response, true
+		if results[i].Status == TurnCompleted || results[i].Status == TurnFailed {
+			return results[i].Response
 		}
 	}
-	return "", false
+	return ""
 }
 
 // multiTurnStatus determines the overall case status from turn results.
@@ -1114,14 +1117,6 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 
 	// All turns completed (or completed + skipped with on_fail=skip_remaining
 	// that still produced judgeable data) — proceed to judge evaluation.
-	// A last turn that did not complete means skip_remaining stopped the run.
-	// The aggregate transcript then ends with the failed turn's reply, so grade
-	// the last completed turn's response instead.
-	if turnResults[len(turnResults)-1].Status != TurnCompleted {
-		if msg, ok := lastCompletedResponse(turnResults); ok {
-			result.FinalMessage = msg
-		}
-	}
 	turnsTotal := len(turnResults)
 	return e.evaluateCaseSession(ctx, rt, caseCfg, configName, judgeCfg, turnsTotal, runAgent, aggregateSession, result)
 }

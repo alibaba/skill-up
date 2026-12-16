@@ -1164,14 +1164,15 @@ func TestExecuteMultiTurn_PostConditionJudgePolicy(t *testing.T) {
 
 	tests := []postConditionPolicyCase{
 		{"skip_first", 3, 1, "skip_remaining", "response to turn 1", judge.StatusPass, true, "response to turn 1"},
-		{"skip_middle", 3, 2, "skip_remaining", "response to turn 1", judge.StatusPass, true, "response to turn 1"},
-		{"skip_last", 2, 2, "skip_remaining", "response to turn 1", judge.StatusPass, true, "response to turn 1"},
-		{"skip_third", 3, 3, "skip_remaining", "response to turn 2", judge.StatusPass, true, "response to turn 2"},
+		{"skip_middle", 3, 2, "skip_remaining", "response to turn 2", judge.StatusPass, true, "response to turn 2"},
+		{"skip_middle_earlier_reply", 3, 2, "skip_remaining", "response to turn 1", judge.StatusFail, true, "response to turn 2"},
+		{"skip_last", 2, 2, "skip_remaining", "response to turn 2", judge.StatusPass, true, "response to turn 2"},
+		{"skip_third", 3, 3, "skip_remaining", "response to turn 3", judge.StatusPass, true, "response to turn 3"},
 		{"skip_only_turn", 1, 1, "skip_remaining", "response to turn 1", judge.StatusPass, true, "response to turn 1"},
-		{"skip_last_judge_fails", 2, 2, "skip_remaining", "missing output", judge.StatusFail, true, "response to turn 1"},
-		{"fail_first", 3, 1, "fail", "response", judge.StatusFail, false, ""},
-		{"fail_last", 2, 2, "fail", "response", judge.StatusFail, false, ""},
-		{"default_last", 2, 2, "", "response", judge.StatusFail, false, ""},
+		{"skip_last_judge_fails", 2, 2, "skip_remaining", "missing output", judge.StatusFail, true, "response to turn 2"},
+		{"fail_first", 3, 1, "fail", "response", judge.StatusFail, false, "response to turn 1"},
+		{"fail_last", 2, 2, "fail", "response", judge.StatusFail, false, "response to turn 2"},
+		{"default_last", 2, 2, "", "response", judge.StatusFail, false, "response to turn 2"},
 	}
 	engines := []struct {
 		name    string
@@ -1190,51 +1191,6 @@ func TestExecuteMultiTurn_PostConditionJudgePolicy(t *testing.T) {
 				})
 			}
 		}
-	}
-}
-
-// A completed turn may answer with nothing. That empty answer is still the last
-// completed response, so the failed turn's reply must not replace it.
-func TestExecuteMultiTurn_SkipRemainingKeepsEmptyCompletedResponse(t *testing.T) {
-	t.Parallel()
-
-	ag := &mockResumerAgent{mockAgent: mockAgent{name: "test-resumer"}}
-	ag.runTurnFunc = func(_ context.Context, _ runtime.Runtime, _ agent.ExecOptions, msg transcript.Message, _ string) (*agent.SessionResult, error) {
-		reply := ""
-		if msg.Turn == 2 {
-			reply = "approved"
-		}
-		return &agent.SessionResult{
-			FinalMessage: reply,
-			SessionID:    "test-session-123",
-			Turns:        1,
-			Transcript:   transcript.Transcript{msg, {Role: transcript.RoleAssistant, Content: reply, Turn: msg.Turn}},
-		}, nil
-	}
-	caseCfg := &config.CaseConfig{ID: "empty-completed", Input: config.Input{Turns: []config.Turn{
-		{Role: "user", Content: "turn 1"},
-		{Role: "user", Content: "turn 2", PostCondition: &config.PostCondition{
-			MustContainAll: []string{"missing gate keyword"}, OnFail: "skip_remaining",
-		}},
-	}}}
-	evalCfg := &config.EvalConfig{Judge: config.JudgeConfig{Type: "rule_based", Failure: []config.Rule{
-		{OutputContains: &config.OutputContainsRule{All: []string{"approved"}}},
-	}}}
-	e := newTestEvaluator(EvalOptions{Agent: ag, EvalCfg: evalCfg})
-
-	result := e.executeCase(context.Background(), caseCfg, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, ag)
-
-	if result.Error != nil || result.Status != judge.StatusPass {
-		t.Fatalf("status=%s error=%v, want PASS", result.Status, result.Error)
-	}
-	if len(result.TurnResults) != 2 {
-		t.Fatalf("turn results=%d, want 2", len(result.TurnResults))
-	}
-	if result.TurnResults[0].Status != TurnCompleted || result.TurnResults[1].Status != TurnFailed {
-		t.Fatalf("turn statuses=%s,%s, want completed,failed", result.TurnResults[0].Status, result.TurnResults[1].Status)
-	}
-	if result.FinalMessage != "" {
-		t.Fatalf("final message=%q, want the completed turn's empty response", result.FinalMessage)
 	}
 }
 
@@ -1288,12 +1244,12 @@ func runPostConditionPolicyCase(t *testing.T, tt postConditionPolicyCase, judgeC
 		}
 		assertPostConditionJudgeOutcomes(t, result.JudgeResults, wantOutcome)
 	}
+	if result.FinalMessage != tt.wantFinal {
+		t.Fatalf("final message=%q, want %q", result.FinalMessage, tt.wantFinal)
+	}
 	wantTurns := tt.gateTurn
 	if tt.onFail == "skip_remaining" {
 		wantTurns = tt.turnCount
-		if result.FinalMessage != tt.wantFinal {
-			t.Fatalf("final message=%q, want %q", result.FinalMessage, tt.wantFinal)
-		}
 	}
 	if len(result.TurnResults) != wantTurns {
 		t.Fatalf("turn results=%d, want %d", len(result.TurnResults), wantTurns)
