@@ -354,6 +354,11 @@ secret。runner 镜像是 public 的,无需额外 registry 鉴权。
 `parallelism`。action 预先把 skill-up 和三个引擎 CLI 烤进 runner 镜像,跑一次
 就是「拉镜像、评测」。完整入参/产出见 [`action.yml`](action.yml)。
 
+> `action.yml` 里 pin 的 runner 镜像 digest 早于 `copilot` 引擎,尚未安装
+> GitHub Copilot CLI;选 `engine: copilot` 会在 action 的 preflight 阶段明确
+> 报错。重建后的镜像需要由仓库方发布;在此之前请在 workflow 里用 `container:`
+> 覆盖镜像,或改用其他引擎。
+
 ### 版本引用
 
 `uses:` 可以指向任何**包含 `action.yml`** 的 git ref。生产建议 pin 一个**含本

@@ -163,6 +163,24 @@ jobs:
           command -v copilot
           copilot --version
 
+      # A skipped test is still a green job, which would hide a missing or
+      # unrunnable CLI. Run the Copilot engine test on its own and fail when it
+      # reports SKIP or runs zero tests.
+      - name: Prove the Copilot e2e actually runs
+        run: |
+          set -euo pipefail
+          go test -tags e2e -count=1 -v -timeout 600s -run '^TestCopilotMockEndpoint$' ./e2e | tee copilot-e2e.log
+          if grep -q -- '--- SKIP' copilot-e2e.log; then
+            echo "::error::TestCopilotMockEndpoint skipped; the pinned Copilot CLI is not usable"
+            exit 1
+          fi
+          if ! grep -q -- '--- PASS: TestCopilotMockEndpoint' copilot-e2e.log; then
+            echo "::error::TestCopilotMockEndpoint did not run"
+            exit 1
+          fi
+        env:
+          SKILL_UP_COPILOT_E2E: "1"
+
       - name: Run deterministic e2e suite
         run: go test -tags e2e -timeout 1200s -count=1 -v ./e2e
         env:

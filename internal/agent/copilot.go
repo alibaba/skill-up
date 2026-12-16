@@ -34,6 +34,7 @@ const (
 	copilotPackage           = "@github/copilot"
 	copilotBinary            = "copilot"
 	copilotDefaultVersion    = "1.0.126"
+	copilotVersionCmd        = "copilot --version"
 	copilotRunArtifactPrefix = ".skill-up-copilot-"
 	copilotProviderBaseURL   = "COPILOT_PROVIDER_BASE_URL"
 	copilotProviderType      = "COPILOT_PROVIDER_TYPE"
@@ -52,10 +53,23 @@ const (
 	// argument at MAX_ARG_STRLEN = 32 pages = 128 KiB on a 4 KiB-page kernel;
 	// 120 KiB leaves headroom for the shell's quoting around it and fails with
 	// a clear error instead of an E2BIG from exec.
+	//
+	// `copilot --help` (1.0.126) offers no way to keep the prompt out of argv:
+	// there is no --prompt-file, and "piped stdin is context" rather than the
+	// prompt, so -p is the only prompt entry point. deliverPrompt's file mode
+	// only swaps shell quoting for `-p "$(cat <file>)"`, which still expands
+	// into one argv element, so the limit is enforced for both delivery modes.
 	copilotMaxPromptBytes = 120 * 1024
 )
 
 const copilotExecPathProbeCmd = `printf '%s' "$HOME/.local/bin:$HOME/.nvm/current/bin:$PATH"`
+
+// copilotMissingCLIHint explains the most common cause of a missing `copilot`:
+// the GitHub Action pins a runner image that predates the built-in Copilot
+// engine. The repo has to rebuild and republish that image; this PR only makes
+// the failure explicit and early instead of a late runtime crash.
+const copilotMissingCLIHint = "the pinned runner image may not include the Copilot CLI; " +
+	"rebuild it from action/Dockerfile or install @github/copilot"
 
 const copilotProvidersConfigProbe = `providers="${COPILOT_PROVIDERS_CONFIG:-}"
 if [ -z "$providers" ]; then
@@ -93,10 +107,10 @@ func NewCopilotAgent(cfg Config) *CopilotAgent {
 		cfg.Name = agentkind.Copilot
 	}
 	if cfg.CheckCmd == "" {
-		cfg.CheckCmd = "command -v copilot"
+		cfg.CheckCmd = "command -v " + copilotBinary
 	}
 	if cfg.VersionCmd == "" {
-		cfg.VersionCmd = "copilot --version"
+		cfg.VersionCmd = copilotVersionCmd
 	}
 	if cfg.SkillPath == "" {
 		cfg.SkillPath = ".github/skills"
@@ -157,14 +171,17 @@ func defaultCopilotInstallCmdForVersion(version string) string {
 func (a *CopilotAgent) InspectRuntime(ctx context.Context, rt Runtime) (RuntimeObservation, error) {
 	versionCmd := a.Cfg.VersionCmd
 	if versionCmd == "" {
-		versionCmd = "copilot --version"
+		versionCmd = copilotVersionCmd
 	}
 	result, err := rt.Exec(ctx, versionCmd, a.mergeExecOptionsEnv(ctx, ExecOptions{}, nil, nil))
 	if err != nil {
-		return RuntimeObservation{}, fmt.Errorf("version check failed: %w", err)
+		return RuntimeObservation{}, fmt.Errorf("version check failed: %w; %s", err, copilotMissingCLIHint)
 	}
 	if result.ExitCode != 0 {
-		return RuntimeObservation{}, fmt.Errorf("version check failed for %s (exit %d): %s", a.Name(), result.ExitCode, result.Stderr)
+		return RuntimeObservation{}, fmt.Errorf(
+			"version check failed for %s (exit %d): %s; %s",
+			a.Name(), result.ExitCode, result.Stderr, copilotMissingCLIHint,
+		)
 	}
 	output := result.Stdout + "\n" + result.Stderr
 	detected := ""
@@ -728,13 +745,17 @@ func (a *CopilotAgent) checkCopilotProvidersConfig(ctx context.Context, rt Runti
 }
 
 // checkCopilotPromptSize rejects prompts that cannot be passed as one argv
-// element, before any runtime work starts.
+// element, before any runtime work starts. It applies to inline and file
+// delivery alike, and to new and resumed sessions, because -p is the only
+// prompt entry point in Copilot CLI 1.0.126.
 func checkCopilotPromptSize(prompt string) error {
 	if len(prompt) <= copilotMaxPromptBytes {
 		return nil
 	}
 	return fmt.Errorf(
-		"copilot prompt is %d bytes; the maximum is %d bytes because the prompt is passed as one argv element",
+		"copilot prompt is %d bytes, exceeding the Copilot CLI arity-safe limit of %d bytes; "+
+			"the prompt is passed as one argv element (-p) and file delivery still expands it into argv, "+
+			"so split the eval into smaller cases",
 		len(prompt), copilotMaxPromptBytes,
 	)
 }
@@ -832,7 +853,7 @@ func (a *CopilotAgent) prepareCopilotRun(ctx context.Context, rt Runtime, opts E
 		return nil, err
 	}
 	if err := ensureNodeRuntime(ctx, rt, copilotBinary, opts); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w; %s", err, copilotMissingCLIHint)
 	}
 	return a.prepareInvocation(ctx, rt, opts, prompt, sessionID, secrets, copilotCredentialPlan{byok: byok, secretEnvNames: secretEnvNames})
 }

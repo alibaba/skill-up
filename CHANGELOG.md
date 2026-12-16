@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under `.github/skills/`, per-run MCP configuration, BYOK through
   `COPILOT_PROVIDER_*` environment variables, and token totals from
   `--usage-output-file`. Existing custom wrappers named `copilot` or
-  `copilot-cli` must use a different name.
+  `copilot-cli` must use a different name. Prompts over 120 KiB are rejected
+  because the CLI only accepts a prompt as one `-p` argument, including when it
+  is read from a file.
 - Mocked MCP tool responses accept a `| json` filter on a `params` placeholder:
   `{{params.tags | json}}` inserts the argument as JSON text, such as
   `["bug","p1"]`, where the plain placeholder inserts `bug,p1` and shows an

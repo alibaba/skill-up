@@ -20,7 +20,11 @@ build:
 
 The Dockerfile installs the agent CLIs for future runner images. The pinned
 Action image supplies a released skill-up CLI; engine support depends on that
-CLI version and the image digest published in action.yml.
+CLI version and the image digest published in action.yml. That pinned digest
+predates the built-in GitHub Copilot CLI engine, so `engine: copilot` against
+the shipped action fails the step-3 preflight below with an explicit message;
+the image has to be rebuilt from action/Dockerfile (which installs
+`@github/copilot@1.0.126` and system OpenSSL) and republished by the repo.
 """
 
 import argparse
@@ -482,7 +486,28 @@ def main():
         "qodercli": "command -v qodercli >/dev/null",
     }.get(inputs.engine)
     if engine_check:
-        _run(engine_check, env=path_env)
+        rc = _run(engine_check, env=path_env, check=False)
+        if rc != 0:
+            if inputs.engine == "copilot":
+                print(
+                    "error: the copilot engine is not available in this runner "
+                    "image. The image digest pinned in action.yml predates the "
+                    "built-in GitHub Copilot CLI engine and does not install "
+                    f"`copilot` (preflight exited {rc}). Either rebuild/pull a "
+                    "runner image from action/Dockerfile (it installs "
+                    "@github/copilot@1.0.126 plus system OpenSSL) and override "
+                    "`container:` in your workflow, or use another engine until "
+                    "the image digest is updated.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"error: the {inputs.engine} engine CLI is not available "
+                    f"(preflight exited {rc}). Install it, or pick a runner "
+                    "image that ships it.",
+                    file=sys.stderr,
+                )
+            sys.exit(rc if rc > 0 else 1)
 
     # 4. Assemble and run skill-up.
     os.makedirs(output_dir, exist_ok=True)

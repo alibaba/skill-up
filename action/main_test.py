@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Characterization tests for the public GitHub Action adapter."""
 
+import contextlib
+import io
 import importlib.util
 import pathlib
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -23,7 +26,7 @@ class ActionConfigurationContractTest(unittest.TestCase):
             with (
                 mock.patch.object(ACTION, "parse_inputs", return_value=inputs),
                 mock.patch.object(ACTION.shutil, "which", return_value="/bin/skill-up"),
-                mock.patch.object(ACTION, "_run"),
+                mock.patch.object(ACTION, "_run", return_value=0),
                 mock.patch.object(ACTION, "get_skill_up_version", return_value=None),
                 mock.patch.object(ACTION, "command_supports_explicit_provider", return_value=False),
                 mock.patch.object(ACTION.subprocess, "run", return_value=SimpleNamespace(returncode=-15)),
@@ -56,7 +59,7 @@ class ActionConfigurationContractTest(unittest.TestCase):
             with (
                 mock.patch.object(ACTION, "parse_inputs", return_value=inputs),
                 mock.patch.object(ACTION.shutil, "which", return_value="/usr/bin/skill-up"),
-                mock.patch.object(ACTION, "_run") as preflight,
+                mock.patch.object(ACTION, "_run", return_value=0) as preflight,
                 mock.patch.object(ACTION, "get_skill_up_version", return_value=(0, 7, 0)),
                 mock.patch.object(ACTION, "command_supports_explicit_provider", return_value=True),
                 mock.patch.object(ACTION.subprocess, "run", final_run),
@@ -68,7 +71,7 @@ class ActionConfigurationContractTest(unittest.TestCase):
 
         self.assertEqual(exit_context.exception.code, 0)
         self.assertIn(
-            mock.call("command -v opencode >/dev/null && opencode --version", env={}),
+            mock.call("command -v opencode >/dev/null && opencode --version", env={}, check=False),
             preflight.call_args_list,
         )
         argv = final_run.call_args.args[0]
@@ -102,7 +105,7 @@ class ActionConfigurationContractTest(unittest.TestCase):
             with (
                 mock.patch.object(ACTION, "parse_inputs", return_value=inputs),
                 mock.patch.object(ACTION.shutil, "which", return_value="/usr/bin/skill-up"),
-                mock.patch.object(ACTION, "_run"),
+                mock.patch.object(ACTION, "_run", return_value=0),
                 mock.patch.object(ACTION, "get_skill_up_version", return_value=(0, 7, 0)),
                 mock.patch.object(ACTION, "command_supports_explicit_provider", return_value=True),
                 mock.patch.object(ACTION.subprocess, "run", final_run),
@@ -154,7 +157,7 @@ class ActionConfigurationContractTest(unittest.TestCase):
             with (
                 mock.patch.object(ACTION, "parse_inputs", return_value=inputs),
                 mock.patch.object(ACTION.shutil, "which", return_value="/usr/bin/skill-up"),
-                mock.patch.object(ACTION, "_run") as preflight,
+                mock.patch.object(ACTION, "_run", return_value=0) as preflight,
                 mock.patch.object(ACTION, "get_skill_up_version", return_value=(0, 7, 0)),
                 mock.patch.object(ACTION, "command_supports_explicit_provider", return_value=True),
                 mock.patch.object(ACTION.subprocess, "run", final_run),
@@ -166,7 +169,7 @@ class ActionConfigurationContractTest(unittest.TestCase):
 
         self.assertEqual(exit_context.exception.code, 0)
         self.assertIn(
-            mock.call("command -v copilot >/dev/null && copilot --version", env={}),
+            mock.call("command -v copilot >/dev/null && copilot --version", env={}, check=False),
             preflight.call_args_list,
         )
         argv = final_run.call_args.args[0]
@@ -191,6 +194,85 @@ class ActionConfigurationContractTest(unittest.TestCase):
         )
         self.assertNotIn("OPENAI_API_KEY", run_env)
 
+    def test_main_fails_early_when_copilot_is_missing_from_the_image(self):
+        inputs = SimpleNamespace(
+            engine="copilot",
+            model="gpt-5",
+            provider="dashscope",
+            api_key="secret",
+            base_url="",
+            open_sandbox_api_key="",
+            skill_target="evals/eval.yaml",
+            skill_up_version="0.7.0",
+            skill_up_command="skill-up run",
+            parallelism="",
+            agent_install_command="",
+        )
+        final_run = mock.Mock(return_value=SimpleNamespace(returncode=0))
+
+        def preflight(script, env=None, cwd=None, check=True):
+            if script == "command -v copilot >/dev/null && copilot --version":
+                self.assertFalse(check)
+                return 127
+            return 0
+
+        with tempfile.TemporaryDirectory() as workspace:
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+                with (
+                    mock.patch.object(ACTION, "parse_inputs", return_value=inputs),
+                    mock.patch.object(ACTION.shutil, "which", return_value="/usr/bin/skill-up"),
+                    mock.patch.object(ACTION, "_run", side_effect=preflight),
+                    mock.patch.object(ACTION, "get_skill_up_version", return_value=(0, 7, 0)),
+                    mock.patch.object(ACTION, "command_supports_explicit_provider", return_value=True),
+                    mock.patch.object(ACTION.subprocess, "run", final_run),
+                    mock.patch.dict(ACTION.os.environ, {"GITHUB_WORKSPACE": workspace}, clear=True),
+                    self.assertRaises(SystemExit) as exit_context,
+                ):
+                    ACTION.main()
+
+        self.assertEqual(exit_context.exception.code, 127)
+        message = stderr.getvalue()
+        self.assertIn("the copilot engine is not available in this runner image", message)
+        self.assertIn("action.yml", message)
+        self.assertIn("@github/copilot@1.0.126", message)
+        final_run.assert_not_called()
+
+    def test_main_reports_other_engine_cli_missing(self):
+        inputs = SimpleNamespace(
+            engine="codex",
+            model="",
+            provider="",
+            api_key="",
+            base_url="",
+            open_sandbox_api_key="",
+            skill_target="evals/eval.yaml",
+            skill_up_version="0.7.0",
+            skill_up_command="skill-up run",
+            parallelism="",
+            agent_install_command="",
+        )
+        final_run = mock.Mock(return_value=SimpleNamespace(returncode=0))
+
+        with tempfile.TemporaryDirectory() as workspace:
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+                with (
+                    mock.patch.object(ACTION, "parse_inputs", return_value=inputs),
+                    mock.patch.object(ACTION.shutil, "which", return_value="/usr/bin/skill-up"),
+                    mock.patch.object(ACTION, "_run", return_value=127),
+                    mock.patch.object(ACTION, "get_skill_up_version", return_value=(0, 7, 0)),
+                    mock.patch.object(ACTION, "command_supports_explicit_provider", return_value=True),
+                    mock.patch.object(ACTION.subprocess, "run", final_run),
+                    mock.patch.dict(ACTION.os.environ, {"GITHUB_WORKSPACE": workspace}, clear=True),
+                    self.assertRaises(SystemExit) as exit_context,
+                ):
+                    ACTION.main()
+
+        self.assertEqual(exit_context.exception.code, 127)
+        self.assertIn("the codex engine CLI is not available", stderr.getvalue())
+        final_run.assert_not_called()
+
     def test_main_preserves_legacy_routing_when_engine_comes_from_yaml(self):
         inputs = SimpleNamespace(
             engine="",
@@ -211,7 +293,7 @@ class ActionConfigurationContractTest(unittest.TestCase):
             with (
                 mock.patch.object(ACTION, "parse_inputs", return_value=inputs),
                 mock.patch.object(ACTION.shutil, "which", return_value="/usr/bin/skill-up"),
-                mock.patch.object(ACTION, "_run"),
+                mock.patch.object(ACTION, "_run", return_value=0),
                 mock.patch.object(ACTION, "get_skill_up_version", return_value=(0, 7, 0)),
                 mock.patch.object(ACTION, "command_supports_explicit_provider", return_value=True),
                 mock.patch.object(ACTION.subprocess, "run", final_run),

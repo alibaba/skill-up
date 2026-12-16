@@ -37,7 +37,11 @@ func TestCopilotMockEndpoint(t *testing.T) {
 	}
 
 	const mockKey = "mock-copilot-e2e-key"
+	// A marker only the first answer carries, so the resume assertion cannot be
+	// satisfied by the prompt text alone.
+	const firstAnswerMarker = "PRIME_ASSISTANT_MARKER"
 	var requests int
+	var resumeReplayedPrompt, resumeReplayedAnswer bool
 	var mu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
@@ -79,10 +83,18 @@ func TestCopilotMockEndpoint(t *testing.T) {
 		mu.Unlock()
 		switch current {
 		case 1:
-			writeCopilotMockText(t, w, "MOCK_OK")
+			writeCopilotMockText(t, w, firstAnswerMarker+" MOCK_OK")
 		case 2:
-			if !copilotMessagesContain(request.Messages, "Reply with MOCK_OK") {
+			replayedPrompt := copilotMessagesContain(request.Messages, "Reply with MOCK_OK")
+			replayedAnswer := copilotMessagesContain(request.Messages, firstAnswerMarker)
+			mu.Lock()
+			resumeReplayedPrompt, resumeReplayedAnswer = replayedPrompt, replayedAnswer
+			mu.Unlock()
+			if !replayedPrompt {
 				t.Errorf("resumed model request did not replay the first prompt: messages=%+v", request.Messages)
+			}
+			if !replayedAnswer {
+				t.Errorf("resumed model request did not replay the first assistant answer: messages=%+v", request.Messages)
 			}
 			toolName := ""
 			for _, tool := range request.Tools {
@@ -187,7 +199,7 @@ func TestCopilotMockEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if result.FinalMessage != "MOCK_OK" || result.SessionID == "" {
+	if result.FinalMessage != firstAnswerMarker+" MOCK_OK" || result.SessionID == "" {
 		t.Fatalf("run result = %+v", result)
 	}
 	if result.InputTokens != 11 || result.OutputTokens != 7 {
@@ -247,9 +259,15 @@ func TestCopilotMockEndpoint(t *testing.T) {
 	}
 	mu.Lock()
 	gotRequests := requests
+	replayedPrompt, replayedAnswer := resumeReplayedPrompt, resumeReplayedAnswer
 	mu.Unlock()
 	if gotRequests < 4 {
 		t.Fatalf("mock endpoint received %d requests, want at least 4 (initial, MCP call, MCP result, shell result)", gotRequests)
+	}
+	// The resume must carry the earlier conversation, not just the MCP tool
+	// result; otherwise a "resumed" run could pass while silently starting over.
+	if !replayedPrompt || !replayedAnswer {
+		t.Fatalf("resume request replay: prompt=%t answer=%t, want both true", replayedPrompt, replayedAnswer)
 	}
 }
 

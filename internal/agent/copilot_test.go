@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,6 +30,9 @@ const (
 	copilotResult    = `{"type":"result","sessionId":"session-408","exitCode":0}`
 	copilotMockModel = "mock-model-408"
 	copilotFinalText = "final answer"
+	// copilotPromptInlineMode is deliverPrompt's inline mode label. It has no
+	// exported constant, so name it here instead of repeating the literal.
+	copilotPromptInlineMode = "inline"
 )
 
 func TestCopilotConfiguration(t *testing.T) {
@@ -50,7 +54,7 @@ func TestCopilotConfiguration(t *testing.T) {
 		if !ok {
 			t.Fatalf("adapter = %T, want *CopilotAgent", ag)
 		}
-		if copilot.SkillPath() != ".github/skills" || copilot.Cfg.CheckCmd != "command -v copilot" || copilot.Cfg.VersionCmd != "copilot --version" {
+		if copilot.SkillPath() != ".github/skills" || copilot.Cfg.CheckCmd != "command -v copilot" || copilot.Cfg.VersionCmd != copilotVersionCmd {
 			t.Fatalf("defaults for %s = %+v", name, copilot.Cfg)
 		}
 	}
@@ -116,7 +120,7 @@ func TestCopilotInstallCommand(t *testing.T) {
 	t.Parallel()
 	cmd := defaultCopilotInstallCmdForVersion("")
 	for _, want := range []string{
-		"copilot --version",
+		copilotVersionCmd,
 		`1\.0\.126`,
 		"npm install -g --include=optional '@github/copilot@1.0.126'",
 	} {
@@ -130,6 +134,30 @@ func TestCopilotInstallCommand(t *testing.T) {
 	}
 	if strings.Contains(cmd, "if command -v copilot >/dev/null 2>&1; then exit 0; fi") {
 		t.Fatalf("default install must use the version-aware Copilot guard:\n%s", cmd)
+	}
+}
+
+// A runner image without Copilot CLI must fail with a hint that names the
+// pinned image, so an Action user is not left with a bare "command not found".
+func TestCopilotMissingCLIFailureNamesThePinnedImage(t *testing.T) {
+	t.Parallel()
+	ag := NewCopilotAgent(Config{})
+
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{ExitCode: 127, Stderr: "copilot: command not found\n"})
+	rt.missingCopilot = true
+	_, err := ag.InspectRuntime(context.Background(), rt)
+	if err == nil || !strings.Contains(err.Error(), "the pinned runner image may not include the Copilot CLI") {
+		t.Fatalf("version-check error = %v, want the pinned-image hint", err)
+	}
+
+	rt = newCopilotTestRuntime(t, runtime.ExecResult{})
+	rt.missingCopilot = true
+	_, runErr := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if runErr == nil || !strings.Contains(runErr.Error(), "the pinned runner image may not include the Copilot CLI") {
+		t.Fatalf("run error = %v, want the pinned-image hint", runErr)
+	}
+	if rt.runCommand != "" {
+		t.Fatalf("missing CLI must fail before invoking copilot: %s", rt.runCommand)
 	}
 }
 
@@ -468,44 +496,78 @@ func TestCopilotMaskAPIKey(t *testing.T) {
 }
 
 func TestCopilotPromptSizeLimit(t *testing.T) {
-	t.Parallel()
 	atLimit := strings.Repeat("a", copilotMaxPromptBytes)
 	overLimit := atLimit + "a"
+	run := func(ag *CopilotAgent, rt Runtime, prompt string) (*SessionResult, error) {
+		return ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: prompt}})
+	}
+	resume := func(ag *CopilotAgent, rt Runtime, prompt string) (*SessionResult, error) {
+		return ag.RunTurn(context.Background(), rt, ExecOptions{}, transcript.Message{Content: prompt}, "session-408")
+	}
 	for _, tc := range []struct {
-		name    string
-		prompt  string
-		runTurn bool
+		name     string
+		prompt   string
+		wantMode string
+		inline   string
+		invoke   func(*CopilotAgent, Runtime, string) (*SessionResult, error)
 	}{
-		{"run at limit", atLimit, false},
-		{"run over limit", overLimit, false},
-		{"resume at limit", atLimit, true},
-		{"resume over limit", overLimit, true},
+		{"run inline at limit", atLimit, copilotPromptInlineMode, strconv.Itoa(copilotMaxPromptBytes), run},
+		{"run inline over limit", overLimit, "", strconv.Itoa(copilotMaxPromptBytes), run},
+		{"run file at limit", atLimit, promptDeliveryModeFile, "", run},
+		{"run file over limit", overLimit, "", "", run},
+		{"resume inline at limit", atLimit, copilotPromptInlineMode, strconv.Itoa(copilotMaxPromptBytes), resume},
+		{"resume inline over limit", overLimit, "", strconv.Itoa(copilotMaxPromptBytes), resume},
+		{"resume file at limit", atLimit, promptDeliveryModeFile, "", resume},
+		{"resume file over limit", overLimit, "", "", resume},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: copilotStart + "\n" +
-				`{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult})
-			ag := NewCopilotAgent(Config{})
-			var err error
-			if tc.runTurn {
-				_, err = ag.RunTurn(context.Background(), rt, ExecOptions{}, transcript.Message{Content: tc.prompt}, "session-408")
-			} else {
-				_, err = ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: tc.prompt}})
-			}
-			over := tc.prompt == overLimit
-			if over {
-				if err == nil || !strings.Contains(err.Error(), "maximum is") {
-					t.Fatalf("over-limit prompt error = %v", err)
-				}
-				if rt.runCommand != "" {
-					t.Fatal("over-limit prompt must fail before invoking copilot")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("prompt at the limit should run: %v", err)
-			}
+			// An empty threshold uses deliverPrompt's 32 KiB default, so a
+			// prompt that size is delivered from a file, which still expands
+			// into one argv element via -p. A non-empty threshold forces inline
+			// so the 120 KiB cap is checked on the inline path too.
+			t.Setenv(envPromptInlineMaxBytes, tc.inline)
+			runCopilotPromptSizeCase(t, tc.prompt, tc.wantMode, tc.invoke)
 		})
+	}
+}
+
+func runCopilotPromptSizeCase(t *testing.T, prompt, wantMode string, invoke func(*CopilotAgent, Runtime, string) (*SessionResult, error)) {
+	t.Helper()
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: copilotStart + "\n" +
+		`{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult})
+	ag := NewCopilotAgent(Config{})
+	res, err := invoke(ag, rt, prompt)
+	if len(prompt) > copilotMaxPromptBytes {
+		if err == nil || !strings.Contains(err.Error(), "exceeding the Copilot CLI arity-safe limit") {
+			t.Fatalf("over-limit prompt error = %v", err)
+		}
+		if rt.runCommand != "" {
+			t.Fatal("over-limit prompt must fail before invoking copilot")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("prompt at the limit should run: %v", err)
+	}
+	if rt.runCommand == "" {
+		t.Fatal("at-limit prompt did not invoke copilot")
+	}
+	if res == nil || res.PromptDelivery == nil || res.PromptDelivery.Mode != wantMode {
+		t.Fatalf("prompt delivery = %+v, want mode %q", res.PromptDelivery, wantMode)
+	}
+	// -p is the only prompt entry point in Copilot CLI 1.0.126, so the prompt is
+	// necessarily in argv in both modes. The cap is what keeps that one argv
+	// element under the Linux MAX_ARG_STRLEN limit.
+	if !strings.Contains(rt.runCommand, " -p ") {
+		t.Fatalf("prompt must go through -p: %s", rt.runCommand)
+	}
+	if wantMode == promptDeliveryModeFile {
+		// File mode keeps the literal bytes out of the command text, but
+		// "$(cat <file>)" still expands to one argv element at exec time, so it
+		// is not an arity-safe path and the cap has to apply here too.
+		if !strings.Contains(rt.runCommand, `-p "$(cat `) || len(rt.runCommand) > 4096 {
+			t.Fatalf("file mode command = %s", rt.runCommand)
+		}
 	}
 }
 
@@ -1042,6 +1104,9 @@ type copilotTestRuntime struct {
 	providersPath string
 	noHashTool    bool
 	scanEnv       map[string]string
+	// missingCopilot makes the fake shell behave like a runner image without
+	// the Copilot CLI: the presence probe and `copilot --version` both fail.
+	missingCopilot bool
 	// baselineEnv is the runtime's persistent env baseline (Config.Env /
 	// environment.env), the same layer the real runtimes merge into every
 	// Exec. opts.Env overlays it, exactly as runtime.mergeEnvMaps does.
@@ -1112,8 +1177,8 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 	if strings.HasPrefix(command, "mkdir -p -m 700 -- ") || strings.HasPrefix(command, "chmod 600 ") || strings.HasPrefix(command, "rm -rf -- ") {
 		return runtime.ExecResult{}, nil
 	}
-	if strings.HasPrefix(command, "set -e\nif command -v copilot ") {
-		return runtime.ExecResult{}, nil
+	if result, handled := r.missingCopilotResult(command); handled {
+		return result, nil
 	}
 	if strings.Contains(command, "npm install -g") {
 		r.runCommand = command
@@ -1129,6 +1194,18 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 		return r.execResult, nil
 	}
 	return runtime.ExecResult{}, nil
+}
+
+// missingCopilotResult models a runner image without the Copilot CLI: both the
+// presence probe and `copilot --version` report a missing binary.
+func (r *copilotTestRuntime) missingCopilotResult(command string) (runtime.ExecResult, bool) {
+	if !r.missingCopilot {
+		return runtime.ExecResult{}, false
+	}
+	if strings.HasPrefix(command, "set -e\nif command -v 'copilot' ") || command == copilotVersionCmd {
+		return runtime.ExecResult{ExitCode: 127, Stderr: "copilot: command not found\n"}, true
+	}
+	return runtime.ExecResult{}, false
 }
 
 func (r *copilotTestRuntime) Workspace() string            { return r.workspace }
