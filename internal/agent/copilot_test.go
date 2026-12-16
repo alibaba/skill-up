@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -756,6 +757,102 @@ func TestCopilotRejectsInvalidRuntimeSecretEnvNames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The scan script must behave identically in bash and a POSIX sh: report the
+// BYOK marker plus every variable holding the credential, and never the value.
+// This runs the real generated script, not the fake runtime.
+func TestCopilotScanScriptRunsUnderBashAndSh(t *testing.T) {
+	const envValue = "{{SECRET_t3ldfaaq}}"
+	const synonym = "TEAM_CO_KEY"
+	script := copilotEnvScanScript(nil, []string{copilotProviderAPIKey})
+	scriptPath := filepath.Join(t.TempDir(), "scan.sh")
+	if err := os.WriteFile(scriptPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range []string{"bash", "sh", "dash"} {
+		t.Run(shell, func(t *testing.T) {
+			path, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skipf("%s not available: %v", shell, err)
+			}
+			cmd := exec.CommandContext(t.Context(), path, scriptPath)
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"),
+				"HOME=" + t.TempDir(),
+				copilotProviderAPIKey + "=" + envValue,
+				synonym + "=" + envValue,
+				"UNRELATED=other",
+			}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s exit: %v: %s", shell, err, out)
+			}
+			lines := strings.Fields(strings.TrimSpace(string(out)))
+			want := []string{copilotEnvScanBYOKLine, copilotEnvScanNamePrefix + copilotProviderAPIKey, copilotEnvScanNamePrefix + synonym}
+			slices.Sort(lines)
+			slices.Sort(want)
+			if !slices.Equal(lines, want) {
+				t.Fatalf("%s output = %v, want %v", shell, lines, want)
+			}
+			if strings.Contains(string(out), envValue) {
+				t.Fatalf("%s printed the credential value", shell)
+			}
+		})
+	}
+}
+
+func TestCopilotScanScriptFailsClosedWithoutPrintenv(t *testing.T) {
+	t.Parallel()
+	binDir := t.TempDir()
+	// Only the hash tools and coreutils are reachable; printenv is absent.
+	for _, tool := range []string{"sha256sum", "shasum", "openssl", "cut", "sort", "tr"} {
+		if path, err := exec.LookPath(tool); err == nil {
+			target := filepath.Join(binDir, tool)
+			if err := os.Symlink(path, target); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	scriptPath := filepath.Join(t.TempDir(), "scan.sh")
+	if err := os.WriteFile(scriptPath, []byte(copilotEnvScanScript(nil, []string{copilotProviderAPIKey})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "bash", scriptPath)
+	cmd.Env = []string{"PATH=" + binDir, "HOME=" + t.TempDir(), copilotProviderAPIKey + "={{SECRET_t3ldfaaq}}"}
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != copilotEnvScanExitNoPrintenv {
+		t.Fatalf("exit = %v, want %d: %s", err, copilotEnvScanExitNoPrintenv, out)
+	}
+	if !strings.Contains(string(out), "printenv") {
+		t.Fatalf("error does not name the missing tool: %s", out)
+	}
+}
+
+// BYOK with no locally known key value (endpoint-only BYOK) must still hide the
+// canonical variable, and must not widen the list beyond it.
+func TestCopilotBYOKWithoutKnownKeyFallsBackToCanonicalName(t *testing.T) {
+	t.Setenv(copilotProviderAPIKey, "")
+	for _, name := range []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} {
+		t.Setenv(name, "")
+	}
+	const endpoint = "http://127.0.0.1:18080/v1"
+	ag := NewCopilotAgent(Config{BaseURL: endpoint, ModelName: copilotMockModel})
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	// The target shell knows no key, so the scan reports BYOK only from the
+	// endpoint the adapter injected; no name is matched.
+	rt.baselineEnv = map[string]string{copilotProviderBaseURL: endpoint, "PATH": "/usr/bin"}
+	names, byok, err := ag.copilotSecretEnvNames(context.Background(), rt, ExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !byok {
+		t.Fatal("endpoint-only BYOK must be recognized")
+	}
+	if !slices.Equal(names, []string{copilotProviderAPIKey}) {
+		t.Fatalf("names = %v, want only the canonical variable", names)
 	}
 }
 

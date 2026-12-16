@@ -44,6 +44,7 @@ const (
 	// target shell has no SHA-256 tool, so the caller can fail closed with a
 	// configuration error instead of silently finding no secret names.
 	copilotEnvScanExitNoHashTool = 97
+	copilotEnvScanExitNoPrintenv = 98
 	copilotEnvScanMarker         = "# skill-up: copilot env name scan"
 	copilotEnvScanBYOKLine       = "SKILL_UP_COPILOT_BYOK"
 	copilotEnvScanNamePrefix     = "SKILL_UP_COPILOT_SECRET_ENV:"
@@ -482,6 +483,11 @@ func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, op
 			names[name] = struct{}{}
 		}
 	}
+	// Always scan. Go-side knowledge cannot rule out a credential that only the
+	// runtime baseline holds, so a "Go says no BYOK" early exit would reintroduce
+	// the fail-open gap. The scan itself returns before probing for a hash tool
+	// when it finds no BYOK variable, so a login-mode run costs one extra shell
+	// round trip and nothing else.
 	scan, err := copilotRuntimeSecretEnvNames(ctx, rt, opts, secrets, candidates)
 	if err != nil {
 		return nil, false, err
@@ -496,8 +502,10 @@ func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, op
 		return nil, false, nil
 	}
 	if len(names) == 0 {
-		// The CLI may read the canonical variable from its inherited process
-		// environment even when the adapter did not inject it.
+		// BYOK by endpoint with no locally known key value (for example a proxy
+		// that injects the credential) still needs the canonical name hidden, so
+		// a stray inherited key cannot reach tool shells. This only names the
+		// canonical variable; it never widens the list.
 		names[copilotProviderAPIKey] = struct{}{}
 	}
 	sorted := slices.Sorted(maps.Keys(names))
@@ -544,6 +552,10 @@ func copilotEnvScanScript(secrets, candidateNames []string) string {
 	// need no hash tool at all. Once BYOK is confirmed, a missing hash tool
 	// must fail closed rather than silently match nothing.
 	script.WriteString(copilotEnvScanMarker + `
+if ! command -v printenv >/dev/null 2>&1; then
+  printf '%s\n' 'copilot credential isolation requires printenv in the target shell' >&2
+  exit ` + strconv.Itoa(copilotEnvScanExitNoPrintenv) + `
+fi
 byok=0
 for n in`)
 	for _, name := range candidateNames {
@@ -554,14 +566,12 @@ for n in`)
   [ -n "$v" ] || continue
   byok=1
 done
-if [ "$byok" = 1 ]; then printf '%s
-' '` + copilotEnvScanBYOKLine + `'; else exit 0; fi
+if [ "$byok" = 1 ]; then printf '%s\n' '` + copilotEnvScanBYOKLine + `'; else exit 0; fi
 if command -v sha256sum >/dev/null 2>&1; then hash_tool=sha256sum
 elif command -v shasum >/dev/null 2>&1; then hash_tool=shasum
 elif command -v openssl >/dev/null 2>&1; then hash_tool=openssl
 else
-  printf '%s
-' 'copilot credential isolation requires sha256sum, shasum -a 256, or openssl dgst -sha256 in the target shell' >&2
+  printf '%s\n' 'copilot credential isolation requires sha256sum, shasum -a 256, or openssl dgst -sha256 in the target shell' >&2
   exit ` + strconv.Itoa(copilotEnvScanExitNoHashTool) + `
 fi
 h() {
@@ -599,8 +609,7 @@ env | cut -d= -f1 | sort -u | while IFS= read -r n; do
   d=$(printf '%s' "$v" | h)
   [ -n "$d" ] || continue
   for want in $(printf '%s' "$basis" | tr '|' ' '); do
-    if [ "$d" = "$want" ]; then printf '%s%s
-' '` + copilotEnvScanNamePrefix + `' "$n"; break; fi
+    if [ "$d" = "$want" ]; then printf '%s%s\n' '` + copilotEnvScanNamePrefix + `' "$n"; break; fi
   done
 done
 `)
@@ -641,6 +650,11 @@ func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOpti
 	}
 	if result.ExitCode != 0 {
 		if result.ExitCode == copilotEnvScanExitNoHashTool {
+			return copilotEnvScan{}, fmt.Errorf(
+				"copilot: cannot isolate the model credential: %s", strings.TrimSpace(result.Stderr),
+			)
+		}
+		if result.ExitCode == copilotEnvScanExitNoPrintenv {
 			return copilotEnvScan{}, fmt.Errorf(
 				"copilot: cannot isolate the model credential: %s", strings.TrimSpace(result.Stderr),
 			)
