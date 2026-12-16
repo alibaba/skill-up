@@ -501,7 +501,7 @@ func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, op
 	generatedFiles, cleanupSession = withDownloadedSession(
 		cleanupCtx, rt, opts.ArtifactDir, findClaudeSessionFile(cleanupCtx, rt), generatedFiles,
 		func(artifactPath string) {
-			t, f, inTok, outTok := parseSessionFile(artifactPath)
+			t, f, inTok, outTok := parseSessionFile(ctx, artifactPath)
 			if len(t) > 0 {
 				trans = t
 				finalMsg = f
@@ -955,7 +955,7 @@ func mapsClone(m map[string]string) map[string]string {
 // output_tokens (high-water over the file). After a mid-file reset, earlier
 // peaks can still dominate; that matches "best single reading" without summing
 // duplicate cumulative snapshots.
-func parseSessionFile(sf string) (trans transcript.Transcript, finalMsg string, inputTokens int, outputTokens int) { //nolint:revive,nonamedreturns,cyclop // named returns required by revive confusing-results; per-line dispatch loop kept inline for readability.
+func parseSessionFile(ctx context.Context, sf string) (trans transcript.Transcript, finalMsg string, inputTokens int, outputTokens int) { //nolint:revive,nonamedreturns,cyclop // named returns required by revive confusing-results; per-line dispatch loop kept inline for readability.
 	file, err := os.Open(sf)
 	if err != nil {
 		return nil, "", 0, 0
@@ -965,20 +965,15 @@ func parseSessionFile(sf string) (trans transcript.Transcript, finalMsg string, 
 	var messages []transcript.Message
 	currentTurn := 0
 
-	scanner := bufio.NewScanner(file)
-	const maxTokenLen = 1024 * 1024
-	buf := make([]byte, maxTokenLen)
-	scanner.Buffer(buf, maxTokenLen)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	readErr := readJSONLRecords(file, "session", defaultJSONLRecordBytes, func(rawLine []byte) {
+		line := strings.TrimSpace(string(rawLine))
 		if line == "" || line == "[]" || line == "{}" {
-			continue
+			return
 		}
 
 		var event claudeEvent
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			continue
+			return
 		}
 
 		var final string
@@ -994,7 +989,7 @@ func parseSessionFile(sf string) (trans transcript.Transcript, finalMsg string, 
 			inputTokens = max(inputTokens, sessionUsageInputTotal(event.Message.Usage))
 			outputTokens = max(outputTokens, event.Message.Usage.OutputTokens)
 		}
-	}
+	})
 
 	if finalMsg == "" && len(messages) > 0 {
 		for i := len(messages) - 1; i >= 0; i-- {
@@ -1005,7 +1000,9 @@ func parseSessionFile(sf string) (trans transcript.Transcript, finalMsg string, 
 		}
 	}
 
-	_ = scanner.Err()
+	if readErr != nil {
+		logging.WarnContextf(ctx, "stopped reading session file %s: %v", sf, readErr)
+	}
 
 	return messages, finalMsg, inputTokens, outputTokens
 }

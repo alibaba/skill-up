@@ -495,3 +495,67 @@ func TestListCasesCommandRunEPreservesUnicodePrompt(t *testing.T) {
 		t.Fatalf("list-cases corrupted or incorrectly truncated Unicode prompt: %q", output)
 	}
 }
+
+func TestValidateAndListCasesAcceptTheArgumentRunAccepts(t *testing.T) {
+	root := t.TempDir()
+	writeAutoModeSkill(t, root)
+	writeAutoModeEvalYAML(t, root, "path-form")
+	evalPath := filepath.Join(root, "evals", "eval.yaml")
+	noEvals := t.TempDir()
+	// Explicit arguments run from an unrelated directory, so a command that
+	// ignored its argument and searched from the working directory would fail.
+	elsewhere := t.TempDir()
+
+	for _, tc := range []struct {
+		name    string
+		cwd     string
+		args    []string
+		wantErr string
+	}{
+		{"skill directory", elsewhere, []string{root}, ""},
+		{"eval.yaml path", elsewhere, []string{evalPath}, ""},
+		{"no argument", root, nil, ""},
+		{"directory without evals/eval.yaml", elsewhere, []string{noEvals}, "eval.yaml not found at " + noEvals},
+		{"missing eval.yaml file", elsewhere, []string{filepath.Join(noEvals, "eval.yaml")}, "failed to load config"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(tc.cwd)
+
+			cases, _, _, runErr := loadRunInputs(t.Context(), newRunPhaseTestCommand(t), tc.args)
+			if (runErr != nil) != (tc.wantErr != "") {
+				t.Fatalf("run error = %v, want error %t", runErr, tc.wantErr != "")
+			}
+			if runErr == nil && (len(cases) != 1 || cases[0].ID != "path-form") {
+				t.Fatalf("run cases = %#v, want path-form", cases)
+			}
+
+			t.Run("validate", func(t *testing.T) {
+				checkPathFormCommand(t, validateCmd, tc.args, "loaded 1 case(s)", tc.wantErr)
+			})
+			t.Run("list-cases", func(t *testing.T) {
+				checkPathFormCommand(t, listCasesCmd, tc.args, "path-form", tc.wantErr)
+			})
+		})
+	}
+}
+
+func checkPathFormCommand(t *testing.T, command *cobra.Command, args []string, wantOutput, wantErr string) {
+	t.Helper()
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	output, err := captureStdout(t, func() error {
+		return command.RunE(cmd, args)
+	})
+	if wantErr != "" {
+		if err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("error = %v, want %q", err, wantErr)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("returned error: %v", err)
+	}
+	if !strings.Contains(output, wantOutput) {
+		t.Fatalf("output = %q, want %q", output, wantOutput)
+	}
+}

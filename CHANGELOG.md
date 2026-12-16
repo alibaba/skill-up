@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `COPILOT_PROVIDER_*` environment variables, and token totals from
   `--usage-output-file`. Existing custom wrappers named `copilot` or
   `copilot-cli` must use a different name.
+- Mocked MCP tool responses accept a `| json` filter on a `params` placeholder:
+  `{{params.tags | json}}` inserts the argument as JSON text, such as
+  `["bug","p1"]`, where the plain placeholder inserts `bug,p1` and shows an
+  object as `[object Object]`. Plain placeholders render as before.
 
 ### Changed
 
@@ -31,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use the sole unnamed regex group for a multi-turn capture when another named
   group precedes it and no group is named `value`.
 
+- `skill-up validate <skill dir>` and `skill-up list-cases <skill dir>` now
+  read `<skill dir>/evals/eval.yaml`, as `skill-up run <skill dir>` already
+  does, instead of failing with "is a directory".
+
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
@@ -38,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ends with a case path and has no final newline.
 
 - Reject empty Anthropic imports before creating output directories or replacing `eval.yaml`.
+
+- Claude Code, Qoder and Qwen Code session files no longer stop parsing at
+  the first line over 1 MiB, such as an image returned by a tool. Everything
+  after that line used to be dropped without a warning, so a Claude Code run
+  could be graded on an empty final answer. Session lines up to 16 MiB, the
+  Codex default, are now read. A longer line stops parsing with a warning that
+  names the file and the line number.
 
 - The HTML report no longer says feedback was saved when the server rejects
   it. Opened from a plain static file server, both the autosave and the
