@@ -167,7 +167,7 @@ func TestCopilotChatCommandAndEnv(t *testing.T) {
 		env[copilotProviderType] != agentProviderOpenAI || env[copilotModelEnv] != copilotMockModel {
 		t.Fatalf("BYOK env = %#v", env)
 	}
-	cmd := byok.copilotChatCommand("/tmp/usage.json", "/tmp/mcp.json", "session-408", byok.copilotRunEnvVars(), []string{copilotProviderAPIKey})
+	cmd := byok.copilotChatCommand("/tmp/usage.json", "/tmp/mcp.json", "session-408", copilotCredentialPlan{byok: true, secretEnvNames: []string{copilotProviderAPIKey}})
 	for _, want := range []string{
 		"copilot --output-format json",
 		"--no-auto-update",
@@ -189,7 +189,7 @@ func TestCopilotChatCommandAndEnv(t *testing.T) {
 	}
 
 	login := NewCopilotAgent(Config{ModelName: "gpt-4.1"})
-	loginCmd := login.copilotChatCommand("/tmp/usage.json", "", "", nil, nil)
+	loginCmd := login.copilotChatCommand("/tmp/usage.json", "", "", copilotCredentialPlan{})
 	if !strings.Contains(loginCmd, "--model 'gpt-4.1'") {
 		t.Fatal("login-mode command should pass --model")
 	}
@@ -242,7 +242,7 @@ func TestCopilotDetectsBYOKFromProcessEnv(t *testing.T) {
 	t.Setenv(copilotProviderBaseURL, "http://127.0.0.1:18080/v1")
 	t.Setenv(copilotProviderAPIKey, copilotMockKey)
 	ag := NewCopilotAgent(Config{ModelName: copilotMockModel})
-	cmd := ag.copilotChatCommand("/tmp/usage.json", "", "", nil, []string{copilotProviderAPIKey})
+	cmd := ag.copilotChatCommand("/tmp/usage.json", "", "", copilotCredentialPlan{byok: true, secretEnvNames: []string{copilotProviderAPIKey}})
 	if !strings.Contains(cmd, "--secret-env-vars="+copilotProviderAPIKey) {
 		t.Fatalf("process-env BYOK command must hide the provider key: %s", cmd)
 	}
@@ -796,6 +796,63 @@ func TestCopilotRuntimeSecretEnvNamesIncludesNonCandidateKeys(t *testing.T) {
 	}
 }
 
+// A credential that exists only in the runtime baseline (environment.env) must
+// still produce BYOK mode: the scan runs, the name reaches --secret-env-vars,
+// the tool shell cannot see the key, and --model is not used.
+func TestCopilotBaselineOnlyCredentialStaysIsolated(t *testing.T) {
+	// A host credential would make the Go-side secret set non-empty and mask
+	// the very gap this test covers, so clear the host BYOK names first.
+	for _, name := range []string{copilotProviderAPIKey, copilotProviderBaseURL, "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} {
+		t.Setenv(name, "")
+	}
+	const synonym = "TEAM_COPILOT_KEY"
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	rt.emulateToolShell = true
+	// environment.env reaches the runtime baseline; the adapter never sees it in
+	// Go, and the CLI only gets it because the runtime merges it per Exec.
+	rt.baselineEnv = map[string]string{
+		copilotProviderAPIKey:  copilotMockKey,
+		synonym:                copilotMockKey,
+		copilotProviderBaseURL: "http://127.0.0.1:18080/v1",
+		"PATH":                 "/usr/bin",
+	}
+	ag := NewCopilotAgent(Config{ModelName: copilotMockModel})
+	res, err := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FinalMessage != copilotFinalText {
+		t.Fatalf("result = %+v", res)
+	}
+	if !strings.Contains(rt.runCommand, "--secret-env-vars=") {
+		t.Fatalf("baseline-only BYOK run must pass --secret-env-vars: %s", rt.runCommand)
+	}
+	flag := strings.Split(copilotSecretFlag(t, rt.runCommand), ",")
+	for _, want := range []string{copilotProviderAPIKey, synonym} {
+		if !slices.Contains(flag, want) {
+			t.Fatalf("--secret-env-vars = %v, want %s", flag, want)
+		}
+	}
+	if slices.Contains(flag, "PATH") {
+		t.Fatalf("--secret-env-vars = %v, must not list unrelated baseline variables", flag)
+	}
+	if strings.Contains(rt.runCommand, "--model ") {
+		t.Fatalf("baseline-only BYOK run must not fall back to --model: %s", rt.runCommand)
+	}
+	if strings.Contains(rt.runCommand, copilotMockKey) {
+		t.Fatal("resolved credential leaked into the command")
+	}
+	toolResult := ""
+	for _, entry := range res.Transcript {
+		if entry.ToolResult != nil && entry.ToolResult.CallID == "call-env" {
+			toolResult, _ = entry.ToolResult.Content.(string)
+		}
+	}
+	if strings.TrimSpace(toolResult) != "ABSENT" || strings.Contains(toolResult, copilotMockKey) {
+		t.Fatalf("tool shell result = %q, want the credential to be absent", toolResult)
+	}
+}
+
 func TestCopilotRejectsConflictingEndpointSources(t *testing.T) {
 	events := copilotStart + "\n" + `{"type":"assistant.message","data":{"content":"ok","toolRequests":[]}}` + "\n" + copilotResult
 	const runEndpoint = "http://127.0.0.1:18080/v1"
@@ -888,6 +945,14 @@ type copilotTestRuntime struct {
 	providersPath string
 	noHashTool    bool
 	scanEnv       map[string]string
+	// baselineEnv is the runtime's persistent env baseline (Config.Env /
+	// environment.env), the same layer the real runtimes merge into every
+	// Exec. opts.Env overlays it, exactly as runtime.mergeEnvMaps does.
+	baselineEnv map[string]string
+	// emulateToolShell derives the bash tool's view from the run environment
+	// minus --secret-env-vars, so a tool-shell probe reflects the real effect
+	// of the flag instead of a canned result.
+	emulateToolShell bool
 }
 
 func newCopilotTestRuntime(t *testing.T, result runtime.ExecResult) *copilotTestRuntime {
@@ -938,13 +1003,14 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 		return runtime.ExecResult{Stdout: r.providersPath}, nil
 	}
 	if strings.HasPrefix(command, copilotEnvScanMarker) {
-		if r.noHashTool {
+		scan := r.scanSecretEnvNames(command, opts)
+		if scan.byok && r.noHashTool {
 			return runtime.ExecResult{
 				ExitCode: copilotEnvScanExitNoHashTool,
 				Stderr:   "copilot credential isolation requires sha256sum, shasum -a 256, or openssl dgst -sha256 in the target shell\n",
 			}, nil
 		}
-		return runtime.ExecResult{Stdout: strings.Join(r.scanSecretEnvNames(command), "\n")}, nil
+		return runtime.ExecResult{Stdout: scan.stdout()}, nil
 	}
 	if strings.HasPrefix(command, "mkdir -p -m 700 -- ") || strings.HasPrefix(command, "chmod 600 ") || strings.HasPrefix(command, "rm -rf -- ") {
 		return runtime.ExecResult{}, nil
@@ -960,6 +1026,9 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 	if strings.Contains(command, "copilot --output-format json") {
 		r.runCommand = command
 		r.runEnv = mapsClone(opts.Env)
+		if r.emulateToolShell {
+			return runtime.ExecResult{Stdout: r.toolShellEvents(command, opts)}, nil
+		}
 		return r.execResult, nil
 	}
 	return runtime.ExecResult{}, nil
@@ -986,6 +1055,49 @@ func (r *copilotTestRuntime) lastUploaded() string {
 	return joined.String()
 }
 
+// toolShellEvents runs the bash tool request in the probe prompt against the
+// environment the CLI would expose to tools: the runtime baseline overlaid by
+// opts.Env, minus every name listed in --secret-env-vars. The transcript then
+// carries the real answer instead of a hard-coded one.
+func (r *copilotTestRuntime) toolShellEvents(command string, opts runtime.ExecOptions) string {
+	toolEnv := mergeEnvLayers(r.baselineEnv, opts.Env)
+	if flag := copilotSecretFlagFrom(command); flag != "" {
+		for name := range strings.SplitSeq(flag, ",") {
+			delete(toolEnv, name)
+		}
+	}
+	out := "ABSENT"
+	if value := toolEnv[copilotProviderAPIKey]; value != "" {
+		out = value
+	}
+	return strings.Join([]string{
+		copilotStart,
+		`{"type":"assistant.message","data":{"content":"","toolRequests":[{"toolCallId":"call-env","name":"bash","arguments":{"command":"printenv COPILOT_PROVIDER_API_KEY"}}]}}`,
+		`{"type":"tool.execution_start","data":{"toolCallId":"call-env","toolName":"bash","arguments":{"command":"printenv COPILOT_PROVIDER_API_KEY"}}}`,
+		`{"type":"tool.execution_complete","data":{"toolCallId":"call-env","success":true,"result":{"content":"` + out + `\n"}}}`,
+		`{"type":"assistant.message","data":{"content":"` + copilotFinalText + `","toolRequests":[]}}`,
+		copilotResult,
+	}, "\n")
+}
+
+func mergeEnvLayers(layers ...map[string]string) map[string]string {
+	merged := make(map[string]string)
+	for _, layer := range layers {
+		maps.Copy(merged, layer)
+	}
+	return merged
+}
+
+func copilotSecretFlagFrom(command string) string {
+	const prefix = "--secret-env-vars="
+	_, rest, ok := strings.Cut(command, prefix)
+	if !ok {
+		return ""
+	}
+	flag, _, _ := strings.Cut(rest, " ")
+	return flag
+}
+
 // providersConfigPath mirrors the probe script: COPILOT_PROVIDERS_CONFIG wins,
 // then COPILOT_HOME/providers.json, and an unset COPILOT_HOME falls back to
 // the host HOME that the probe and the CLI share.
@@ -1005,10 +1117,37 @@ func (r *copilotTestRuntime) providersConfigPath(opts runtime.ExecOptions) strin
 	return path
 }
 
-// scanSecretEnvNames emulates the scan script: it derives the digest basis from
-// the resolved secrets plus the candidate names present in the fake runtime
-// environment, then prints only the names whose value matches.
-func (r *copilotTestRuntime) scanSecretEnvNames(command string) []string {
+type copilotTestScan struct {
+	names []string
+	byok  bool
+}
+
+func (s copilotTestScan) stdout() string {
+	var lines []string
+	if s.byok {
+		lines = append(lines, copilotEnvScanBYOKLine)
+	}
+	for _, name := range s.names {
+		lines = append(lines, copilotEnvScanNamePrefix+name)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// scanSecretEnvNames emulates the scan script over the environment the CLI
+// would actually see: the runtime baseline (baselineEnv, i.e. environment.env)
+// overlaid by opts.Env. It decides BYOK from the candidate names, derives the
+// digest basis from the resolved secrets plus those candidate values, then
+// reports only the names whose value matches.
+func (r *copilotTestRuntime) scanSecretEnvNames(command string, opts runtime.ExecOptions) copilotTestScan {
+	target := make(map[string]string, len(r.baselineEnv)+len(opts.Env))
+	maps.Copy(target, r.baselineEnv)
+	maps.Copy(target, opts.Env)
+	if r.scanEnv != nil {
+		maps.Copy(target, r.scanEnv)
+	}
 	basis := make(map[string]struct{})
 	for _, match := range regexp.MustCompile(`for d in (.+?) *; do`).FindAllStringSubmatch(command, -1) {
 		for field := range strings.FieldsSeq(match[1]) {
@@ -1021,22 +1160,26 @@ func (r *copilotTestRuntime) scanSecretEnvNames(command string) []string {
 			candidates[strings.Trim(field, "'")] = struct{}{}
 		}
 	}
+	scan := copilotTestScan{}
 	for name := range candidates {
-		if value := r.scanEnv[name]; value != "" {
+		if value := target[name]; value != "" {
+			scan.byok = true
 			digest := sha256.Sum256([]byte(value))
 			basis[hex.EncodeToString(digest[:])] = struct{}{}
 		}
 	}
-	var names []string
-	for name, value := range r.scanEnv {
+	if !scan.byok {
+		return scan
+	}
+	for name, value := range target {
 		if value == "" {
 			continue
 		}
 		digest := sha256.Sum256([]byte(value))
 		if _, ok := basis[hex.EncodeToString(digest[:])]; ok {
-			names = append(names, name)
+			scan.names = append(scan.names, name)
 		}
 	}
-	slices.Sort(names)
-	return names
+	slices.Sort(scan.names)
+	return scan
 }
