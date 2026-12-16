@@ -35,6 +35,7 @@ const (
 	copilotProviderType      = "COPILOT_PROVIDER_TYPE"
 	copilotProviderAPIKey    = "COPILOT_PROVIDER_API_KEY"
 	copilotModelEnv          = "COPILOT_MODEL"
+	copilotNullJSON          = "null"
 )
 
 const copilotExecPathProbeCmd = `printf '%s' "$HOME/.local/bin:$HOME/.nvm/current/bin:$PATH"`
@@ -638,7 +639,7 @@ func (p *copilotEventParser) handle(event copilotJSONEvent) error {
 		}
 	case "model.call_failure":
 		p.lastFailure = copilotErrorOrUnknown(event.Data)
-	case "result":
+	case claudeResultEventType:
 		p.sawResult = true
 		if event.ExitCode != nil {
 			p.lastResultExit = *event.ExitCode
@@ -656,7 +657,7 @@ func (p *copilotEventParser) handleSession(raw json.RawMessage) error {
 		SessionID     string `json:"sessionId"`
 		SelectedModel string `json:"selectedModel"`
 	}
-	if len(raw) > 0 && string(raw) != "null" {
+	if len(raw) > 0 && string(raw) != copilotNullJSON {
 		if err := json.Unmarshal(raw, &data); err != nil {
 			return fmt.Errorf("invalid copilot session event: %w", err)
 		}
@@ -792,7 +793,7 @@ func recordCopilotSession(res *SessionResult, sessionID string) error {
 }
 
 func copilotToolArguments(raw json.RawMessage) map[string]any {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == copilotNullJSON {
 		return nil
 	}
 	var arguments map[string]any
@@ -807,7 +808,7 @@ func copilotToolArguments(raw json.RawMessage) map[string]any {
 }
 
 func copilotToolResultContent(raw json.RawMessage) string {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == copilotNullJSON {
 		return ""
 	}
 	var value struct {
@@ -830,7 +831,7 @@ func copilotToolResultContent(raw json.RawMessage) string {
 }
 
 func copilotEventError(raw json.RawMessage) string {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == copilotNullJSON {
 		return ""
 	}
 	var text string

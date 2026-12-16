@@ -23,6 +23,7 @@ const (
 	copilotStart     = `{"type":"session.start","data":{"sessionId":"session-408","selectedModel":"mock-model"}}`
 	copilotResult    = `{"type":"result","sessionId":"session-408","exitCode":0}`
 	copilotMockModel = "mock-model-408"
+	copilotFinalText = "final answer"
 )
 
 func TestCopilotConfiguration(t *testing.T) {
@@ -203,7 +204,7 @@ func TestCopilotRunUsesStructuredOutputAndToolStatus(t *testing.T) { //nolint:cy
 		`{"type":"assistant.message","data":{"content":"","outputTokens":3,"toolRequests":[{"toolCallId":"call-1","name":"bash","arguments":{"command":"echo ok"}}]}}`,
 		`{"type":"tool.execution_start","data":{"toolCallId":"call-1","toolName":"bash","arguments":{"command":"echo ok"}}}`,
 		`{"type":"tool.execution_complete","data":{"toolCallId":"call-1","success":true,"result":{"content":"ok\n"}}}`,
-		`{"type":"assistant.message","data":{"content":"final answer","outputTokens":7,"toolRequests":[]}}`,
+		`{"type":"assistant.message","data":{"content":"` + copilotFinalText + `","outputTokens":7,"toolRequests":[]}}`,
 		copilotResult,
 	}, "\n")
 	rt := newCopilotTestRuntime(t, runtime.ExecResult{Stdout: events})
@@ -212,7 +213,7 @@ func TestCopilotRunUsesStructuredOutputAndToolStatus(t *testing.T) { //nolint:cy
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.FinalMessage != "final answer" || res.SessionID != "session-408" || res.Turns != 1 {
+	if res.FinalMessage != copilotFinalText || res.SessionID != "session-408" || res.Turns != 1 {
 		t.Fatalf("result = %+v", res)
 	}
 	if !strings.Contains(rt.runCommand, "--output-format json") || !strings.Contains(rt.runCommand, "--no-auto-update") ||
@@ -225,7 +226,7 @@ func TestCopilotRunUsesStructuredOutputAndToolStatus(t *testing.T) { //nolint:cy
 	}
 	if len(res.Transcript) != 4 || res.Transcript[1].ToolCall.ID != "call-1" ||
 		res.Transcript[2].ToolResult.Status != toolStatusSuccess ||
-		res.Transcript[2].ToolResult.Content != "ok\n" || res.Transcript[3].Content != "final answer" {
+		res.Transcript[2].ToolResult.Content != "ok\n" || res.Transcript[3].Content != copilotFinalText {
 		t.Fatalf("transcript = %#v", res.Transcript)
 	}
 	if strings.Contains(rt.runCommand, copilotMockKey) || strings.Contains(rt.lastUploaded(), copilotMockKey) {
