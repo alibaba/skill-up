@@ -10,7 +10,7 @@ Run evaluation cases and generate reports:
 skill-up run [path] [flags]
 ```
 
-`path` points to `eval.yaml`. When omitted, skill-up looks for `evals/eval.yaml` in the current directory.
+`path` points to `eval.yaml`, or to a skill directory, which resolves to `<directory>/evals/eval.yaml`. When omitted, skill-up searches the current directory and its parents for `SKILL.md` together with `evals/eval.yaml`.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -34,6 +34,7 @@ Exit code `0` means all cases passed; `1` means a case failed or execution error
 
 ```bash
 skill-up run ./evals/eval.yaml
+skill-up run ./my-skill  # loads ./my-skill/evals/eval.yaml
 skill-up run ./evals/eval.yaml --include-case-name "basic-*"
 skill-up run ./evals/eval.yaml --exclude-case-name "*-old"
 skill-up run ./evals/eval.yaml --engine codex --model openai/gpt-4

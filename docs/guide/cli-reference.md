@@ -14,9 +14,9 @@ skill-up run [path] [flags]
 
 ### Argument
 
-| Argument | Description                                                                                                                                  |
-| :------: | :------------------------------------------------------------------------------------------------------------------------------------------: |
-| `path`   | Path to `eval.yaml`, or a skill directory, which resolves to `<directory>/evals/eval.yaml`. Defaults to `evals/eval.yaml` in the current dir |
+| Argument | Description                                                                                                                                                                                                 |
+| :------: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| `path`   | Path to `eval.yaml`, or a skill directory, which resolves to `<directory>/evals/eval.yaml`. When omitted, the current directory and its parents are searched for `SKILL.md` together with `evals/eval.yaml` |
 
 ### Flags
 
@@ -245,7 +245,7 @@ A directory passed via `--skill` that has no SKILL.md is itself a finding.
 Pass `--strict` to promote warnings to failures (exit 1), including the
 `--uncited` report when both flags are set; without it the command exits 0
 and only prints warnings. `--skill` cannot be combined with a positional
-eval.yaml path, and `--uncited` and `--strict` apply only to `--skill`.
+argument, and `--uncited` and `--strict` apply only to `--skill`.
 
 On success:
 

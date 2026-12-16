@@ -95,7 +95,7 @@ func validateMockedFixtures(skillDir string, result *config.EvalResult) error {
 // what a run actually installs after skills.include/skills.exclude filtering.
 func runSkillContentCheck(cmd *cobra.Command, args []string, skillDir string) error {
 	if len(args) > 0 {
-		return errors.New("pass either --skill <dir> or a path to eval.yaml, not both")
+		return errors.New("pass either --skill <dir> or a positional eval.yaml path or skill directory, not both")
 	}
 
 	var warnings []string
