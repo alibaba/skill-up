@@ -69,6 +69,7 @@ type SessionResult struct {
 	InputTokens       int                     `json:"input_tokens,omitempty"`
 	OutputTokens      int                     `json:"output_tokens,omitempty"`
 	Usage             *tokenusage.Counts      `json:"usage,omitempty"`
+	UsageByModel      []tokenusage.ModelUsage `json:"usage_by_model,omitempty"`
 	FinalMessage      string                  `json:"final_message,omitempty"`
 	Stderr            string                  `json:"stderr,omitempty"`
 	Transcript        transcript.Transcript   `json:"transcript,omitempty"`

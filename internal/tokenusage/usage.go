@@ -28,6 +28,8 @@ type Counts struct {
 	CacheWriteTokens *int `json:"cache_write_input_tokens,omitempty"`
 	TotalTokens      *int `json:"total_tokens,omitempty"`
 	Partial          bool `json:"partial,omitempty"`
+
+	aggregate bool
 }
 
 // Entry attributes one role's usage to the configuration and model it ran under.
@@ -40,6 +42,13 @@ type Entry struct {
 	JudgeType     string `json:"judge_type,omitempty"`
 	Provider      string `json:"provider,omitempty"`
 	Model         string `json:"model,omitempty"`
+}
+
+// ModelUsage pairs reported usage with the model that reported it.
+type ModelUsage struct {
+	Counts
+
+	Model string `json:"model,omitempty"`
 }
 
 // Report groups per-role usage. It is used both per case and aggregated for a run.
@@ -83,10 +92,15 @@ func (c Counts) OutputTotal() int {
 }
 
 // EffectiveTotal returns the reported total, or Input + Output when both are
-// known. It returns nil when neither form can be determined.
+// known on a single contribution. It returns nil when neither form can be
+// determined, including for an aggregate whose merged counters did not come
+// with a total.
 func (c Counts) EffectiveTotal() *int {
 	if c.TotalTokens != nil {
 		return c.TotalTokens
+	}
+	if c.aggregate {
+		return nil
 	}
 	if c.InputTokens != nil && c.OutputTokens != nil {
 		return Ptr(*c.InputTokens + *c.OutputTokens)
@@ -97,7 +111,8 @@ func (c Counts) EffectiveTotal() *int {
 // Sum adds the reported counters from a and b. A counter neither side reported
 // remains nil; if only one side reported a counter, the known value is kept
 // and Partial is set so callers do not mistake a partial sum for a complete
-// one.
+// one. Total derivation happens at each individual contribution, so the sum is
+// independent of grouping order.
 func Sum(a, b *Counts) *Counts {
 	if a == nil {
 		if b == nil {
@@ -109,7 +124,8 @@ func Sum(a, b *Counts) *Counts {
 		return a.Clone()
 	}
 	sum := &Counts{
-		Partial: a.Partial || b.Partial,
+		Partial:   a.Partial || b.Partial,
+		aggregate: true,
 	}
 	sum.InputTokens = sumPtr(a.InputTokens, b.InputTokens, &sum.Partial)
 	sum.OutputTokens = sumPtr(a.OutputTokens, b.OutputTokens, &sum.Partial)

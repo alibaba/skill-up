@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -326,12 +325,94 @@ func assertQwenSessionUsage(t *testing.T, finalMsg string, inTok, outTok int, pa
 		TotalTokens:     tokenusage.Ptr(265),
 		CacheReadTokens: tokenusage.Ptr(0),
 	}
-	if !reflect.DeepEqual(parsed.usage, wantUsage) {
+	if !qwenCountsEqual(parsed.usage, wantUsage) {
 		t.Fatalf("unexpected parsed usage: %#v", parsed.usage)
+	}
+	if len(parsed.usageByModel) != 1 || parsed.usageByModel[0].Model != "qwen3-coder-plus" {
+		t.Fatalf("unexpected per-model usage: %#v", parsed.usageByModel)
+	}
+	if !qwenCountsEqual(&parsed.usageByModel[0].Counts, wantUsage) {
+		t.Fatalf("unexpected per-model counts: %#v", parsed.usageByModel[0])
 	}
 	if parsed.legacyInputTokens != 150 || parsed.legacyOutputTokens != 10 {
 		t.Fatalf("legacy counters = %d/%d, want 150/10", parsed.legacyInputTokens, parsed.legacyOutputTokens)
 	}
+}
+
+func TestParseQwenSessionFileSeparatesUsageByModel(t *testing.T) {
+	t.Parallel()
+
+	lines := []string{
+		`{"type":"user","message":{"role":"user","parts":[{"text":"List the files."}]}}`,
+		`{"type":"assistant","model":"qwen3-coder-plus","message":{"role":"model","parts":[{"functionCall":{"id":"call_1","name":"run_shell_command","args":{"command":"ls"}}}]},"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":8,"thoughtsTokenCount":2,"totalTokenCount":110,"cachedContentTokenCount":0}}`,
+		`{"type":"assistant","model":"qwen3-max","message":{"role":"model","parts":[{"text":"There are two files: a.txt and b.txt."}]},"usageMetadata":{"promptTokenCount":150,"candidatesTokenCount":20,"thoughtsTokenCount":5,"totalTokenCount":175,"cachedContentTokenCount":10}}`,
+	}
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+
+	parsed := parseQwenSessionFileResult(path)
+	if parsed.model != "qwen3-max" {
+		t.Fatalf("observed model = %q, want last reported model qwen3-max", parsed.model)
+	}
+	wantAggregate := &tokenusage.Counts{
+		InputTokens:     tokenusage.Ptr(250),
+		OutputTokens:    tokenusage.Ptr(35),
+		TotalTokens:     tokenusage.Ptr(285),
+		CacheReadTokens: tokenusage.Ptr(10),
+	}
+	if !qwenCountsEqual(parsed.usage, wantAggregate) {
+		t.Fatalf("aggregate usage = %#v, want %#v", parsed.usage, wantAggregate)
+	}
+
+	wantByModel := []tokenusage.ModelUsage{
+		{
+			Model: "qwen3-coder-plus",
+			Counts: tokenusage.Counts{
+				InputTokens:     tokenusage.Ptr(100),
+				OutputTokens:    tokenusage.Ptr(10),
+				TotalTokens:     tokenusage.Ptr(110),
+				CacheReadTokens: tokenusage.Ptr(0),
+			},
+		},
+		{
+			Model: "qwen3-max",
+			Counts: tokenusage.Counts{
+				InputTokens:     tokenusage.Ptr(150),
+				OutputTokens:    tokenusage.Ptr(25),
+				TotalTokens:     tokenusage.Ptr(175),
+				CacheReadTokens: tokenusage.Ptr(10),
+			},
+		},
+	}
+	if len(parsed.usageByModel) != len(wantByModel) {
+		t.Fatalf("per-model usage = %#v, want %d entries", parsed.usageByModel, len(wantByModel))
+	}
+	for i, want := range wantByModel {
+		got := parsed.usageByModel[i]
+		if got.Model != want.Model || !qwenCountsEqual(&got.Counts, &want.Counts) {
+			t.Fatalf("per-model usage[%d] = %#v, want model %q counts %#v", i, got, want.Model, want.Counts)
+		}
+	}
+}
+
+func qwenCountsEqual(a, b *tokenusage.Counts) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return qwenOptionalIntEqual(a.InputTokens, b.InputTokens) &&
+		qwenOptionalIntEqual(a.OutputTokens, b.OutputTokens) &&
+		qwenOptionalIntEqual(a.CacheReadTokens, b.CacheReadTokens) &&
+		qwenOptionalIntEqual(a.CacheWriteTokens, b.CacheWriteTokens) &&
+		qwenOptionalIntEqual(a.TotalTokens, b.TotalTokens)
+}
+
+func qwenOptionalIntEqual(a, b *int) bool {
+	if (a == nil) != (b == nil) {
+		return false
+	}
+	return a == nil || *a == *b
 }
 
 func assertQwenSessionTranscript(t *testing.T, trans transcript.Transcript, callID string) {

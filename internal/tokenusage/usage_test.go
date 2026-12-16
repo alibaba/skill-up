@@ -207,6 +207,48 @@ func assertEffectiveTotals(t *testing.T) {
 	}
 }
 
+func TestSumTotalIsOrderIndependentAcrossContributions(t *testing.T) {
+	t.Parallel()
+
+	inputOnly := &Counts{InputTokens: Ptr(100)}
+	outputOnly := &Counts{OutputTokens: Ptr(20)}
+	totalOnly := &Counts{TotalTokens: Ptr(75)}
+
+	partialPair := Sum(inputOnly, outputOnly)
+	assertCountsShape(t, partialPair, 100, 20, -1, true)
+	if total := partialPair.EffectiveTotal(); total != nil {
+		t.Fatalf("aggregate effective total = %d, want unknown", *total)
+	}
+
+	contributions := []*Counts{inputOnly, outputOnly, totalOnly}
+	for _, order := range [][3]int{
+		{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0},
+	} {
+		a, b, c := contributions[order[0]], contributions[order[1]], contributions[order[2]]
+		assertCountsShape(t, Sum(Sum(a, b), c), 100, 20, 75, true)
+		assertCountsShape(t, Sum(a, Sum(b, c)), 100, 20, 75, true)
+	}
+}
+
+func assertCountsShape(t *testing.T, got *Counts, wantInput, wantOutput, wantTotal int, wantPartial bool) {
+	t.Helper()
+	if got == nil {
+		t.Fatal("sum = nil")
+	}
+	if got.InputTotal() != wantInput || got.OutputTotal() != wantOutput || got.Partial != wantPartial {
+		t.Fatalf("sum = %#v, want input %d output %d partial %t", got, wantInput, wantOutput, wantPartial)
+	}
+	if wantTotal < 0 {
+		if got.TotalTokens != nil {
+			t.Fatalf("sum total = %d, want unknown", *got.TotalTokens)
+		}
+		return
+	}
+	if got.TotalTokens == nil || *got.TotalTokens != wantTotal {
+		t.Fatalf("sum total = %#v, want %d", got.TotalTokens, wantTotal)
+	}
+}
+
 func TestMergeReportsKeepsUnknownIdentitySeparateRegardlessOfOrder(t *testing.T) {
 	t.Parallel()
 

@@ -260,6 +260,7 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	var finalMsg string
 	var inputTokens, outputTokens int
 	var usage *tokenusage.Counts
+	var usageByModel []tokenusage.ModelUsage
 	var model string
 	responses := -1
 
@@ -284,6 +285,7 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 				responses = parsed.responses
 			}
 			usage = parsed.usage
+			usageByModel = parsed.usageByModel
 			model = parsed.model
 			inputTokens = parsed.legacyInputTokens
 			outputTokens = parsed.legacyOutputTokens
@@ -320,6 +322,7 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
 		Usage:        usage,
+		UsageByModel: usageByModel,
 		FinalMessage: finalMsg,
 		Stderr:       result.Stderr,
 		Transcript:   trans,
@@ -421,6 +424,7 @@ type qwenSessionParseResult struct {
 	finalMsg           string
 	model              string
 	usage              *tokenusage.Counts
+	usageByModel       []tokenusage.ModelUsage
 	legacyInputTokens  int
 	legacyOutputTokens int
 	responses          int
@@ -437,6 +441,7 @@ func parseQwenSessionFileResult(sf string) qwenSessionParseResult {
 	turn := 0
 	var finalMsg, model string
 	var usage *tokenusage.Counts
+	var usageByModel []tokenusage.ModelUsage
 	legacyInputTokens, legacyOutputTokens := 0, 0
 	responses := 0
 
@@ -472,6 +477,7 @@ func parseQwenSessionFileResult(sf string) qwenSessionParseResult {
 			legacyOutputTokens = max(legacyOutputTokens, counts.OutputTotal())
 			if counts.Known() {
 				usage = tokenusage.Sum(usage, &counts)
+				usageByModel = addQwenModelUsage(usageByModel, model, &counts)
 			}
 		}
 	}
@@ -484,10 +490,23 @@ func parseQwenSessionFileResult(sf string) qwenSessionParseResult {
 		finalMsg:           finalMsg,
 		model:              model,
 		usage:              usage,
+		usageByModel:       usageByModel,
 		legacyInputTokens:  legacyInputTokens,
 		legacyOutputTokens: legacyOutputTokens,
 		responses:          responses,
 	}
+}
+
+func addQwenModelUsage(entries []tokenusage.ModelUsage, model string, counts *tokenusage.Counts) []tokenusage.ModelUsage {
+	for i := range entries {
+		if entries[i].Model == model {
+			if merged := tokenusage.Sum(&entries[i].Counts, counts); merged != nil {
+				entries[i].Counts = *merged
+			}
+			return entries
+		}
+	}
+	return append(entries, tokenusage.ModelUsage{Model: model, Counts: *counts.Clone()})
 }
 
 // appendQwenMessageParts projects one session line's parts into transcript

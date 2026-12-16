@@ -11,9 +11,7 @@ func (e *defaultEvaluator) attachCaseTokenUsage(result *EvalResult, caseCfg *con
 		return
 	}
 	report := &tokenusage.Report{
-		EvaluatedAgent: []tokenusage.Entry{
-			usageEntryFromSession(tokenusage.RoleEvaluatedAgent, configName, "", "", result.SessionResult),
-		},
+		EvaluatedAgent: usageEntriesFromSession(tokenusage.RoleEvaluatedAgent, configName, "", "", result.SessionResult),
 	}
 	if len(result.userSimulatorUsage) > 0 {
 		report.UserSimulator = make([]tokenusage.Entry, len(result.userSimulatorUsage))
@@ -46,9 +44,9 @@ func multiJudgeTokenUsage(outcomes []JudgeOutcome, configName string) []tokenusa
 		if session == nil && outcome.Result != nil {
 			session = outcome.Result.JudgeSession
 		}
-		entries = append(entries, usageEntryFromSession(
+		entries = append(entries, usageEntriesFromSession(
 			tokenusage.RoleJudge, configName, outcome.ID, outcome.Type, session,
-		))
+		)...)
 	}
 	return entries
 }
@@ -67,9 +65,9 @@ func plannedJudgeTokenUsage(plan config.JudgePlan, result *EvalResult, configNam
 		if id == "" {
 			id = member.Type
 		}
-		entries = append(entries, usageEntryFromSession(
+		entries = append(entries, usageEntriesFromSession(
 			tokenusage.RoleJudge, configName, id, member.Type, session,
-		))
+		)...)
 	}
 	return entries
 }
@@ -90,6 +88,31 @@ func usageEntryFromSession(role, configName, judgeID, judgeType string, session 
 		entry.Counts = *counts
 	}
 	return entry
+}
+
+// usageEntriesFromSession splits a session into one entry per model when the
+// agent reported usage by model; otherwise it keeps the single session entry.
+func usageEntriesFromSession(role, configName, judgeID, judgeType string, session *agent.SessionResult) []tokenusage.Entry {
+	if session == nil || len(session.UsageByModel) == 0 {
+		return []tokenusage.Entry{usageEntryFromSession(role, configName, judgeID, judgeType, session)}
+	}
+	entries := make([]tokenusage.Entry, 0, len(session.UsageByModel))
+	for _, modelUsage := range session.UsageByModel {
+		entry := tokenusage.Entry{
+			Role:          role,
+			Configuration: configName,
+			JudgeID:       judgeID,
+			JudgeType:     judgeType,
+			Provider:      session.AppliedProvider,
+			Model:         modelUsage.Model,
+			Counts:        *modelUsage.Clone(),
+		}
+		if entry.Model == "" && len(session.UsageByModel) == 1 {
+			entry.Model = firstNonEmptyString(session.Model, session.AppliedModel)
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }
 
 func firstNonEmptyString(values ...string) string {

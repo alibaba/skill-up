@@ -43,6 +43,74 @@ func TestUsageEntryFromSessionRetainsReportedAndAppliedIdentity(t *testing.T) {
 	}
 }
 
+func TestUsageEntriesFromSessionSplitsUsageByModel(t *testing.T) {
+	t.Parallel()
+
+	session := &agent.SessionResult{
+		AppliedProvider: "dashscope",
+		AppliedModel:    "qwen3-max",
+		Model:           "qwen3-max",
+		Usage: &tokenusage.Counts{
+			InputTokens:  tokenusage.Ptr(250),
+			OutputTokens: tokenusage.Ptr(35),
+			TotalTokens:  tokenusage.Ptr(285),
+		},
+		UsageByModel: []tokenusage.ModelUsage{
+			{
+				Model: "qwen3-coder-plus",
+				Counts: tokenusage.Counts{
+					InputTokens:  tokenusage.Ptr(100),
+					OutputTokens: tokenusage.Ptr(10),
+					TotalTokens:  tokenusage.Ptr(110),
+				},
+			},
+			{
+				Model: "qwen3-max",
+				Counts: tokenusage.Counts{
+					InputTokens:  tokenusage.Ptr(150),
+					OutputTokens: tokenusage.Ptr(25),
+					TotalTokens:  tokenusage.Ptr(175),
+				},
+			},
+		},
+	}
+	entries := usageEntriesFromSession(tokenusage.RoleEvaluatedAgent, ConfigurationWithSkill, "", "", session)
+	if len(entries) != 2 {
+		t.Fatalf("entries = %#v, want one per model", entries)
+	}
+	for i, want := range []struct {
+		model string
+		input int
+		total int
+	}{
+		{model: "qwen3-coder-plus", input: 100, total: 110},
+		{model: "qwen3-max", input: 150, total: 175},
+	} {
+		entry := entries[i]
+		if entry.Role != tokenusage.RoleEvaluatedAgent || entry.Configuration != ConfigurationWithSkill ||
+			entry.Provider != "dashscope" || entry.Model != want.model ||
+			entry.InputTokens == nil || *entry.InputTokens != want.input ||
+			entry.TotalTokens == nil || *entry.TotalTokens != want.total {
+			t.Fatalf("entry[%d] = %#v, want model %q input %d total %d", i, entry, want.model, want.input, want.total)
+		}
+	}
+}
+
+func TestUsageEntriesFromSessionFallsBackToAppliedModelForSingleBucket(t *testing.T) {
+	t.Parallel()
+
+	session := &agent.SessionResult{
+		AppliedModel: "qwen-applied",
+		UsageByModel: []tokenusage.ModelUsage{{
+			Counts: tokenusage.Counts{InputTokens: tokenusage.Ptr(40)},
+		}},
+	}
+	entries := usageEntriesFromSession(tokenusage.RoleEvaluatedAgent, ConfigurationWithSkill, "", "", session)
+	if len(entries) != 1 || entries[0].Model != "qwen-applied" || entries[0].InputTokens == nil || *entries[0].InputTokens != 40 {
+		t.Fatalf("entries = %#v, want applied model fallback", entries)
+	}
+}
+
 func TestExecuteCaseTokenUsageSplitsAgentAndEachJudge(t *testing.T) {
 	t.Parallel()
 
