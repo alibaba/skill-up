@@ -813,6 +813,8 @@ judge:
 
 这些规则读取轮次结果，只有配置了 `input.turns` 或 `user_simulator.scenario` 的用例才会记录轮次结果。如果用例只有 `input.prompt`，无论规则写在用例自己的 judge 中，还是写在用例从 `eval.yaml` 继承的 judge 中，配置校验都会拒绝。
 
+此外，引擎还必须支持会话恢复（见上文的 Agent 支持矩阵）。回退为批量模式的引擎（如 `qwen_code`）会把所有脚本轮次拼接成一条 prompt 发送，不记录轮次结果。此时配置校验可以通过，但所有按轮次规则都判定为不满足：`success` 规则失败，`failure` 规则不会触发，因此 `failure` 下的 `tool_called_in_turn` 可能漏掉一次工具调用。批量模式下请改用 `tool_called` 等针对整次运行的规则。
+
 失败行为：
 
 - 不存在的轮次（未执行） → 断言失败。
