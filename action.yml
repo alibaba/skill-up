@@ -13,7 +13,7 @@ branding:
 
 inputs:
   engine:
-    description: 'Agent engine: claude_code / codex / copilot / qodercli / qwen_code. Leave empty to let the repo''s eval.yaml declare it. The copilot engine needs a runner image that ships the GitHub Copilot CLI; the image digest pinned below does not include it yet, so copilot runs fail at preflight until that image is rebuilt — override with `container:` or wait for the image bump (see the header comment).'
+    description: 'Agent engine: claude_code / codex / copilot / qodercli / qwen_code. Leave empty to let the repo''s eval.yaml declare it. The copilot engine needs a runner image rebuilt from action/Dockerfile that ships the GitHub Copilot CLI. The digest pinned below predates it, and the `main.py` baked into that image rejects `copilot` as an unknown engine, so use another engine until the repository pins the rebuilt image digest (see the header comment).'
     required: false
     default: ''
   model:
@@ -71,14 +71,18 @@ outputs:
 #
 # Engine/image coordination: the digest pinned below predates the built-in
 # GitHub Copilot CLI engine, so its image has neither the engine mapping nor
-# `copilot`. Selecting `engine: copilot` against the shipped action therefore
-# fails at preflight with an explicit message instead of crashing later. The
-# image is rebuilt from action/Dockerfile (which installs
+# `copilot`. The action code is baked into the image (`COPY main.py /action/`),
+# so until the repository rebuilds the image and pins the new digest, selecting
+# `engine: copilot` through the published action is rejected as an unknown
+# engine by that older `main.py`, which exits before any preflight runs. A
+# caller has no way to swap the image of a container action (a job-level
+# container runs alongside the action's own container rather than replacing
+# it). The image is rebuilt from action/Dockerfile (which installs
 # `@github/copilot@1.0.126` plus system OpenSSL) by the repo's own workflow;
 # publishing that digest is a repository-side step, not part of this change.
-# Until it lands, callers who need copilot must override the image in their
-# workflow (`jobs.<id>.container:` with a tag they built from action/Dockerfile)
-# or wait for the digest bump.
+# Until it lands, callers who need copilot have to wait for the digest bump or
+# use another engine, or run `skill-up --engine copilot` directly instead of
+# the published action.
 runs:
   using: docker
   # skill-up 0.7.0 / Claude Code 2.1.251 / QoderCLI 1.1.41; built in run 47791472932.

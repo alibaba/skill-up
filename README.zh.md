@@ -355,9 +355,11 @@ secret。runner 镜像是 public 的,无需额外 registry 鉴权。
 就是「拉镜像、评测」。完整入参/产出见 [`action.yml`](action.yml)。
 
 > `action.yml` 里 pin 的 runner 镜像 digest 早于 `copilot` 引擎,尚未安装
-> GitHub Copilot CLI;选 `engine: copilot` 会在 action 的 preflight 阶段明确
-> 报错。重建后的镜像需要由仓库方发布;在此之前请在 workflow 里用 `container:`
-> 覆盖镜像,或改用其他引擎。
+> GitHub Copilot CLI。action 代码是烤进镜像里的,所以通过已发布 action 选
+> `engine: copilot` 会在任何 preflight 之前就被当作未知引擎拒绝,调用者也没
+> 有替换容器 action 镜像的办法。镜像需要由仓库方按 `action/Dockerfile` 重建
+> 并把新 digest pin 进 `action.yml`;在此之前请改用其他引擎,或直接运行
+> `skill-up --engine copilot`。
 
 ### 版本引用
 

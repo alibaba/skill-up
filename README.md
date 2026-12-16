@@ -450,10 +450,12 @@ runner image, so a run is just "pull image, eval". See [`action.yml`](action.yml
 for the full input/output reference.
 
 > The runner image digest pinned in `action.yml` predates the `copilot` engine
-> and does not install the GitHub Copilot CLI. Selecting `engine: copilot`
-> fails at the action's preflight with an explicit message. A rebuilt image
-> has to be published by the repository; until then, override the image with
-> `container:` in your workflow or use another engine.
+> and does not install the GitHub Copilot CLI. The action code is baked into
+> that image, so selecting `engine: copilot` through the published action is
+> rejected as an unknown engine before any preflight runs, and a caller has no
+> way to swap a container action's image. The image has to be rebuilt from
+> `action/Dockerfile` and its digest pinned by the repository; until then, use
+> another engine or run `skill-up --engine copilot` directly.
 
 ### Bundled skill-up version
 
