@@ -99,7 +99,7 @@ const (
 	codexCommandToolName        = "command_execution"
 	codexStdoutArtifactPath     = "stdout.json"
 	codexRunArtifactPrefix      = "skill-up-codex."
-	codexDefaultRecordBytes     = 16 << 20
+	defaultJSONLRecordBytes     = 16 << 20
 	codexDefaultOutputBytes     = 256 << 20
 )
 
@@ -110,7 +110,7 @@ type codexJSONLLimits struct {
 
 func (a *CodexAgent) jsonlLimits(ctx context.Context) codexJSONLLimits {
 	return codexJSONLLimits{
-		recordBytes: positiveCodexByteKwarg(ctx, a.Cfg.Kwargs, KwargMaxJSONLRecordBytes, codexDefaultRecordBytes),
+		recordBytes: positiveCodexByteKwarg(ctx, a.Cfg.Kwargs, KwargMaxJSONLRecordBytes, defaultJSONLRecordBytes),
 		outputBytes: int64(positiveCodexByteKwarg(ctx, a.Cfg.Kwargs, KwargMaxJSONLOutputBytes, codexDefaultOutputBytes)),
 	}
 }
@@ -1145,7 +1145,7 @@ type codexOutputParseResult struct {
 }
 
 func parseCodexOutput(ctx context.Context, output string) codexOutputParseResult {
-	return parseCodexOutputWithLimit(ctx, strings.NewReader(output), codexDefaultRecordBytes)
+	return parseCodexOutputWithLimit(ctx, strings.NewReader(output), defaultJSONLRecordBytes)
 }
 
 func parseCodexOutputFile(ctx context.Context, outputPath string, maxRecordBytes int) codexOutputParseResult {
@@ -1163,7 +1163,7 @@ func parseCodexOutputWithLimit(ctx context.Context, reader io.Reader, maxRecordB
 		mcpToolCalls:      make(map[string]int),
 	}
 
-	err := readCodexJSONLRecords(reader, "Codex stdout", maxRecordBytes, func(rawLine []byte) {
+	err := readJSONLRecords(reader, "Codex stdout", maxRecordBytes, func(rawLine []byte) {
 		line := strings.TrimSpace(string(rawLine))
 		if line == "" || !strings.HasPrefix(line, "{") {
 			return
@@ -1183,7 +1183,7 @@ func parseCodexOutputWithLimit(ctx context.Context, reader io.Reader, maxRecordB
 	}
 }
 
-func readCodexJSONLRecords(reader io.Reader, source string, maxRecordBytes int, apply func([]byte)) error {
+func readJSONLRecords(reader io.Reader, source string, maxRecordBytes int, apply func([]byte)) error {
 	if maxRecordBytes <= 0 {
 		return fmt.Errorf("%s JSONL record limit must be positive", source)
 	}
@@ -1480,7 +1480,7 @@ type codexSessionItem struct {
 }
 
 func parseCodexSessionFile(sessionFile string) codexSessionParseResult {
-	return parseCodexSessionFileWithLimit(sessionFile, codexDefaultRecordBytes)
+	return parseCodexSessionFileWithLimit(sessionFile, defaultJSONLRecordBytes)
 }
 
 func parseCodexSessionFileWithLimit(sessionFile string, maxRecordBytes int) codexSessionParseResult {
@@ -1493,7 +1493,7 @@ func parseCodexSessionFileWithLimit(sessionFile string, maxRecordBytes int) code
 	parsed := codexSessionParseResult{}
 	currentTurn := 0
 
-	readErr := readCodexJSONLRecords(file, "Codex session", maxRecordBytes, func(rawLine []byte) {
+	readErr := readJSONLRecords(file, "Codex session", maxRecordBytes, func(rawLine []byte) {
 		line := bytes.TrimSpace(rawLine)
 		if len(line) == 0 || bytes.Equal(line, []byte("[]")) || bytes.Equal(line, []byte("{}")) {
 			return

@@ -503,7 +503,7 @@ func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, op
 	generatedFiles, cleanupSession = withDownloadedSession(
 		cleanupCtx, rt, opts.ArtifactDir, findClaudeSessionFile(cleanupCtx, rt), generatedFiles,
 		func(artifactPath string) {
-			parsed := parseSessionFileResult(artifactPath)
+			parsed := parseSessionFileResult(ctx, artifactPath)
 			if len(parsed.transcript) > 0 {
 				trans = parsed.transcript
 				finalMsg = parsed.finalMsg
@@ -1021,8 +1021,8 @@ func mapsClone(m map[string]string) map[string]string {
 // output_tokens (high-water over the file). After a mid-file reset, earlier
 // peaks can still dominate; that matches "best single reading" without summing
 // duplicate cumulative snapshots.
-func parseSessionFile(sf string) (trans transcript.Transcript, finalMsg string, inputTokens int, outputTokens int) { //nolint:revive,nonamedreturns // named returns required by revive confusing-results
-	parsed := parseSessionFileResult(sf)
+func parseSessionFile(ctx context.Context, sf string) (trans transcript.Transcript, finalMsg string, inputTokens int, outputTokens int) { //nolint:revive,nonamedreturns // named returns required by revive confusing-results
+	parsed := parseSessionFileResult(ctx, sf)
 	if parsed.usage != nil {
 		inputTokens = parsed.usage.InputTotal()
 		outputTokens = parsed.usage.OutputTotal()
@@ -1062,7 +1062,7 @@ func (s *claudeSessionParseState) applyEvent(event claudeEvent) {
 	}
 }
 
-func parseSessionFileResult(sf string) claudeSessionParseResult {
+func parseSessionFileResult(ctx context.Context, sf string) claudeSessionParseResult {
 	file, err := os.Open(sf)
 	if err != nil {
 		return claudeSessionParseResult{}
@@ -1071,30 +1071,27 @@ func parseSessionFileResult(sf string) claudeSessionParseResult {
 
 	var state claudeSessionParseState
 
-	scanner := bufio.NewScanner(file)
-	const maxTokenLen = 1024 * 1024
-	buf := make([]byte, maxTokenLen)
-	scanner.Buffer(buf, maxTokenLen)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	readErr := readJSONLRecords(file, "session", defaultJSONLRecordBytes, func(rawLine []byte) {
+		line := strings.TrimSpace(string(rawLine))
 		if line == "" || line == "[]" || line == "{}" {
-			continue
+			return
 		}
 
 		var event claudeEvent
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			continue
+			return
 		}
 		state.applyEvent(event)
-	}
+	})
 
 	finalMsg := state.finalMsg
 	if finalMsg == "" {
 		finalMsg = lastClaudeAssistantMessage(state.messages)
 	}
 
-	_ = scanner.Err()
+	if readErr != nil {
+		logging.WarnContextf(ctx, "stopped reading session file %s: %v", sf, readErr)
+	}
 
 	return claudeSessionParseResult{
 		transcript: state.messages,
