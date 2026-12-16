@@ -42,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
+- A mocked MCP tool response now inserts an object or array argument as JSON
+  when it uses a `{{params.<name>}}` placeholder. An object used to appear as
+  `[object Object]` and an array as a comma list, such as `bug,p1` for
+  `["bug","p1"]`. Strings, numbers, booleans and missing arguments render as
+  before.
+
 - `skill-up compare` no longer reports identical start and end times as
   changed. Timestamps whose UTC offset is not a whole number of hours, such
   as `+05:30` or `+05:45`, could be marked `"changed": true` even when a

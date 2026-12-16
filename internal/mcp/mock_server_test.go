@@ -125,7 +125,10 @@ func toolCallText(t *testing.T, resp map[string]any) string {
 	if !ok {
 		t.Fatalf("content[0] is not an object: %v", content[0])
 	}
-	text, _ := first["text"].(string)
+	text, ok := first["text"].(string)
+	if !ok {
+		t.Fatalf("content[0] has no text: %v", first)
+	}
 	return text
 }
 
@@ -343,6 +346,60 @@ func TestMockedGenericServer_ToolsFormat(t *testing.T) {
 	}
 	if got := callTool(t, proc, 4, "create_publish_plan_simple", map[string]any{"unexpected": true}); got != `{"id":999,"name":""}` {
 		t.Fatalf("tools/call with off-schema arguments returned %q, want the fixture response", got)
+	}
+}
+
+// TestMockedGenericServer_RendersParamsByType inserts an object or array
+// argument as its JSON text and keeps the existing text for every other
+// argument type, a missing argument, and the default fallback.
+func TestMockedGenericServer_RendersParamsByType(t *testing.T) {
+	proc := startGenericMockServer(t, parseMockFixture(t, `tools:
+  whole:
+    response: "{{params.value}}"
+  embedded:
+    response: "value={{params.value}};"
+  nested:
+    response: {value: "{{params.value}}"}
+  path:
+    response: "{{params.value.a}}"
+  fallback:
+    response: "{{params.value | default:'none'}}"
+`))
+
+	for i, tc := range []struct {
+		name string
+		tool string
+		args map[string]any
+		want string
+	}{
+		{name: "object", tool: "whole", args: map[string]any{"value": map[string]any{"a": 1}}, want: `{"a":1}`},
+		{name: "array", tool: "whole", args: map[string]any{"value": []any{"bug", "p1"}}, want: `["bug","p1"]`},
+		{name: "empty object", tool: "whole", args: map[string]any{"value": map[string]any{}}, want: `{}`},
+		{name: "empty array", tool: "whole", args: map[string]any{"value": []any{}}, want: `[]`},
+		{name: "array of objects", tool: "whole", args: map[string]any{"value": []any{map[string]any{"id": 7}}}, want: `[{"id":7}]`},
+		{name: "object inside text", tool: "embedded", args: map[string]any{"value": map[string]any{"a": 1}}, want: `value={"a":1};`},
+		{name: "array in a response object", tool: "nested", args: map[string]any{"value": []any{"bug", "p1"}}, want: `{"value":"[\"bug\",\"p1\"]"}`},
+		{name: "object with fallback", tool: "fallback", args: map[string]any{"value": map[string]any{"a": 1}}, want: `{"a":1}`},
+		{name: "string", tool: "whole", args: map[string]any{"value": "alpha"}, want: "alpha"},
+		{name: "string with JSON text", tool: "whole", args: map[string]any{"value": `{"a":1}`}, want: `{"a":1}`},
+		{name: "integer", tool: "whole", args: map[string]any{"value": 3}, want: "3"},
+		{name: "float", tool: "whole", args: map[string]any{"value": 2.5}, want: "2.5"},
+		{name: "zero", tool: "whole", args: map[string]any{"value": 0}, want: "0"},
+		{name: "true", tool: "whole", args: map[string]any{"value": true}, want: "true"},
+		{name: "false", tool: "whole", args: map[string]any{"value": false}, want: "false"},
+		{name: "null", tool: "whole", args: map[string]any{"value": nil}, want: ""},
+		{name: "missing", tool: "whole", args: map[string]any{}, want: ""},
+		{name: "empty string", tool: "whole", args: map[string]any{"value": ""}, want: ""},
+		{name: "number inside text", tool: "embedded", args: map[string]any{"value": 3}, want: "value=3;"},
+		{name: "number in a response object", tool: "nested", args: map[string]any{"value": 3}, want: `{"value":"3"}`},
+		{name: "path into an object", tool: "path", args: map[string]any{"value": map[string]any{"a": 1}}, want: "1"},
+		{name: "null with fallback", tool: "fallback", args: map[string]any{"value": nil}, want: "none"},
+		{name: "missing with fallback", tool: "fallback", args: map[string]any{}, want: "none"},
+		{name: "number with fallback", tool: "fallback", args: map[string]any{"value": 3}, want: "3"},
+	} {
+		if got := callTool(t, proc, 2+i, tc.tool, tc.args); got != tc.want {
+			t.Errorf("%s: %s returned %q, want %q", tc.name, tc.tool, got, tc.want)
+		}
 	}
 }
 

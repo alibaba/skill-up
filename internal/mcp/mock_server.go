@@ -220,7 +220,7 @@ function render(value, params) {
     return value.replace(/\{\{\s*params\.([A-Za-z0-9_.$-]+)(?:\s*\|\s*default:\s*['"]([^'"]*)['"])?\s*\}\}/g, (_match, path, fallback) => {
       const found = getPath(params, path);
       if (found === undefined || found === null || found === "") return fallback === undefined ? "" : fallback;
-      return String(found);
+      return typeof found === "object" ? JSON.stringify(found) : String(found);
     });
   }
   if (Array.isArray(value)) return value.map(item => render(item, params));
