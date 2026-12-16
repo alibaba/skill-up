@@ -958,7 +958,7 @@ func buildAggregateResult(state *multiTurnState, lastResult *agent.SessionResult
 		agg.Artifacts = state.artifacts
 	}
 	// FinalMessage is the response from the last completed turn.
-	if msg := lastCompletedResponse(state.turnResults); msg != "" {
+	if msg, _ := lastCompletedResponse(state.turnResults); msg != "" {
 		agg.FinalMessage = msg
 	}
 	return &agg
@@ -975,14 +975,15 @@ func countCompletedTurns(results []TurnResult) int {
 	return n
 }
 
-// lastCompletedResponse returns the Response from the last TurnCompleted result.
-func lastCompletedResponse(results []TurnResult) string {
+// lastCompletedResponse returns the Response from the last TurnCompleted result
+// and whether any turn completed; a completed turn may have an empty response.
+func lastCompletedResponse(results []TurnResult) (string, bool) {
 	for i := len(results) - 1; i >= 0; i-- {
 		if results[i].Status == TurnCompleted {
-			return results[i].Response
+			return results[i].Response, true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // multiTurnStatus determines the overall case status from turn results.
@@ -1113,6 +1114,14 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 
 	// All turns completed (or completed + skipped with on_fail=skip_remaining
 	// that still produced judgeable data) — proceed to judge evaluation.
+	// A last turn that did not complete means skip_remaining stopped the run.
+	// The aggregate transcript then ends with the failed turn's reply, so grade
+	// the last completed turn's response instead.
+	if turnResults[len(turnResults)-1].Status != TurnCompleted {
+		if msg, ok := lastCompletedResponse(turnResults); ok {
+			result.FinalMessage = msg
+		}
+	}
 	turnsTotal := len(turnResults)
 	return e.evaluateCaseSession(ctx, rt, caseCfg, configName, judgeCfg, turnsTotal, runAgent, aggregateSession, result)
 }
