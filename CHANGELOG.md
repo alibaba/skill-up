@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `trust_tools` engine kwarg to approve selected tools in headless mode.
   Existing custom wrappers named `kiro` or `kiro-cli` must use a different name.
 
+- Mocked MCP tool responses accept a `| json` filter on a `params` placeholder:
+  `{{params.tags | json}}` inserts the argument as JSON text, such as
+  `["bug","p1"]`, where the plain placeholder inserts `bug,p1` and shows an
+  object as `[object Object]`. Plain placeholders render as before.
+
 ### Changed
 
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
