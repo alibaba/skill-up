@@ -717,7 +717,7 @@ func TestQoderSessionJSONL_ParseSessionFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	trans, finalMsg, inputTokens, outputTokens := parseSessionFile(sessionFile)
+	trans, finalMsg, inputTokens, outputTokens := parseSessionFile(context.Background(), sessionFile)
 
 	if len(trans) < 2 {
 		t.Fatalf("expected at least 2 messages, got %d", len(trans))
@@ -749,7 +749,7 @@ func TestQoderSessionJSONL_ParseMCPToolCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	trans, finalMsg, _, _ := parseSessionFile(sessionFile)
+	trans, finalMsg, _, _ := parseSessionFile(context.Background(), sessionFile)
 
 	if finalMsg != "done" {
 		t.Fatalf("finalMsg = %q, want done", finalMsg)

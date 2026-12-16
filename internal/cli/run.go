@@ -74,7 +74,7 @@ func (v *verbosityValue) Type() string {
 }
 
 var runCmd = &cobra.Command{
-	Use:   "run [path to eval.yaml]",
+	Use:   "run [path to eval.yaml or skill directory]",
 	Short: "Run evaluation cases",
 	Long: `Run evaluation cases against an Agent Engine and produce reports.
 
@@ -87,12 +87,15 @@ selected after --include-case-name / --exclude-case-name filters, so an invalid
 case that is filtered out does not block the run. Use 'skill-up validate' to
 validate the whole suite (every case) regardless of filters.
 
+The argument is a path to eval.yaml, or a skill directory, which resolves to
+<directory>/evals/eval.yaml. validate and list-cases accept the same two forms.
 If no path is given, the current directory and its parents are searched for
 SKILL.md together with evals/eval.yaml (skill layout); the first match wins.
 
 Examples:
   skill-up run
   skill-up run ./evals/eval.yaml
+  skill-up run ./my-skill  # loads ./my-skill/evals/eval.yaml
   skill-up run ./evals/eval.yaml --include-case-name "basic-*"
   skill-up run ./evals/eval.yaml --format json --format junit`,
 	Args: usageOnError(cobra.MaximumNArgs(1)),
@@ -840,7 +843,14 @@ func discoverAutoEvalRootFromSkillTree() (string, error) {
 
 func resolveEvalPath(ctx context.Context, args []string) (string, error) {
 	if len(args) > 0 {
-		return args[0], nil
+		if !isDirectory(args[0]) {
+			return args[0], nil
+		}
+		evalPath := filepath.Join(args[0], "evals", "eval.yaml")
+		if !isRegularFile(evalPath) {
+			return "", fmt.Errorf("eval.yaml not found at %s", args[0])
+		}
+		return evalPath, nil
 	}
 
 	p, err := discoverEvalYAMLFromSkillTree()
