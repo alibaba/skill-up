@@ -40,8 +40,7 @@ const (
 	customTransportHTTP  = "http"
 )
 
-// IsBuiltinEngineName reports whether name matches a built-in agent. A
-// built-in engine ignores any engine.custom block. The set of names is
+// IsBuiltinEngineName reports whether name matches a built-in agent. The set of names is
 // defined once in internal/agentkind so the agent factory and config
 // validator share a single source of truth (no more "keep in sync" lists).
 func IsBuiltinEngineName(name string) bool {
@@ -1055,10 +1054,13 @@ func duplicateCaseIDErrors(cases []*CaseConfig) []string {
 
 // validateEngine checks engine.custom against the Custom Engine contract.
 // A non-built-in engine.name requires an engine.custom block; a built-in
-// engine.name ignores engine.custom entirely.
+// engine.name ignores engine.custom except for Kiro's reserved names.
 func validateEngine(engine EngineConfig) []string {
 	if engine.Name == "" {
 		return nil
+	}
+	if agentkind.IsKiro(engine.Name) && engine.Custom != nil {
+		return []string{agentkind.KiroCustomConflict}
 	}
 	if IsBuiltinEngineName(engine.Name) {
 		return nil

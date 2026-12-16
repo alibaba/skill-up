@@ -24,6 +24,8 @@ const (
 	ProtocolOpenAI = credential.ProtocolOpenAI
 	// ProtocolQoder is Qoder CLI's managed local protocol and authentication flow.
 	ProtocolQoder = credential.ProtocolQoder
+	// ProtocolKiro uses Kiro CLI's native connection.
+	ProtocolKiro = credential.ProtocolKiro
 	// ProtocolCustom delegates protocol behavior to a custom engine definition.
 	ProtocolCustom = credential.ProtocolCustom
 )
@@ -73,6 +75,8 @@ func CapabilitiesForEngine(engineName string) Capabilities {
 			SupportsVersion: agentkind.SupportsVersion(engineName),
 			SupportedKwargs: slices.Clone(codexKwargs),
 		}
+	case agentkind.Kiro, agentkind.KiroCLIAlias:
+		return Capabilities{Protocol: ProtocolKiro, ModelPolicy: ModelPolicyPassthrough, SupportedKwargs: []string{KwargTrustTools}}
 	case agentkind.OpenCode:
 		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
 	case agentkind.QoderCLI, agentkind.QoderAlias, agentkind.QoderCLIAlias:
@@ -238,10 +242,11 @@ func appliedModelConnection(
 }
 
 func resolveAppliedProvider(params *credential.ResolvedAgentConfig, capabilities Capabilities) string {
-	if capabilities.Protocol == ProtocolQoder {
-		// Qoder owns provider routing and authentication. A provider namespace
-		// can participate in requested-value compatibility, but it is not sent
-		// to qodercli.
+	if capabilities.Protocol == ProtocolKiro && (params.Provider != "" || params.APIKey != "" || params.BaseURL != "") {
+		params.Warnings = appendUniqueWarning(params.Warnings, "Kiro ignores provider, API key and base URL overrides. Sign in to Kiro or set KIRO_API_KEY in the runtime.")
+	}
+	if capabilities.Protocol == ProtocolQoder || capabilities.Protocol == ProtocolKiro {
+		// These CLIs own routing and authentication.
 		params.AppliedAPIKey = ""
 		params.AppliedBaseURL = ""
 		return ""

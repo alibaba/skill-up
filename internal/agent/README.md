@@ -50,6 +50,7 @@ internal/agent/
 ├── factory.go         # DetectAgent / DetectAgentWithResolvedConfig factory functions
 ├── claude_code.go     # ClaudeCodeAgent implementation
 ├── qodercli.go        # QoderCLIAgent implementation
+├── kiro.go            # Kiro CLI adapter and stream parser
 ├── codex.go           # CodexAgent implementation (OpenAI Codex CLI)
 ├── qwen_code.go       # QwenCodeAgent implementation (Qwen Code CLI, OpenAI-compatible)
 ├── cli.go             # CLIAgent base implementation (for generic CLI tools)

@@ -88,9 +88,10 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # 可选的 CLI 具体版本；语义见下文
   # kwargs:
+  #   trust_tools: fs_read         # kiro 可选：以逗号分隔的工具 ID
   #   edition: cn                 # qodercli 可选：global（默认）/ cn
   model:
     provider: dashscope           # 模型供应商
@@ -226,7 +227,7 @@ workspace，因此 `collect_artifacts` 的 glob 不会（也不应）命中它�
 
 ### 自定义 Engine（Custom Engine）
 
-当 `engine.name` 不是内置引擎（`claude_code` / `codex` / `qodercli` / `qwen_code`）时，必须再写一个 `engine.custom` 段来告诉 skill-up 怎么调用你的 Agent。`transport: local`（在 runtime 内执行命令）和 `transport: http`（调用 HTTP agent 服务）均已支持。
+当 `engine.name` 不是内置引擎（`claude_code` / `codex` / `kiro` / `opencode` / `qodercli` / `qwen_code`）时，必须再写一个 `engine.custom` 段来告诉 skill-up 怎么调用你的 Agent。`transport: local`（在 runtime 内执行命令）和 `transport: http`（调用 HTTP agent 服务）均已支持。
 
 ```yaml
 engine:
@@ -779,6 +780,7 @@ input:
 | `claude_code` | 是 | `--resume` 标志 + 会话 ID |
 | `qodercli` | 是 | `-r <session-id>` 标志 |
 | `codex` | 是 | `codex resume <thread-id>` 命令 |
+| `kiro` | 是 | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | 是 | `opencode run --session <session-id>` |
 | `qwen_code` | 尚不支持 | 回退为批量模式 |
 | `custom` | 尚不支持 | 回退为批量模式 |
@@ -1357,6 +1359,22 @@ skill-up run ./evals/eval.yaml --engine qodercli --provider qoder --model 'team/
 ```
 
 这里的 provider 仅用于消除 CLI 解析歧义，路由和认证仍由 Qoder 管理。自定义模型需先在 Qoder 中配置。
+
+### Kiro CLI
+
+如果自定义包装器使用了 `kiro` 或 `kiro-cli`，请改名（例如 `engine.name: local-kiro`），或删除 `engine.custom` 以使用内置适配器。显式指定 `--model auto` 或 `engine.model.name: auto` 会启用 Kiro 的自动选择模式。省略模型则保留运行环境的默认值。`ZCODE_MODEL` 等提供商环境变量不会覆盖 Kiro 的模型选择。
+
+对于 `tool_called`，优先使用 Kiro 为该次调用提供的工具 ID。如果没有显式的工具 ID，适配器会提取调用 ID 中 `_tooluse_` 之前的前缀（例如 `run_command_tooluse_abc` 中的 `run_command`）。两者都没有时，使用显示标题。
+
+在运行环境中安装支持[非交互式 JSON 输出](https://kiro.dev/docs/cli/headless/)和 `--resume-id` 的 `kiro-cli`，登录或设置环境变量 `KIRO_API_KEY`。将 `engine.name` 设为 `kiro`（别名 `kiro-cli`），也可以直接运行：
+
+```bash
+skill-up run ./evals/eval.yaml --engine kiro
+```
+
+适配器将 [Skill](https://kiro.dev/docs/cli/skills/) 安装到工作区的 `.kiro/skills/`，原样传递 `--model`。工具权限由 Kiro 控制。[非交互模式](https://kiro.dev/docs/cli/headless/)下可传入 `--engine-kwarg trust_tools=fs_read`，工具 ID 以安装的 Kiro 版本为准。Kiro 会拒绝需要交互确认的调用。旧式 `judge.model` 会继承被测引擎的工具列表。若需独立权限，请单独配置 `judge.engine`。受信任的工具可以访问工作区之外的路径，在 `none` 环境中使用宿主用户权限。
+
+运行环境需要 Bash 和已认证的 Kiro CLI。通用 provider、API 密钥和端点覆盖参数会被忽略。GitHub Action 自带的镜像不包含 Kiro。适配器从 `runFinished` 读取最终回复，若回复被截断则报错。该适配器不安装 MCP 服务器，也不选择 CLI 版本。
 
 ### OpenCode 引擎
 

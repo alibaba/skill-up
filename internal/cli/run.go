@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/alibaba/skill-up/internal/agent"
+	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/evaluator"
@@ -110,7 +111,7 @@ func init() {
 	runCmd.Flags().String("engine", "", "Override engine name")
 	runCmd.Flags().String(runtimeFlagName, "", "Override environment.type (none, opensandbox, docker)")
 	runCmd.Flags().String("provider", "", "Override model provider; when set, --model is treated as an opaque model name")
-	runCmd.Flags().String("model", "", "Override model (opaque for opencode or when --provider is set; otherwise accepts legacy provider/name)")
+	runCmd.Flags().String("model", "", "Override model (opaque for opencode, kiro or when --provider is set; otherwise accepts legacy provider/name)")
 	runCmd.Flags().String("api-key", "", "API key for the model provider")
 	runCmd.Flags().Int("parallelism", 0, "Override cases.parallelism. Must be between 1 and 256 when specified")
 	runCmd.Flags().Bool("baseline", false, "Override benchmark.enabled to true for this run")
@@ -523,6 +524,10 @@ func resolveEvalConfig(evalCfg *config.EvalConfig, engineName string) *config.Ev
 		evalCfg = config.DefaultEvalConfig()
 	}
 
+	if agentkind.IsKiro(engineName) && !agentkind.IsKiro(evalCfg.Engine.Name) {
+		// An explicit override replaces an unrelated wrapper.
+		evalCfg.Engine.Custom = nil
+	}
 	evalCfg.Engine.Name = engineName
 
 	return evalCfg

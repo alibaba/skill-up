@@ -8,7 +8,7 @@ claim that every current precedence rule is ideal.
 
 | Term | Meaning |
 | --- | --- |
-| Engine | The CLI adapter skill-up executes, such as `claude_code`, `codex`, `qodercli`, `qwen_code`, or a custom engine. |
+| Engine | The CLI adapter skill-up executes, such as `claude_code`, `codex`, `kiro`, `qodercli`, `qwen_code`, or a custom engine. |
 | Protocol | The API protocol selected by the engine adapter. It is not selected by `provider`. |
 | Provider | The namespace used to look up model, credential, and endpoint configuration. |
 | Model name | The upstream model identifier. It may contain `/` when the upstream service uses an opaque slashed identifier. |
@@ -27,6 +27,7 @@ The engine determines the protocol. For example, `provider: dashscope` with a
 | --- | --- | --- | --- |
 | `claude_code` | Anthropic-compatible; `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` | Passes an explicit model through to Claude Code | Missing credentials delegate to Claude Code's local login. |
 | `codex` | OpenAI-compatible; `OPENAI_API_KEY` and `OPENAI_BASE_URL` | A non-OpenAI provider requires a base URL before skill-up emits a custom Codex provider and model override | Without the required custom-provider endpoint, the model override is omitted and Codex uses local settings. Missing credentials may delegate to local login. |
+| `kiro` | Kiro CLI login or `KIRO_API_KEY` in the runtime | Passes `--model` unchanged | Requires an installed CLI with [headless JSON output](https://kiro.dev/docs/cli/headless/). |
 | `opencode` | OpenAI or Anthropic credentials through the runtime environment; custom endpoints through inline OpenCode config | Passes `provider/model` to `opencode run` | Missing credentials delegate to OpenCode's local login. |
 | `qodercli` | Qoder-managed auth; Global uses `QODER_PERSONAL_ACCESS_TOKEN`, CN uses `QODERCN_PERSONAL_ACCESS_TOKEN` (or the `QODER_CN_ACCESS_TOKEN` input alias), with local-login fallback | Passes through non-empty model names/IDs and historical tiers after trimming whitespace; Qoder validates availability | `engine.kwargs.edition` selects `global` (default) or `cn` and switches the CLI, installer, auth, and session root together. Provider routing and `base_url` are not forwarded. Explicit model failures never silently fall back to the default. |
 | `qwen_code` | OpenAI-compatible; `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` | Passes an explicit model to Qwen Code | Missing credentials may delegate to Qwen OAuth or another existing local login. |
