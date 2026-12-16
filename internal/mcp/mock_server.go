@@ -215,14 +215,20 @@ function selectResponse(fixture) {
   if (fixture && Object.prototype.hasOwnProperty.call(fixture, "default")) return fixture.default;
   return fixture;
 }
+const paramPath = "\\{\\{\\s*params\\.([A-Za-z0-9_.$-]+)";
+const jsonFilter = "\\s*\\|\\s*json";
+const jsonDefault = "\\s*\\|\\s*default:\\s*(?:'([^']*)'|\"([^\"]*)\")";
+const placeholder = new RegExp(
+  paramPath + "(?:\\s*\\|\\s*default:\\s*['\"]([^'\"]*)['\"])?\\s*\\}\\}" +
+  "|" + paramPath + "(?:" + jsonFilter + "(?:" + jsonDefault + ")?|" + jsonDefault + jsonFilter + ")\\s*\\}\\}", "g");
 function render(value, params) {
   if (typeof value === "string") {
-    return value.replace(/\{\{\s*params\.([A-Za-z0-9_.$-]+)(?:(\s*\|\s*json)(?:\s*\|\s*default:\s*['"]([^'"]*)['"])?|\s*\|\s*default:\s*['"]([^'"]*)['"](\s*\|\s*json)?)?\s*\}\}/g, (_match, path, jsonFirst, fallbackAfter, fallbackFirst, jsonAfter) => {
-      const fallback = fallbackAfter !== undefined ? fallbackAfter : fallbackFirst;
-      if (jsonFirst !== undefined || jsonAfter !== undefined) {
-        const own = getOwnPath(params, path);
+    return value.replace(placeholder, (_match, path, fallback, jsonPath, ...jsonDefaults) => {
+      if (jsonPath !== undefined) {
+        const own = getOwnPath(params, jsonPath);
         if (own !== undefined && own !== null) return JSON.stringify(own);
-        return fallback === undefined ? "null" : jsonText(fallback);
+        const text = jsonDefaults.slice(0, 4).find(item => item !== undefined);
+        return text === undefined ? "null" : jsonText(text);
       }
       const found = getPath(params, path);
       if (found === undefined || found === null || found === "") return fallback === undefined ? "" : fallback;

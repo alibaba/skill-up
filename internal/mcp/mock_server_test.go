@@ -388,6 +388,8 @@ func TestMockedGenericServer_RendersParamsByType(t *testing.T) {
     response: "{{params.value | yaml}}"
   repeated_fallback:
     response: "{{params.value | default:'a' | default:'b'}}"
+  quoted_fallback:
+    response: '{{params.value | default:''say "hi"''}}'
 `, []paramCase{
 		{name: "object", tool: "whole", args: map[string]any{"value": object}, want: "[object Object]"},
 		{name: "array", tool: "whole", args: map[string]any{"value": array}, want: "bug,p1"},
@@ -416,6 +418,7 @@ func TestMockedGenericServer_RendersParamsByType(t *testing.T) {
 		{name: "array with fallback text that names the filter", tool: "fallback_text", args: map[string]any{"value": array}, want: "bug,p1"},
 		{name: "unknown filter stays as written", tool: "unknown_filter", args: map[string]any{"value": array}, want: "{{params.value | yaml}}"},
 		{name: "repeated fallback stays as written", tool: "repeated_fallback", args: map[string]any{}, want: "{{params.value | default:'a' | default:'b'}}"},
+		{name: "fallback with quotes inside stays as written", tool: "quoted_fallback", args: map[string]any{}, want: `{{params.value | default:'say "hi"'}}`},
 	})
 }
 
@@ -452,6 +455,10 @@ func TestMockedGenericServer_JSONFilter(t *testing.T) {
     response: "{{params.value.constructor.name | json}}"
   repeated_json:
     response: "{{params.value | json | json}}"
+  json_quoted_fallback:
+    response: '{{params.value | json | default:''["bug"]''}}'
+  quoted_fallback_json:
+    response: '{{params.value | default:"it''s" | json}}'
 `, []paramCase{
 		{name: "object", tool: "json", args: map[string]any{"value": object}, want: `{"a":1}`},
 		{name: "array", tool: "json", args: map[string]any{"value": array}, want: `["bug","p1"]`},
@@ -483,6 +490,11 @@ func TestMockedGenericServer_JSONFilter(t *testing.T) {
 		{name: "inherited property is missing", tool: "json_inherited", args: map[string]any{}, want: "null"},
 		{name: "inherited property on a path is missing", tool: "json_inherited_path", args: map[string]any{"value": array}, want: "null"},
 		{name: "repeated json stays as written", tool: "repeated_json", args: map[string]any{"value": array}, want: "{{params.value | json | json}}"},
+		{name: "argument named like an inherited property", tool: "json_inherited", args: map[string]any{"constructor": "x"}, want: `"x"`},
+		{name: "path named like an inherited property", tool: "json_inherited_path", args: map[string]any{"value": map[string]any{"constructor": map[string]any{"name": "n"}}}, want: `"n"`},
+		{name: "fallback with double quotes, missing", tool: "json_quoted_fallback", args: map[string]any{}, want: `["bug"]`},
+		{name: "fallback with double quotes, array", tool: "json_quoted_fallback", args: map[string]any{"value": array}, want: `["bug","p1"]`},
+		{name: "fallback with an apostrophe", tool: "quoted_fallback_json", args: map[string]any{}, want: `"it's"`},
 	})
 }
 
