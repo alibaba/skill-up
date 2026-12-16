@@ -14,9 +14,22 @@ import (
 )
 
 var validateCmd = &cobra.Command{
-	Use:   "validate [path to evals/eval.yaml]",
+	Use:   "validate [path to eval.yaml or skill directory]",
 	Short: "Validate evaluation configuration and case files, or lint a skill's content with --skill",
-	Args:  usageOnError(cobra.MaximumNArgs(1)),
+	Long: `Validate evaluation configuration and case files, or lint a skill's content
+with --skill.
+
+The argument is a path to eval.yaml, or a skill directory, which resolves to
+<directory>/evals/eval.yaml. run and list-cases accept the same two forms.
+If no path is given, the current directory and its parents are searched for
+SKILL.md together with evals/eval.yaml; the first match wins.
+
+Examples:
+  skill-up validate
+  skill-up validate ./evals/eval.yaml
+  skill-up validate ./my-skill          # loads ./my-skill/evals/eval.yaml
+  skill-up validate --skill ./my-skill  # lints SKILL.md, not the eval config`,
+	Args: usageOnError(cobra.MaximumNArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		skillDir, _ := cmd.Flags().GetString("skill")
 		if skillDir != "" {

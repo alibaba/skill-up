@@ -14,9 +14,9 @@ skill-up run [path] [flags]
 
 ### 参数
 
-| 参数   | 说明                                                                |
-| :----: | :-----------------------------------------------------------------: |
-| `path` | `eval.yaml` 的路径。省略时默认在当前目录下查找 `evals/eval.yaml`     |
+| 参数   | 说明                                                                                                               |
+| :----: | :----------------------------------------------------------------------------------------------------------------: |
+| `path` | `eval.yaml` 的路径，或 skill 目录（解析为 `<目录>/evals/eval.yaml`）。省略时默认在当前目录下查找 `evals/eval.yaml` |
 
 ### Flags
 
@@ -60,6 +60,9 @@ YAML 配置加载会拒绝未知字段，包括嵌套结构中的字段以及通
 ```bash
 # 运行所有用例
 skill-up run ./evals/eval.yaml
+
+# 也可以传入 skill 目录，此时加载 ./my-skill/evals/eval.yaml
+skill-up run ./my-skill
 
 # 只运行匹配的用例
 skill-up run ./evals/eval.yaml --include-case-name "basic-*"
@@ -135,14 +138,21 @@ skill-up run ./evals/eval.yaml -v
 不检查真实服务器的凭据或连接状态。
 
 ```bash
-skill-up validate [path to eval.yaml]
+skill-up validate [path to eval.yaml or skill directory]
 ```
+
+参数与 `run`、`list-cases` 接受相同的两种形式：`eval.yaml` 的路径，或 skill 目录（解析为
+`<目录>/evals/eval.yaml`）。省略参数时，从当前目录逐级向上查找同时包含 `SKILL.md` 和
+`evals/eval.yaml` 的目录。
 
 ### 示例
 
 ```bash
 skill-up validate
 skill-up validate ./evals/eval.yaml
+
+# 也可以传入 skill 目录，此时加载 ./my-skill/evals/eval.yaml
+skill-up validate ./my-skill
 ```
 
 成功输出：
@@ -215,14 +225,21 @@ eval.yaml 路径参数同时使用，`--uncited` 和 `--strict` 只对 `--skill`
 它不执行语义校验，也不运行 judge。检查配置语义请使用 `validate`。
 
 ```bash
-skill-up list-cases [path to eval.yaml]
+skill-up list-cases [path to eval.yaml or skill directory]
 ```
+
+参数与 `run`、`validate` 接受相同的两种形式：`eval.yaml` 的路径，或 skill 目录（解析为
+`<目录>/evals/eval.yaml`）。省略参数时，从当前目录逐级向上查找同时包含 `SKILL.md` 和
+`evals/eval.yaml` 的目录。
 
 ### 示例
 
 ```bash
 skill-up list-cases
 skill-up list-cases ./evals/eval.yaml
+
+# 也可以传入 skill 目录，此时加载 ./my-skill/evals/eval.yaml
+skill-up list-cases ./my-skill
 ```
 
 输出示例：

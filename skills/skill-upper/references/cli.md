@@ -55,8 +55,10 @@ With standard OpenTelemetry environment variables, `skill-up run` can export tra
 Validate `eval.yaml` and its referenced case files:
 
 ```bash
-skill-up validate [path to eval.yaml]
+skill-up validate [path to eval.yaml or skill directory]
 ```
+
+A skill directory resolves to `<directory>/evals/eval.yaml`, so `skill-up validate ./my-skill` loads `./my-skill/evals/eval.yaml`. `run` and `list-cases` accept the same two forms.
 
 Example success message:
 
@@ -69,7 +71,7 @@ Example success message:
 List every case in a configuration:
 
 ```bash
-skill-up list-cases [path to eval.yaml]
+skill-up list-cases [path to eval.yaml or skill directory]
 ```
 
 ## skill-up report

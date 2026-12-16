@@ -14,9 +14,9 @@ skill-up run [path] [flags]
 
 ### Argument
 
-| Argument | Description                                                           |
-| :------: | :-------------------------------------------------------------------: |
-| `path`   | Path to `eval.yaml`. Defaults to `evals/eval.yaml` in the current dir |
+| Argument | Description                                                                                                                                  |
+| :------: | :------------------------------------------------------------------------------------------------------------------------------------------: |
+| `path`   | Path to `eval.yaml`, or a skill directory, which resolves to `<directory>/evals/eval.yaml`. Defaults to `evals/eval.yaml` in the current dir |
 
 ### Flags
 
@@ -70,6 +70,9 @@ counts as present for explicit-null and mutual-exclusion checks.
 ```bash
 # Run all cases
 skill-up run ./evals/eval.yaml
+
+# Pass the skill directory instead; this loads ./my-skill/evals/eval.yaml
+skill-up run ./my-skill
 
 # Run a subset
 skill-up run ./evals/eval.yaml --include-case-name "basic-*"
@@ -160,14 +163,22 @@ tool definitions fail validation before any server starts. Real-server credentia
 and connectivity are not checked.
 
 ```bash
-skill-up validate [path to eval.yaml]
+skill-up validate [path to eval.yaml or skill directory]
 ```
+
+The argument takes the same two forms as `run` and `list-cases`: a path to
+`eval.yaml`, or a skill directory, which resolves to
+`<directory>/evals/eval.yaml`. With no argument, the current directory and its
+parents are searched for `SKILL.md` together with `evals/eval.yaml`.
 
 ### Examples
 
 ```bash
 skill-up validate
 skill-up validate ./evals/eval.yaml
+
+# Pass the skill directory instead; this loads ./my-skill/evals/eval.yaml
+skill-up validate ./my-skill
 ```
 
 On success:
@@ -253,14 +264,22 @@ field-type errors fail loading. It does not perform semantic validation or run
 judges. Use `validate` to check configuration semantics.
 
 ```bash
-skill-up list-cases [path to eval.yaml]
+skill-up list-cases [path to eval.yaml or skill directory]
 ```
+
+The argument takes the same two forms as `run` and `validate`: a path to
+`eval.yaml`, or a skill directory, which resolves to
+`<directory>/evals/eval.yaml`. With no argument, the current directory and its
+parents are searched for `SKILL.md` together with `evals/eval.yaml`.
 
 ### Examples
 
 ```bash
 skill-up list-cases
 skill-up list-cases ./evals/eval.yaml
+
+# Pass the skill directory instead; this loads ./my-skill/evals/eval.yaml
+skill-up list-cases ./my-skill
 ```
 
 Sample output:
