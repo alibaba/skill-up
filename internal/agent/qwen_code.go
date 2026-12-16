@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alibaba/skill-up/internal/credential"
+	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/pkg/transcript"
@@ -274,7 +274,7 @@ func (a *QwenCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	generatedFiles, cleanupSession = withDownloadedSession(
 		cleanupCtx, rt, opts.ArtifactDir, findQwenCodeSessionFile(cleanupCtx, rt), generatedFiles,
 		func(artifactPath string) {
-			t, f, inTok, outTok, n := parseQwenSessionFile(artifactPath)
+			t, f, inTok, outTok, n := parseQwenSessionFile(ctx, artifactPath)
 			if len(t) > 0 {
 				trans = t
 				finalMsg = f
@@ -386,7 +386,7 @@ type qwenUsageMetadata struct {
 // max input (promptTokenCount) and max output (candidatesTokenCount +
 // thoughtsTokenCount) across assistant lines. The response count is taken per
 // line because one line can split into several transcript entries.
-func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg string, inputTokens, outputTokens, responses int) { //nolint:nonamedreturns // named returns document the five positional results
+func parseQwenSessionFile(ctx context.Context, sf string) (trans transcript.Transcript, finalMsg string, inputTokens, outputTokens, responses int) { //nolint:nonamedreturns // named returns document the five positional results
 	file, err := os.Open(sf)
 	if err != nil {
 		return nil, "", 0, 0, 0
@@ -396,24 +396,20 @@ func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg stri
 	var messages []transcript.Message
 	turn := 0
 
-	scanner := bufio.NewScanner(file)
-	const maxTokenLen = 1024 * 1024
-	scanner.Buffer(make([]byte, maxTokenLen), maxTokenLen)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	readErr := readJSONLRecords(file, "Qwen session", defaultJSONLRecordBytes, func(rawLine []byte) {
+		line := strings.TrimSpace(string(rawLine))
 		if line == "" || line == "[]" || line == "{}" {
-			continue
+			return
 		}
 		var ev qwenSessionEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			continue
+			return
 		}
 		if ev.Type == qwenTypeUser {
 			turn++
 		}
 		if ev.Message == nil {
-			continue
+			return
 		}
 		if final := appendQwenMessageParts(&messages, ev, max(turn, 1)); final != "" {
 			finalMsg = final
@@ -423,6 +419,9 @@ func parseQwenSessionFile(sf string) (trans transcript.Transcript, finalMsg stri
 			inputTokens = max(inputTokens, ev.UsageMetadata.PromptTokenCount)
 			outputTokens = max(outputTokens, ev.UsageMetadata.CandidatesTokenCount+ev.UsageMetadata.ThoughtsTokenCount)
 		}
+	})
+	if readErr != nil {
+		logging.WarnContextf(ctx, "stopped reading session file %s: %v", sf, readErr)
 	}
 
 	if finalMsg == "" {

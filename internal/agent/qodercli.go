@@ -284,7 +284,7 @@ func (a *QoderCLIAgent) buildSessionResult(ctx context.Context, rt Runtime, opts
 	generatedFiles, cleanupSession = withDownloadedSession(
 		cleanupCtx, rt, opts.ArtifactDir, sessionFilePath, generatedFiles,
 		func(artifactPath string) {
-			t, f, inTok, outTok := parseSessionFile(artifactPath)
+			t, f, inTok, outTok := parseSessionFile(ctx, artifactPath)
 			if len(t) > 0 {
 				trans = t
 				if f != "" {
