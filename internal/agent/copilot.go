@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,11 @@ const (
 	copilotProviderAPIKey    = "COPILOT_PROVIDER_API_KEY"
 	copilotModelEnv          = "COPILOT_MODEL"
 	copilotNullJSON          = "null"
+	// copilotEnvScanExitNoHashTool is the scan script's exit code when the
+	// target shell has no SHA-256 tool, so the caller can fail closed with a
+	// configuration error instead of silently finding no secret names.
+	copilotEnvScanExitNoHashTool = 97
+	copilotEnvScanMarker         = "# skill-up: copilot env name scan"
 	// Copilot takes the prompt as one argv element (-p). Linux caps a single
 	// argument at MAX_ARG_STRLEN = 32 pages = 128 KiB on a 4 KiB-page kernel;
 	// 120 KiB leaves headroom for the shell's quoting around it and fails with
@@ -481,7 +487,16 @@ func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, op
 		// environment even when the adapter did not inject it.
 		names[copilotProviderAPIKey] = struct{}{}
 	}
-	return slices.Sorted(maps.Keys(names)), nil
+	sorted := slices.Sorted(maps.Keys(names))
+	for _, name := range sorted {
+		if !shellEnvNamePattern.MatchString(name) {
+			return nil, fmt.Errorf(
+				"copilot: environment variable name %q cannot be passed to --secret-env-vars; it must match %s",
+				name, shellEnvNamePattern.String(),
+			)
+		}
+	}
+	return sorted, nil
 }
 
 // copilotSecretEnvCandidates lists the names that can carry a model API key for
@@ -513,7 +528,17 @@ func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, secrets []str
 		digests = append(digests, hex.EncodeToString(sum[:]))
 	}
 	var script strings.Builder
-	script.WriteString(`h() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -d' ' -f1; else openssl dgst -sha256 -r | cut -d' ' -f1; fi; }
+	// Probe for a hash tool first. Without one the comparison below would
+	// yield empty digests, print nothing, and exit 0, leaving secrets in the
+	// environment unprotected; fail closed instead.
+	script.WriteString(copilotEnvScanMarker + `
+if command -v sha256sum >/dev/null 2>&1; then h() { sha256sum | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then h() { shasum -a 256 | cut -d' ' -f1; }
+elif command -v openssl >/dev/null 2>&1; then h() { openssl dgst -sha256 -r | cut -d' ' -f1; }
+else
+  printf '%s\n' 'copilot credential isolation requires sha256sum, shasum -a 256, or openssl dgst -sha256 in the target shell' >&2
+  exit ` + strconv.Itoa(copilotEnvScanExitNoHashTool) + `
+fi
 env | cut -d= -f1 | sort -u | while IFS= read -r n; do
   [ -n "$n" ] || continue
   v=$(printenv "$n" 2>/dev/null) || continue
@@ -529,6 +554,11 @@ done
 		return nil, fmt.Errorf("detect copilot secret environment names: %w", err)
 	}
 	if result.ExitCode != 0 {
+		if result.ExitCode == copilotEnvScanExitNoHashTool {
+			return nil, fmt.Errorf(
+				"copilot: cannot isolate the model credential: %s", strings.TrimSpace(result.Stderr),
+			)
+		}
 		return nil, fmt.Errorf("detect copilot secret environment names: exit %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
 	}
 	names := strings.Fields(result.Stdout)
@@ -555,7 +585,10 @@ func (a *CopilotAgent) checkCopilotProvidersConfig(ctx context.Context, rt Runti
 	if strings.TrimSpace(opts.Env[copilotProviderBaseURL]) == "" {
 		return nil
 	}
-	result, err := rt.Exec(ctx, copilotProvidersConfigProbe, ExecOptions{})
+	// Probe with the same options Copilot runs with; the CLI reads its
+	// providers config from opts.Env, so an empty environment would miss a
+	// COPILOT_PROVIDERS_CONFIG/COPILOT_HOME/HOME override passed by the caller.
+	result, err := rt.Exec(ctx, copilotProvidersConfigProbe, opts)
 	if err != nil {
 		return fmt.Errorf("check copilot provider config: %w", err)
 	}

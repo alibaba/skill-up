@@ -661,6 +661,63 @@ func TestCopilotRejectsEndpointConflicts(t *testing.T) {
 	})
 }
 
+func TestCopilotFailsClosedWithoutHashTool(t *testing.T) {
+	t.Parallel()
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	rt.noHashTool = true
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	_, err := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err == nil || !strings.Contains(err.Error(), "sha256sum") || !strings.Contains(err.Error(), "openssl") {
+		t.Fatalf("error = %v, want a fail-closed error naming the required hash tools", err)
+	}
+	if rt.runCommand != "" {
+		t.Fatalf("a missing hash tool must fail before invoking copilot: %s", rt.runCommand)
+	}
+}
+
+func TestCopilotRejectsInvalidSecretEnvNames(t *testing.T) {
+	t.Parallel()
+	const invalidName = "COPILOT_KEY;touch /tmp/pwned"
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	_, err := ag.Run(context.Background(), rt, ExecOptions{
+		Env: map[string]string{invalidName: copilotMockKey},
+	}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err == nil || !strings.Contains(err.Error(), "cannot be passed to --secret-env-vars") {
+		t.Fatalf("error = %v, want an invalid environment name rejection", err)
+	}
+	if !strings.Contains(err.Error(), "COPILOT_KEY") {
+		t.Fatalf("error = %v, want the offending name identified", err)
+	}
+	if rt.runCommand != "" {
+		t.Fatalf("an invalid environment name must fail before invoking copilot: %s", rt.runCommand)
+	}
+	for _, command := range rt.commands {
+		if strings.Contains(command, invalidName) {
+			t.Fatalf("unsafe environment name reached a shell command: %s", command)
+		}
+	}
+}
+
+func TestCopilotProvidersConfigProbeUsesRunEnvironment(t *testing.T) {
+	t.Parallel()
+	providers := filepath.Join(t.TempDir(), "providers.json")
+	if err := os.WriteFile(providers, []byte(`{"providers":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	_, err := ag.Run(context.Background(), rt, ExecOptions{
+		Env: map[string]string{"COPILOT_PROVIDERS_CONFIG": providers},
+	}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err == nil || !strings.Contains(err.Error(), "conflicts with inherited providers config "+providers) {
+		t.Fatalf("error = %v, want a providers.json conflict naming the run-environment path", err)
+	}
+	if rt.runCommand != "" {
+		t.Fatalf("an inherited providers.json conflict must fail before invoking copilot: %s", rt.runCommand)
+	}
+}
+
 func copilotSecretFlag(t *testing.T, command string) string {
 	t.Helper()
 	const prefix = "--secret-env-vars="
@@ -682,6 +739,7 @@ type copilotTestRuntime struct {
 	usageContent  string
 	mergedEnv     map[string]string
 	providersPath string
+	noHashTool    bool
 }
 
 func newCopilotTestRuntime(t *testing.T, result runtime.ExecResult) *copilotTestRuntime {
@@ -726,7 +784,22 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 		return runtime.ExecResult{Stdout: "/fake/.local/bin:/usr/bin"}, nil
 	}
 	if command == copilotProvidersConfigProbe {
+		if path := opts.Env["COPILOT_PROVIDERS_CONFIG"]; path != "" {
+			if _, err := os.Stat(path); err == nil {
+				return runtime.ExecResult{Stdout: path}, nil
+			}
+			return runtime.ExecResult{}, nil
+		}
 		return runtime.ExecResult{Stdout: r.providersPath}, nil
+	}
+	if strings.HasPrefix(command, copilotEnvScanMarker) {
+		if r.noHashTool {
+			return runtime.ExecResult{
+				ExitCode: copilotEnvScanExitNoHashTool,
+				Stderr:   "copilot credential isolation requires sha256sum, shasum -a 256, or openssl dgst -sha256 in the target shell\n",
+			}, nil
+		}
+		return runtime.ExecResult{}, nil
 	}
 	if strings.HasPrefix(command, "mkdir -p -m 700 -- ") || strings.HasPrefix(command, "chmod 600 ") || strings.HasPrefix(command, "rm -rf -- ") {
 		return runtime.ExecResult{}, nil
