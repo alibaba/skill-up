@@ -878,12 +878,11 @@ type copilotUsageMetric struct {
 	} `json:"usage"`
 }
 
-func parseCopilotUsage(data []byte) (int, int, error) {
+func parseCopilotUsage(data []byte) (inputTokens, outputTokens int, err error) {
 	var usage copilotUsageFile
-	if err := json.Unmarshal(data, &usage); err != nil {
+	if err = json.Unmarshal(data, &usage); err != nil {
 		return 0, 0, fmt.Errorf("parse copilot usage output: %w", err)
 	}
-	var inputTokens, outputTokens int
 	for _, metric := range usage.ModelMetrics {
 		inputTokens += metric.Usage.InputTokens
 		outputTokens += metric.Usage.OutputTokens
