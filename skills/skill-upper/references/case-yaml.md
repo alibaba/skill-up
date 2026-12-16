@@ -137,7 +137,7 @@ Only turns with `status=completed` can be asserted. Referencing a missing or inc
 
 Per-turn rules need a case with `input.turns` or `user_simulator.scenario`. Validation rejects them on a case with only `input.prompt`, including through a judge inherited from `eval.yaml`.
 
-The engine must also support session resumption. An engine that falls back to batch mode, such as `qwen_code`, sends all scripted turns as one prompt and records no turn results: validation passes, but a per-turn `success` rule fails and a per-turn `failure` rule never fires, so it can miss a tool call. For batch-mode runs, use run-wide rules such as `tool_called`.
+The engine must also support session resumption. An engine that falls back to batch mode, such as `qwen_code`, gets all scripted turns in a single run and records no turn results: validation passes, but a per-turn `success` rule fails and a per-turn `failure` rule never fires, so it can miss a tool call. For batch-mode runs, use run-wide rules such as `tool_called`.
 
 ## context: initialize the workspace
 

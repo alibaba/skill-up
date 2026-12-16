@@ -967,8 +967,8 @@ only `input.prompt`, whether the rule sits in the case's own judge or in a judge
 the case inherits from `eval.yaml`.
 
 The engine must also support session resumption (see the Agent support matrix
-above). An engine that falls back to batch mode, such as `qwen_code`, receives
-all scripted turns as one prompt and records no turn results. Validation accepts
+above). An engine that falls back to batch mode, such as `qwen_code`, gets all
+scripted turns in a single run and records no turn results. Validation accepts
 the case, but every per-turn rule then counts as not met: a `success` rule
 fails, and a `failure` rule never fires, so `tool_called_in_turn` under
 `failure` can miss a tool call. For batch-mode runs, use the run-wide rules such
