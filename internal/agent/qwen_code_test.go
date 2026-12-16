@@ -292,7 +292,7 @@ func TestParseQwenSessionFile(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 
-	trans, finalMsg, inTok, outTok, _ := parseQwenSessionFile(path)
+	trans, finalMsg, inTok, outTok, _ := parseQwenSessionFile(context.Background(), path)
 
 	if finalMsg != "There are two files: a.txt and b.txt." {
 		t.Fatalf("unexpected final message: %q", finalMsg)
@@ -332,7 +332,7 @@ func TestQwenSessionPreservesTextAroundToolCalls(t *testing.T) {
 	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	messages, final, _, _, responses := parseQwenSessionFile(path)
+	messages, final, _, _, responses := parseQwenSessionFile(context.Background(), path)
 	if len(messages) != 3 || messages[0].Content != "Checking." || messages[1].Role != transcript.RoleToolCall || messages[2].Content != "Done." {
 		t.Fatalf("unexpected transcript order: %#v", messages)
 	}
@@ -362,7 +362,7 @@ func TestParseQwenSessionFile_SkipsThoughtText(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 
-	trans, finalMsg, _, _, responses := parseQwenSessionFile(path)
+	trans, finalMsg, _, _, responses := parseQwenSessionFile(context.Background(), path)
 
 	if finalMsg != "The workspace contains a.txt." {
 		t.Fatalf("unexpected final message: %q", finalMsg)
@@ -380,9 +380,49 @@ func TestParseQwenSessionFile_SkipsThoughtText(t *testing.T) {
 	}
 }
 
+func TestParseQwenSessionFile_LargeRecords(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		outputBytes  int
+		wantMessages int
+		wantFinal    string
+	}{
+		{"tool result over 1 MiB", 2 << 20, 5, "SUMMARY: 3 errors"},
+		{"record over the size limit", defaultJSONLRecordBytes, 3, "I will read the log."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			lines := []string{
+				`{"type":"user","message":{"role":"user","parts":[{"text":"Summarize the log."}]}}`,
+				`{"type":"assistant","message":{"role":"model","parts":[{"text":"I will read the log."},{"functionCall":{"id":"call_1","name":"read_file","args":{"path":"app.log"}}}]}}`,
+				`{"type":"user","message":{"role":"user","parts":[{"functionResponse":{"id":"call_1","name":"read_file","response":{"output":"` +
+					strings.Repeat("x", tt.outputBytes) + `"}}}]}}`,
+				`{"type":"assistant","message":{"role":"model","parts":[{"text":"SUMMARY: 3 errors"}]}}`,
+			}
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+
+			trans, finalMsg, _, _, _ := parseQwenSessionFile(context.Background(), path)
+
+			if len(trans) != tt.wantMessages {
+				t.Errorf("got %d messages, want %d", len(trans), tt.wantMessages)
+			}
+			if finalMsg != tt.wantFinal {
+				t.Errorf("final message = %q, want %q", finalMsg, tt.wantFinal)
+			}
+		})
+	}
+}
+
 func TestParseQwenSessionFile_Missing(t *testing.T) {
 	t.Parallel()
-	trans, finalMsg, inTok, outTok, _ := parseQwenSessionFile(filepath.Join(t.TempDir(), "nope.jsonl"))
+	trans, finalMsg, inTok, outTok, _ := parseQwenSessionFile(context.Background(), filepath.Join(t.TempDir(), "nope.jsonl"))
 	if trans != nil || finalMsg != "" || inTok != 0 || outTok != 0 {
 		t.Fatalf("expected empty result for missing file, got %v %q %d %d", trans, finalMsg, inTok, outTok)
 	}
