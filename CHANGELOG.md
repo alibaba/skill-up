@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Reject empty Anthropic imports before creating output directories or replacing `eval.yaml`.
 
+- Claude Code, Qoder and Qwen Code session files no longer stop parsing at
+  the first line over 1 MiB, such as an image returned by a tool. Everything
+  after that line used to be dropped without a warning, so a Claude Code run
+  could be graded on an empty final answer. Session lines up to 16 MiB, the
+  Codex default, are now read. A longer line stops parsing with a warning that
+  names the file and the line number.
+
 - The HTML report no longer says feedback was saved when the server rejects
   it. Opened from a plain static file server, both the autosave and the
   final submit got an HTTP error, yet the page showed "Saved" and downloaded
