@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"maps"
 	"math"
 	"path"
 	"reflect"
@@ -394,7 +393,6 @@ func validateJudgeEngine(judge JudgeConfig) []string {
 	}
 	engine := *judge.Engine
 	engine.Custom = customengine.CloneConfig(engine.Custom)
-	engine.Model.Params = maps.Clone(engine.Model.Params)
 	resolved := EvalConfig{Engine: engine}
 	if err := ResolveCustomEngineConfig(&resolved); err != nil {
 		errs = append(errs, "judge.engine: "+err.Error())

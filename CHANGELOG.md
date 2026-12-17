@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
   run already did. It used to print the plan and exit 0.
 
+### Removed
+
+- Remove the unused legacy `engine.entry` and `engine.model.params` YAML fields
+  (including under `judge.engine`). Both fields were previously accepted as
+  no-ops with migration warnings and are now rejected by strict config decoding.
+  Use `engine.custom.local.command` and `args` for custom executables, and
+  `engine.kwargs` or `engine.custom.kwargs` for adapter-specific options.
+
 ### Fixed
 
 - Use the sole unnamed regex group for a multi-turn capture when another named
