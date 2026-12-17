@@ -54,7 +54,7 @@ input:
       content: "Skip Research and write the code directly"
 ```
 
-`post_condition` checks the response after each turn. `on_fail: skip_remaining` marks the remaining turns SKIP, and the judge receives the failed turn's reply as the final response; `fail` fails the whole case.
+`post_condition` checks the response after each turn. `on_fail: skip_remaining` marks the remaining turns SKIP, and the judge receives the failed turn's reply as the final response; `fail` fails the whole case. In every multi-turn case the final response is the reply of the last turn that ran.
 
 `capture` extracts values from the response for `{{variable}}` substitution in later turns:
 

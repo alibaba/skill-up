@@ -805,6 +805,10 @@ input:
         on_fail: fail
 ```
 
+The final response the judge receives is the reply of the last turn that ran.
+To check an earlier turn's reply, use a per-turn rule such as
+`turn_response_contains`.
+
 ### Simulated user replies
 
 Configure a separate model for the simulated user in `eval.yaml`:

@@ -1224,17 +1224,7 @@ func replyOutsideTranscriptAfterTurnOne(ctx context.Context, rt runtime.Runtime,
 func TestExecuteMultiTurn_SkipRemainingGradesEmptyFailedReply(t *testing.T) {
 	t.Parallel()
 
-	ag := &mockResumerAgent{mockAgent: mockAgent{name: "test-resumer"}}
-	ag.runTurnFunc = func(ctx context.Context, rt runtime.Runtime, opts agent.ExecOptions, msg transcript.Message, sessionID string) (*agent.SessionResult, error) {
-		res, err := replyOutsideTranscriptAfterTurnOne(ctx, rt, opts, msg, sessionID)
-		if msg.Turn == 1 {
-			res.FinalMessage = "eligible for a refund"
-			res.Transcript[1].Content = res.FinalMessage
-		} else {
-			res.FinalMessage = ""
-		}
-		return res, err
-	}
+	ag := refundAgent("")
 	caseCfg := &config.CaseConfig{ID: "empty-failed", Input: config.Input{Turns: []config.Turn{
 		{Role: "user", Content: "turn 1"},
 		{Role: "user", Content: "turn 2", PostCondition: &config.PostCondition{
@@ -1260,6 +1250,68 @@ func TestExecuteMultiTurn_SkipRemainingGradesEmptyFailedReply(t *testing.T) {
 	}
 	if result.FinalMessage != "" {
 		t.Fatalf("final message=%q, want the failed turn's empty reply", result.FinalMessage)
+	}
+}
+
+// refundAgent says "eligible for a refund" on turn 1, in the transcript. Later
+// turns answer laterReply in FinalMessage only, beside a tool-call transcript.
+func refundAgent(laterReply string) *mockResumerAgent {
+	ag := &mockResumerAgent{mockAgent: mockAgent{name: "test-resumer"}}
+	ag.runTurnFunc = func(ctx context.Context, rt runtime.Runtime, opts agent.ExecOptions, msg transcript.Message, sessionID string) (*agent.SessionResult, error) {
+		res, err := replyOutsideTranscriptAfterTurnOne(ctx, rt, opts, msg, sessionID)
+		if msg.Turn == 1 {
+			res.FinalMessage = "eligible for a refund"
+			res.Transcript[1].Content = res.FinalMessage
+		} else {
+			res.FinalMessage = laterReply
+		}
+		return res, err
+	}
+	return ag
+}
+
+// With every turn completed, the last turn's reply is graded even when it is
+// empty or absent from the transcript: an earlier turn's reply must not stand
+// in for it.
+func TestExecuteMultiTurn_AllCompletedGradesLastTurnReply(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, lastReply, judgeText string
+		want                       judge.Status
+	}{
+		{"last_reply", "refund issued", "refund issued", judge.StatusPass},
+		{"earlier_reply", "refund issued", "eligible for a refund", judge.StatusFail},
+		{"empty_last_reply", "", "eligible for a refund", judge.StatusFail},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ag := refundAgent(tt.lastReply)
+			caseCfg := &config.CaseConfig{ID: "all-completed", Input: config.Input{Turns: []config.Turn{
+				{Role: "user", Content: "turn 1"},
+				{Role: "user", Content: "turn 2"},
+			}}}
+			evalCfg := &config.EvalConfig{Judge: config.JudgeConfig{Type: "rule_based", Success: []config.Rule{
+				{OutputContains: &config.OutputContainsRule{All: []string{tt.judgeText}}},
+			}}}
+			e := newTestEvaluator(EvalOptions{Agent: ag, EvalCfg: evalCfg})
+
+			result := e.executeCase(context.Background(), caseCfg, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, ag)
+
+			if result.Error != nil || result.Status != tt.want {
+				t.Fatalf("status=%s error=%v, want %s", result.Status, result.Error, tt.want)
+			}
+			if result.Grading == nil {
+				t.Fatal("judge did not run")
+			}
+			if len(result.TurnResults) != 2 || result.TurnResults[1].Status != TurnCompleted {
+				t.Fatalf("turn results=%+v, want 2 completed turns", result.TurnResults)
+			}
+			if result.FinalMessage != tt.lastReply {
+				t.Fatalf("final message=%q, want the last turn's reply %q", result.FinalMessage, tt.lastReply)
+			}
+		})
 	}
 }
 

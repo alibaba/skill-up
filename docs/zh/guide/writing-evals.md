@@ -741,6 +741,8 @@ input:
         on_fail: fail
 ```
 
+judge 收到的最终回复是最后一个实际执行轮次的回复。如需检查更早轮次的回复，请使用 `turn_response_contains` 等按轮次规则。
+
 ### `post_condition` — 轮间门控
 
 `post_condition` 在每轮结束后检查 Agent 的响应。它是**门控**而非 judge 的替代品，

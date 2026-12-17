@@ -1085,10 +1085,10 @@ func lastCompletedResponse(results []TurnResult) string {
 	return ""
 }
 
-// lastFailedTurn returns the last turn that failed its post_condition, or nil.
-func lastFailedTurn(results []TurnResult) *TurnResult {
+// lastExecutedTurn returns the last turn that was not skipped, or nil.
+func lastExecutedTurn(results []TurnResult) *TurnResult {
 	for i := len(results) - 1; i >= 0; i-- {
-		if results[i].Status == TurnFailed {
+		if results[i].Status != TurnSkipped {
 			return &results[i]
 		}
 	}
@@ -1224,12 +1224,12 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 
 	// All turns completed (or completed + skipped with on_fail=skip_remaining
 	// that still produced judgeable data) — proceed to judge evaluation.
-	// A failed turn here is the one skip_remaining stopped on. Grade the reply
-	// that failed its post_condition: normalization keeps an earlier turn's
-	// reply when the result has no transcript, or one with no assistant text
-	// for the failed turn.
-	if failed := lastFailedTurn(turnResults); failed != nil {
-		result.FinalMessage = failed.Response
+	// Grade the last executed turn's reply, empty or not. That is the turn
+	// skip_remaining stopped on, or the final turn when all completed.
+	// Normalization keeps an earlier turn's reply when the last executed turn
+	// left no assistant text in the transcript.
+	if last := lastExecutedTurn(turnResults); last != nil {
+		result.FinalMessage = last.Response
 	}
 	turnsTotal := len(turnResults)
 	return e.evaluateCaseSession(ctx, rt, caseCfg, configName, judgeCfg, turnsTotal, runAgent, aggregateSession, result)
