@@ -17,6 +17,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -485,7 +486,8 @@ func buildClaudePrintJSONSessionResult(engine string, start time.Time, result Ex
 func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, opts ExecOptions, instruction string, start time.Time, result ExecResult) *SessionResult {
 	var trans transcript.Transcript
 	var finalMsg string
-	var inputTokens, outputTokens int
+	var usage *tokenusage.Counts
+	var model string
 
 	cleanupCtx, cleanupCancel := sessionCleanupContext(ctx)
 	defer cleanupCancel()
@@ -501,12 +503,13 @@ func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, op
 	generatedFiles, cleanupSession = withDownloadedSession(
 		cleanupCtx, rt, opts.ArtifactDir, findClaudeSessionFile(cleanupCtx, rt), generatedFiles,
 		func(artifactPath string) {
-			t, f, inTok, outTok := parseSessionFile(ctx, artifactPath)
-			if len(t) > 0 {
-				trans = t
-				finalMsg = f
+			parsed := parseSessionFileResult(ctx, artifactPath)
+			if len(parsed.transcript) > 0 {
+				trans = parsed.transcript
+				finalMsg = parsed.finalMsg
 			}
-			inputTokens, outputTokens = inTok, outTok
+			usage = parsed.usage
+			model = parsed.model
 		},
 	)
 	defer cleanupSession()
@@ -523,13 +526,20 @@ func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, op
 		}
 	}
 
+	var inputTokens, outputTokens int
+	if usage != nil {
+		inputTokens = usage.InputTotal()
+		outputTokens = usage.OutputTotal()
+	}
 	return &SessionResult{
 		Engine:       a.Name(),
+		Model:        model,
 		ExitCode:     result.ExitCode,
 		DurationMs:   time.Since(start).Milliseconds(),
 		Turns:        countTurns(trans),
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		Usage:        usage,
 		FinalMessage: finalMsg,
 		Stderr:       result.Stderr,
 		Transcript:   trans,
@@ -727,8 +737,10 @@ func claudeInputContentJSON(content any) ([]byte, error) {
 type streamParseState struct {
 	messages          []transcript.Message
 	finalMsg          string
+	model             string
 	totalInputTokens  int
 	totalOutputTokens int
+	usage             *tokenusage.Counts
 	currentTurn       int
 }
 
@@ -768,17 +780,15 @@ func applyStreamAssistantEvent(state *streamParseState, event *streamEvent) {
 	if event.Message == nil {
 		return
 	}
+	if event.Message.Model != "" {
+		state.model = event.Message.Model
+	}
 	state.messages = append(state.messages, transcript.Message{
 		Role:    transcript.RoleAssistant,
 		Content: extractTextFromContent(event.Message.Content),
 		Turn:    state.currentTurn,
 	})
-	if in := sessionUsageInputTotal(event.Message.Usage); in > 0 {
-		state.totalInputTokens = in
-	}
-	if event.Message.Usage.OutputTokens > 0 {
-		state.totalOutputTokens = event.Message.Usage.OutputTokens
-	}
+	applyStreamUsage(state, event.Message.Usage)
 }
 
 // applyStreamToolCallEvent appends a tool-call message at the current turn.
@@ -822,20 +832,55 @@ func applyStreamResultEvent(state *streamParseState, event *streamEvent) {
 	if event.Usage == nil {
 		return
 	}
-	if in := sessionUsageInputTotal(*event.Usage); in > 0 {
-		state.totalInputTokens = in
+	applyStreamUsage(state, *event.Usage)
+}
+
+func applyStreamUsage(state *streamParseState, usage streamUsage) {
+	counts := usage.counts()
+	if !counts.Known() {
+		return
 	}
-	if event.Usage.OutputTokens > 0 {
-		state.totalOutputTokens = event.Usage.OutputTokens
+	if state.usage == nil {
+		state.usage = &tokenusage.Counts{}
 	}
+	if counts.InputTokens != nil && (*counts.InputTokens > 0 || state.totalInputTokens == 0) {
+		state.totalInputTokens = *counts.InputTokens
+		state.usage.InputTokens = counts.InputTokens
+	}
+	if counts.OutputTokens != nil && (*counts.OutputTokens > 0 || state.totalOutputTokens == 0) {
+		state.totalOutputTokens = *counts.OutputTokens
+		state.usage.OutputTokens = counts.OutputTokens
+	}
+	if counts.CacheReadTokens != nil && (*counts.CacheReadTokens > 0 || state.usage.CacheReadTokens == nil) {
+		state.usage.CacheReadTokens = counts.CacheReadTokens
+	}
+	if counts.CacheWriteTokens != nil && (*counts.CacheWriteTokens > 0 || state.usage.CacheWriteTokens == nil) {
+		state.usage.CacheWriteTokens = counts.CacheWriteTokens
+	}
+}
+
+type claudeStreamParseResult struct {
+	transcript transcript.Transcript
+	finalMsg   string
+	model      string
+	usage      *tokenusage.Counts
 }
 
 // parseStreamOutput parses stream-json output and extracts transcript, final message, and tokens.
 func parseStreamOutput(output string) (trans transcript.Transcript, finalMsg string, inputTokens int, outputTokens int) { //nolint:revive,nonamedreturns // named returns required by revive confusing-results
+	parsed := parseStreamOutputResult(output)
+	if parsed.usage != nil {
+		inputTokens = parsed.usage.InputTotal()
+		outputTokens = parsed.usage.OutputTotal()
+	}
+	return parsed.transcript, parsed.finalMsg, inputTokens, outputTokens
+}
+
+func parseStreamOutputResult(output string) claudeStreamParseResult {
 	var state streamParseState
 	trimmed := strings.TrimSpace(output)
 	if trimmed == "" {
-		return nil, "", 0, 0
+		return claudeStreamParseResult{}
 	}
 
 	if strings.HasPrefix(trimmed, "[") {
@@ -844,7 +889,7 @@ func parseStreamOutput(output string) (trans transcript.Transcript, finalMsg str
 			for i := range events {
 				applyStreamEvent(&state, &events[i])
 			}
-			return state.messages, state.finalMsg, state.totalInputTokens, state.totalOutputTokens
+			return claudeStreamParseResult{transcript: state.messages, finalMsg: state.finalMsg, model: state.model, usage: state.usage}
 		}
 	}
 
@@ -867,7 +912,7 @@ func parseStreamOutput(output string) (trans transcript.Transcript, finalMsg str
 		applyStreamEvent(&state, &event)
 	}
 
-	return state.messages, state.finalMsg, state.totalInputTokens, state.totalOutputTokens
+	return claudeStreamParseResult{transcript: state.messages, finalMsg: state.finalMsg, model: state.model, usage: state.usage}
 }
 
 // streamEvent represents an event in Claude's stream-json output.
@@ -884,6 +929,7 @@ type streamEvent struct {
 type streamMessage struct {
 	Content any         `json:"content"`
 	Role    string      `json:"role"`
+	Model   string      `json:"model,omitempty"`
 	Usage   streamUsage `json:"usage"`
 }
 
@@ -891,14 +937,34 @@ type streamMessage struct {
 // Prompt-cached runs often report most input as cache_read_input_tokens /
 // cache_creation_input_tokens with input_tokens at or near zero.
 type streamUsage struct {
-	InputTokens              int `json:"input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	InputTokens              *int `json:"input_tokens"`
+	OutputTokens             *int `json:"output_tokens"`
+	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
 }
 
-func sessionUsageInputTotal(u streamUsage) int {
-	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+func (u streamUsage) counts() tokenusage.Counts {
+	var counts tokenusage.Counts
+	if u.InputTokens != nil {
+		total := *u.InputTokens
+		if u.CacheReadInputTokens != nil {
+			total += *u.CacheReadInputTokens
+		}
+		if u.CacheCreationInputTokens != nil {
+			total += *u.CacheCreationInputTokens
+		}
+		counts.InputTokens = new(total)
+	}
+	if u.OutputTokens != nil {
+		counts.OutputTokens = new(*u.OutputTokens)
+	}
+	if u.CacheReadInputTokens != nil {
+		counts.CacheReadTokens = new(*u.CacheReadInputTokens)
+	}
+	if u.CacheCreationInputTokens != nil {
+		counts.CacheWriteTokens = new(*u.CacheCreationInputTokens)
+	}
+	return counts
 }
 
 // streamToolCall represents a tool call in stream-json.
@@ -955,15 +1021,55 @@ func mapsClone(m map[string]string) map[string]string {
 // output_tokens (high-water over the file). After a mid-file reset, earlier
 // peaks can still dominate; that matches "best single reading" without summing
 // duplicate cumulative snapshots.
-func parseSessionFile(ctx context.Context, sf string) (trans transcript.Transcript, finalMsg string, inputTokens int, outputTokens int) { //nolint:revive,nonamedreturns,cyclop // named returns required by revive confusing-results; per-line dispatch loop kept inline for readability.
+func parseSessionFile(ctx context.Context, sf string) (trans transcript.Transcript, finalMsg string, inputTokens int, outputTokens int) { //nolint:revive,nonamedreturns // named returns required by revive confusing-results
+	parsed := parseSessionFileResult(ctx, sf)
+	if parsed.usage != nil {
+		inputTokens = parsed.usage.InputTotal()
+		outputTokens = parsed.usage.OutputTotal()
+	}
+	return parsed.transcript, parsed.finalMsg, inputTokens, outputTokens
+}
+
+type claudeSessionParseResult struct {
+	transcript transcript.Transcript
+	finalMsg   string
+	model      string
+	usage      *tokenusage.Counts
+}
+
+type claudeSessionParseState struct {
+	messages    []transcript.Message
+	currentTurn int
+	finalMsg    string
+	model       string
+	usage       *tokenusage.Counts
+}
+
+func (s *claudeSessionParseState) applyEvent(event claudeEvent) {
+	turnMsgs, final, currentTurn := processClaudeEvent(event, s.currentTurn)
+	s.currentTurn = currentTurn
+	s.messages = append(s.messages, turnMsgs...)
+	if final != "" {
+		s.finalMsg = final
+	}
+	if event.Type == "assistant" && event.Message != nil { //nolint:goconst
+		if event.Message.Model != "" {
+			s.model = event.Message.Model
+		}
+		if counts := event.Message.Usage.counts(); counts.Known() {
+			s.usage = tokenusage.Max(s.usage, &counts)
+		}
+	}
+}
+
+func parseSessionFileResult(ctx context.Context, sf string) claudeSessionParseResult {
 	file, err := os.Open(sf)
 	if err != nil {
-		return nil, "", 0, 0
+		return claudeSessionParseResult{}
 	}
 	defer file.Close() //nolint:errcheck
 
-	var messages []transcript.Message
-	currentTurn := 0
+	var state claudeSessionParseState
 
 	readErr := readJSONLRecords(file, "session", defaultJSONLRecordBytes, func(rawLine []byte) {
 		line := strings.TrimSpace(string(rawLine))
@@ -975,36 +1081,33 @@ func parseSessionFile(ctx context.Context, sf string) (trans transcript.Transcri
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			return
 		}
-
-		var final string
-		var turnMsgs []transcript.Message
-		turnMsgs, final, currentTurn = processClaudeEvent(event, currentTurn)
-		if turnMsgs != nil {
-			messages = append(messages, turnMsgs...)
-		}
-		if final != "" {
-			finalMsg = final
-		}
-		if event.Type == "assistant" && event.Message != nil { //nolint:goconst
-			inputTokens = max(inputTokens, sessionUsageInputTotal(event.Message.Usage))
-			outputTokens = max(outputTokens, event.Message.Usage.OutputTokens)
-		}
+		state.applyEvent(event)
 	})
 
-	if finalMsg == "" && len(messages) > 0 {
-		for i := len(messages) - 1; i >= 0; i-- {
-			if messages[i].Role == transcript.RoleAssistant && len(messages[i].Content) > 0 {
-				finalMsg = messages[i].Content
-				break
-			}
-		}
+	finalMsg := state.finalMsg
+	if finalMsg == "" {
+		finalMsg = lastClaudeAssistantMessage(state.messages)
 	}
 
 	if readErr != nil {
 		logging.WarnContextf(ctx, "stopped reading session file %s: %v", sf, readErr)
 	}
 
-	return messages, finalMsg, inputTokens, outputTokens
+	return claudeSessionParseResult{
+		transcript: state.messages,
+		finalMsg:   finalMsg,
+		model:      state.model,
+		usage:      state.usage,
+	}
+}
+
+func lastClaudeAssistantMessage(messages []transcript.Message) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == transcript.RoleAssistant && len(messages[i].Content) > 0 {
+			return messages[i].Content
+		}
+	}
+	return ""
 }
 
 func processClaudeEvent(event claudeEvent, turn int) ([]transcript.Message, string, int) {
@@ -1242,6 +1345,7 @@ type claudeEvent struct {
 type claudeMessage struct {
 	Content any         `json:"content"`
 	Role    string      `json:"role"`
+	Model   string      `json:"model,omitempty"`
 	Usage   streamUsage `json:"usage"`
 }
 
