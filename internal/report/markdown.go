@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -12,7 +13,10 @@ import (
 	"github.com/yuin/goldmark/text"
 
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 )
+
+const markdownUnknown = "unknown"
 
 // MarkdownReporter writes concise human-readable Markdown summaries.
 type MarkdownReporter struct {
@@ -27,6 +31,7 @@ func (r *MarkdownReporter) Write(_ context.Context, in Input) error {
 
 	writeMarkdownHeader(&sb, in)
 	writeMarkdownSummary(&sb, in)
+	writeMarkdownTokenUsage(&sb, in)
 	writeMarkdownCases(&sb, in)
 	writeMarkdownJudgeDetails(&sb, in)
 	writeMarkdownFailureDetails(&sb, in)
@@ -112,7 +117,7 @@ func writeMarkdownHeader(sb *strings.Builder, in Input) {
 	}
 	observed := agentConfigurationModel(in.ObservedConfiguration)
 	if observed == "" {
-		observed = "unknown"
+		observed = markdownUnknown
 	}
 	fmt.Fprintf(sb, "- **Observed Model**: %s\n", markdownText(observed))
 	if requestedVersion := agentConfigurationVersion(in.RequestedConfiguration); requestedVersion != "" {
@@ -143,6 +148,94 @@ func writeMarkdownSummary(sb *strings.Builder, in Input) {
 	fmt.Fprintf(sb, "| Tested Agent Tokens | %d |\n", in.TotalTokens)
 	fmt.Fprintf(sb, "| Judge Tokens | %d |\n", in.JudgeTokens)
 	fmt.Fprintf(sb, "| Overall Tokens | %d |\n\n", in.TotalTokens+in.JudgeTokens)
+}
+
+func writeMarkdownTokenUsage(sb *strings.Builder, in Input) {
+	tokenUsage := resolveTokenUsageTotals(in.TokenUsage)
+	if tokenUsage == nil || tokenUsage.Empty() {
+		return
+	}
+	sb.WriteString("## Token Usage\n\n")
+	sb.WriteString("| Role | Configuration | Judge | Provider | Model | Input | Output | Cache Read | Cache Write | Total |\n")
+	sb.WriteString("|---|---|---|---|---|---:|---:|---:|---:|---:|\n")
+	for _, entry := range tokenUsage.EvaluatedAgent {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	for _, entry := range tokenUsage.Judges {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	for _, entry := range tokenUsage.UserSimulator {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	sb.WriteString("\nNote: cache read/write are components of Input; Total is the reported total, or Input + Output when not reported.\n\n")
+}
+
+func writeMarkdownTokenUsageEntry(sb *strings.Builder, entry tokenusage.Entry) {
+	role := markdownTokenRole(entry.Role)
+	judgeLabel := ""
+	if entry.JudgeID != "" {
+		judgeLabel = entry.JudgeID
+		if entry.JudgeType != "" {
+			judgeLabel += " (" + entry.JudgeType + ")"
+		}
+	} else if entry.JudgeType != "" {
+		judgeLabel = entry.JudgeType
+	}
+	provider := entry.Provider
+	if provider == "" {
+		provider = markdownUnknown
+	}
+	model := entry.Model
+	if model == "" {
+		model = markdownUnknown
+	}
+	partialSuffix := ""
+	if entry.Partial {
+		partialSuffix = " (partial)"
+	}
+	fmt.Fprintf(sb, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+		markdownTableCell(role),
+		markdownTableCell(entry.Configuration),
+		markdownTableCell(judgeLabel),
+		markdownTableCell(provider),
+		markdownTableCell(model),
+		markdownTokenCount(entry.InputTokens, partialSuffix),
+		markdownTokenCount(entry.OutputTokens, partialSuffix),
+		markdownTokenCount(entry.CacheReadTokens, partialSuffix),
+		markdownTokenCount(entry.CacheWriteTokens, partialSuffix),
+		markdownTokenTotal(entry.Counts),
+	)
+}
+
+func markdownTokenRole(role string) string {
+	switch role {
+	case tokenusage.RoleEvaluatedAgent:
+		return "Evaluated agent"
+	case tokenusage.RoleJudge:
+		return "Judge"
+	case tokenusage.RoleUserSimulator:
+		return "User simulator"
+	default:
+		return role
+	}
+}
+
+func markdownTokenCount(value *int, partialSuffix string) string {
+	if value == nil {
+		return markdownUnknown
+	}
+	return strconv.Itoa(*value) + partialSuffix
+}
+
+func markdownTokenTotal(counts tokenusage.Counts) string {
+	total := markdownUnknown
+	if counts.TotalTokens != nil {
+		total = strconv.Itoa(*counts.TotalTokens)
+	}
+	if total != markdownUnknown && counts.Partial {
+		total += " (partial)"
+	}
+	return total
 }
 
 func writeMarkdownCases(sb *strings.Builder, in Input) {

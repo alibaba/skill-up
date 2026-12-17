@@ -1500,6 +1500,12 @@ func TestCustomAgent_RunLocal_TimeoutPreservesUsableStdoutResult(t *testing.T) {
 	if res.InputTokens != 42 {
 		t.Fatalf("res.InputTokens = %d, want the stdout usage preserved", res.InputTokens)
 	}
+	if res.Usage == nil || res.Usage.InputTokens == nil || *res.Usage.InputTokens != 42 {
+		t.Fatalf("res.Usage = %#v, want preserved input usage", res.Usage)
+	}
+	if res.Usage.OutputTokens != nil {
+		t.Fatalf("unreported output usage must stay unknown, got %v", *res.Usage.OutputTokens)
+	}
 	if res.ExitCode == 0 {
 		t.Fatal("an interrupted run must not be graded a success even with exit_code 0 in the payload")
 	}
@@ -1508,6 +1514,35 @@ func TestCustomAgent_RunLocal_TimeoutPreservesUsableStdoutResult(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(artifactDir, "session-result.json")); err == nil {
 		t.Fatal("no synthesized result must be archived when stdout carried a usable result")
+	}
+}
+
+func TestParsedSessionResult_TokenUsagePresence(t *testing.T) {
+	t.Parallel()
+
+	var missing parsedSessionResult
+	if err := json.Unmarshal([]byte(`{"exit_code":0}`), &missing); err != nil {
+		t.Fatal(err)
+	}
+	if missing.InputTokens != nil || missing.OutputTokens != nil || missing.CacheReadInputTokens != nil ||
+		missing.CacheWriteInputTokens != nil || missing.TotalTokens != nil {
+		t.Fatalf("missing token fields must stay unknown: %#v", missing)
+	}
+
+	var explicitZero parsedSessionResult
+	if err := json.Unmarshal([]byte(`{"exit_code":0,"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_write_input_tokens":0,"total_tokens":0}`), &explicitZero); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]*int{
+		"input":       explicitZero.InputTokens,
+		"output":      explicitZero.OutputTokens,
+		"cache_read":  explicitZero.CacheReadInputTokens,
+		"cache_write": explicitZero.CacheWriteInputTokens,
+		"total":       explicitZero.TotalTokens,
+	} {
+		if value == nil || *value != 0 {
+			t.Fatalf("%s explicit zero was lost: %v", name, value)
+		}
 	}
 }
 

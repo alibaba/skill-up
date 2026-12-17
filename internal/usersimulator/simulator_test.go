@@ -11,6 +11,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/credential"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
 func TestParseDecision(t *testing.T) {
@@ -70,7 +71,7 @@ func TestNewUsesResolvedProviderConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decision, err := sim.Next(context.Background(), "staging only", "answer question", []Exchange{{User: "environment?", Agent: "Which one?"}}, MustReply)
+	decision, _, err := sim.Next(context.Background(), "staging only", "answer question", []Exchange{{User: "environment?", Agent: "Which one?"}}, MustReply)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestAnthropicConnectionAndDecisions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			decision, err := sim.Next(context.Background(), "staging only", "answer question", []Exchange{{User: "environment?", Agent: "Which one?"}}, tt.policy)
+			decision, _, err := sim.Next(context.Background(), "staging only", "answer question", []Exchange{{User: "environment?", Agent: "Which one?"}}, tt.policy)
 			if (err != nil) != tt.wantError {
 				t.Fatalf("decision=%+v error=%v, wantError=%t", decision, err, tt.wantError)
 			}
@@ -128,10 +129,112 @@ func TestAnthropicConnectionAndDecisions(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			if _, err := sim.Next(ctx, "", "", nil, MustReply); err == nil {
+			if _, _, err := sim.Next(ctx, "", "", nil, MustReply); err == nil {
 				t.Fatal("cancelled context accepted")
 			}
 		})
+	}
+}
+
+func TestOpenAISimulatorReportsUsageByCategory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"test","object":"chat.completion","created":0,"model":"resolved-openai-model","choices":[{"index":0,"message":{"role":"assistant","content":"{\"action\":\"reply\",\"message\":\"staging\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":30,"cache_write_tokens":5}}}`)
+	}))
+	defer server.Close()
+	t.Setenv("SIMULATION_API_KEY", "simulator-key")
+	t.Setenv("SIMULATION_BASE_URL", server.URL+"/v1")
+	sim, err := New(config.UserSimulatorModel{Provider: "simulation", Protocol: "openai", Model: "requested-model"}, credential.NewResolver(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, entry, err := sim.Next(context.Background(), "scenario", "instruction", nil, MustReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertOpenAIEntryUsage(t, entry)
+}
+
+func assertOpenAIEntryUsage(t *testing.T, entry *tokenusage.Entry) {
+	t.Helper()
+
+	if entry == nil || entry.Role != "user_simulator" || entry.Provider != "simulation" || entry.Model != "resolved-openai-model" {
+		t.Fatalf("entry identity = %#v", entry)
+	}
+	if entry.InputTokens == nil || *entry.InputTokens != 100 ||
+		entry.OutputTokens == nil || *entry.OutputTokens != 20 ||
+		entry.TotalTokens == nil || *entry.TotalTokens != 120 ||
+		entry.CacheReadTokens == nil || *entry.CacheReadTokens != 30 ||
+		entry.CacheWriteTokens == nil || *entry.CacheWriteTokens != 5 {
+		t.Fatalf("entry counts = %#v", entry)
+	}
+}
+
+func TestAnthropicSimulatorReportsUsageByCategory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"test","type":"message","role":"assistant","model":"resolved-anthropic-model","content":[{"type":"text","text":"{\"action\":\"reply\",\"message\":\"staging\"}"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":7,"cache_creation_input_tokens":3}}`)
+	}))
+	defer server.Close()
+	t.Setenv("SIMULATION_API_KEY", "simulator-key")
+	t.Setenv("SIMULATION_BASE_URL", server.URL)
+	sim, err := New(config.UserSimulatorModel{Provider: "simulation", Protocol: "anthropic", Model: "requested-model"}, credential.NewResolver(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, entry, err := sim.Next(context.Background(), "scenario", "instruction", nil, MustReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry == nil || entry.Model != "resolved-anthropic-model" {
+		t.Fatalf("entry identity = %#v", entry)
+	}
+	if entry.InputTokens == nil || *entry.InputTokens != 20 ||
+		entry.OutputTokens == nil || *entry.OutputTokens != 20 ||
+		entry.CacheReadTokens == nil || *entry.CacheReadTokens != 7 ||
+		entry.CacheWriteTokens == nil || *entry.CacheWriteTokens != 3 {
+		t.Fatalf("entry counts = %#v", entry)
+	}
+}
+
+func TestSimulatorReturnsUsageOnInvalidDecisionAndKeepsMissingUnknown(t *testing.T) {
+	usageResponse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"test","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"not json"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":2,"total_tokens":14}}`)
+	}))
+	defer usageResponse.Close()
+	t.Setenv("SIMULATION_API_KEY", "simulator-key")
+	t.Setenv("SIMULATION_BASE_URL", usageResponse.URL+"/v1")
+	sim, err := New(config.UserSimulatorModel{Provider: "simulation", Protocol: "openai", Model: "m"}, credential.NewResolver(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, entry, err := sim.Next(context.Background(), "scenario", "instruction", nil, MustReply)
+	if err == nil {
+		t.Fatal("expected decision parse error")
+	}
+	if entry == nil || entry.InputTokens == nil || *entry.InputTokens != 12 || entry.CacheReadTokens != nil {
+		t.Fatalf("failed-attempt usage = %#v", entry)
+	}
+
+	missingUsage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":"test","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"{\"action\":\"reply\",\"message\":\"ok\"}"},"finish_reason":"stop"}]}`)
+	}))
+	defer missingUsage.Close()
+	t.Setenv("SIMULATION_BASE_URL", missingUsage.URL+"/v1")
+	sim, err = New(config.UserSimulatorModel{Provider: "simulation", Protocol: "openai", Model: "m"}, credential.NewResolver(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, entry, err = sim.Next(context.Background(), "scenario", "instruction", nil, MustReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry == nil || entry.Known() {
+		t.Fatalf("missing usage must remain unknown, got %#v", entry)
 	}
 }
 
