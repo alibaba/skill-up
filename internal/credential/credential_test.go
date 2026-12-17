@@ -521,11 +521,9 @@ func TestResolveRunnerConfig_ResolvesCLIModelOnceWithoutMutatingInput(t *testing
 	engine := config.EngineConfig{
 		Name:    "codex",
 		Version: "1.2.3",
-		Entry:   "codex",
 		Model: config.ModelConfig{
 			Provider: "anthropic",
 			Name:     "yaml-model",
-			Params:   map[string]string{"reasoning": "high"},
 		},
 		Kwargs: map[string]string{"bypass_sandbox": "true"},
 	}
@@ -547,14 +545,8 @@ func TestResolveRunnerConfig_ResolvesCLIModelOnceWithoutMutatingInput(t *testing
 		t.Fatalf("input engine config was mutated: %#v", engine.Model)
 	}
 	engine.Kwargs["bypass_sandbox"] = "false"
-	engine.Model.Params["reasoning"] = "low"
 	if resolved.Kwargs["bypass_sandbox"] != "true" {
 		t.Fatalf("resolved kwargs alias input config: %v", resolved.Kwargs)
-	}
-	for _, want := range []string{"engine.entry is deprecated", "engine.model.params is deprecated"} {
-		if !strings.Contains(strings.Join(resolved.Warnings, "\n"), want) {
-			t.Fatalf("warnings = %v, want substring %q", resolved.Warnings, want)
-		}
 	}
 }
 

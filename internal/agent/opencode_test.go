@@ -226,6 +226,26 @@ func TestOpenCodeRunWithConcatenatedJSONEvents(t *testing.T) {
 	}
 }
 
+func TestOpenCodeUsageSumsCacheAcrossSteps(t *testing.T) {
+	t.Parallel()
+
+	output := strings.Join([]string{
+		`{"type":"step_finish","sessionID":"ses_123","part":{"type":"step-finish","tokens":{"input":10,"output":3,"reasoning":2,"cache":{"read":4,"write":2}}}}`,
+		`{"type":"step_finish","sessionID":"ses_123","part":{"type":"step-finish","tokens":{"input":5,"output":1,"reasoning":1,"cache":{"read":1,"write":0}}}}`,
+	}, "\n")
+
+	res, _ := parseOpenCodeEvents(output, "test")
+	if res.InputTokens != 15 || res.OutputTokens != 4 {
+		t.Fatalf("legacy tokens = %d/%d, want 15/4", res.InputTokens, res.OutputTokens)
+	}
+	if res.Usage == nil || res.Usage.InputTokens == nil || *res.Usage.InputTokens != 22 ||
+		res.Usage.OutputTokens == nil || *res.Usage.OutputTokens != 7 ||
+		res.Usage.CacheReadTokens == nil || *res.Usage.CacheReadTokens != 5 ||
+		res.Usage.CacheWriteTokens == nil || *res.Usage.CacheWriteTokens != 2 {
+		t.Fatalf("usage = %#v", res.Usage)
+	}
+}
+
 func TestOpenCodeEmptyOutputFails(t *testing.T) {
 	t.Parallel()
 	rt := &qwenTestRuntime{workspace: t.TempDir()}

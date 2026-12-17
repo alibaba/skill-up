@@ -11,12 +11,12 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const canonicalSkill = resolve(repoRoot, 'skills', 'skill-upper')
-const observationSchema = resolve(repoRoot, 'schemas', 'skill-observation', 'v1alpha1', 'observation.schema.json')
+const observationSchema = resolve(repoRoot, 'schemas', 'skill-observation', 'v1', 'observation.schema.json')
 const codexSource = resolve(repoRoot, 'plugins', 'codex-skill-up')
 const codexBundle = resolve(repoRoot, 'dist', 'plugins', 'codex-skill-up')
 const dshSource = resolve(repoRoot, 'plugins', 'dsh-skill-up')
 const dshSkillBundle = resolve(repoRoot, 'plugins', 'dsh-skill-up', 'dist', 'skill-upper')
-const dshSchemaBundle = resolve(repoRoot, 'plugins', 'dsh-skill-up', 'dist', 'skill-observation', 'v1alpha1', 'observation.schema.json')
+const dshSchemaBundle = resolve(repoRoot, 'plugins', 'dsh-skill-up', 'dist', 'skill-observation', 'v1', 'observation.schema.json')
 const dshPackageBundle = resolve(repoRoot, 'dist', 'plugins', 'dsh-skill-up')
 
 const hostPackages = {
@@ -25,14 +25,14 @@ const hostPackages = {
     bundle: codexBundle,
     entries: ['.codex-plugin', '.mcp.json', 'README.md', 'hooks', 'scripts'],
     skillTarget: 'skills/skill-upper',
-    schemaTarget: 'schemas/skill-observation/v1alpha1/observation.schema.json',
+    schemaTarget: 'schemas/skill-observation/v1/observation.schema.json',
   },
   dsh: {
     source: dshSource,
     bundle: dshPackageBundle,
     entries: ['index.js', 'lib', 'cordis.patch.yml', 'package.json', 'README.md'],
     skillTarget: 'dist/skill-upper',
-    schemaTarget: 'dist/skill-observation/v1alpha1/observation.schema.json',
+    schemaTarget: 'dist/skill-observation/v1/observation.schema.json',
   },
 }
 

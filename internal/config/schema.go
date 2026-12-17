@@ -7,7 +7,13 @@ import (
 	"github.com/alibaba/skill-up/internal/runtime"
 )
 
-// EvalConfig is the root document loaded from evals/eval.yaml (v1alpha1).
+// Supported schema_version values for eval.yaml.
+const (
+	SchemaVersionV1       = "v1"
+	SchemaVersionV1Alpha1 = "v1alpha1"
+)
+
+// EvalConfig is the root document loaded from evals/eval.yaml (v1, with v1alpha1 compatibility).
 type EvalConfig struct {
 	SchemaVersion string             `yaml:"schema_version"`
 	Environment   Environment        `yaml:"environment"`
@@ -111,12 +117,9 @@ type SkillRef struct {
 
 // EngineConfig defines the Agent Engine configuration.
 type EngineConfig struct {
-	Name    string `yaml:"name"` // claude_code, codex, custom
-	Version string `yaml:"version,omitempty"`
-	// Legacy compatibility field: retained so existing v1alpha1 files continue
-	// to load. Use engine.custom.local.command and args instead.
-	Entry string      `yaml:"entry,omitempty"`
-	Model ModelConfig `yaml:"model"`
+	Name    string      `yaml:"name"` // claude_code, codex, custom
+	Version string      `yaml:"version,omitempty"`
+	Model   ModelConfig `yaml:"model"`
 	// Kwargs carries agent-specific key/value options. Each agent reads only
 	// the keys it understands; unknown keys are ignored. Recognised keys are
 	// documented per agent (e.g. codex honours "bypass_sandbox").
@@ -129,9 +132,6 @@ type ModelConfig struct {
 	Provider string `yaml:"provider"` // anthropic, openai, azure, ollama
 	Name     string `yaml:"name"`
 	BaseURL  string `yaml:"base_url,omitempty"`
-	// Legacy compatibility field: retained so existing v1alpha1 files continue
-	// to load. Use engine.kwargs or engine.custom.kwargs instead.
-	Params map[string]string `yaml:"params,omitempty"`
 }
 
 // UserSimulatorModel selects the independent model used to simulate user turns.

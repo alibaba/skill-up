@@ -40,7 +40,7 @@ The defaults as of the embedded `defaults.yaml`:
 
 | Field | Default Value |
 |-------|--------------|
-| `schema_version` | `v1alpha1` |
+| `schema_version` | `v1` |
 | `environment.type` | `none` |
 | `environment.agent_home` | `inherited` |
 | `environment.workspace_mount` | `/workspace` |

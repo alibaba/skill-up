@@ -616,6 +616,14 @@ Reading additional input from stdin...
 	if outputTokens != 7 {
 		t.Fatalf("expected output tokens 7, got %d", outputTokens)
 	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 100 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 7 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 20 {
+		t.Fatalf("expected input=100, cache_read=20, output=7, got %#v", parsed.usage)
+	}
+	if parsed.usage.CacheWriteTokens != nil {
+		t.Fatalf("unreported cache write must stay unknown, got %v", *parsed.usage.CacheWriteTokens)
+	}
 	if got := codexTurns(trans); got != 1 {
 		t.Fatalf("expected 1 turn, got %d", got)
 	}
@@ -798,6 +806,12 @@ func TestParseCodexSessionFile(t *testing.T) {
 	}
 
 	parsed := parseCodexSessionFile(sessionPath)
+	assertCodexSessionTranscript(t, parsed)
+	assertCodexSessionUsage(t, parsed)
+}
+
+func assertCodexSessionTranscript(t *testing.T, parsed codexSessionParseResult) {
+	t.Helper()
 	trans := parsed.transcript
 	if len(trans) != 5 {
 		t.Fatalf("expected 5 transcript messages, got %d", len(trans))
@@ -837,6 +851,10 @@ func TestParseCodexSessionFile(t *testing.T) {
 	if parsed.finalMsg != "# Code Statistics" {
 		t.Fatalf("expected final message from session, got %q", parsed.finalMsg)
 	}
+}
+
+func assertCodexSessionUsage(t *testing.T, parsed codexSessionParseResult) {
+	t.Helper()
 	// Codex reports 56448 of the 61324 input tokens as cached; they are not
 	// added on top.
 	if parsed.inputTokens != 61324 {
@@ -844,6 +862,11 @@ func TestParseCodexSessionFile(t *testing.T) {
 	}
 	if parsed.outputTokens != 1115 {
 		t.Fatalf("expected output tokens 1115, got %d", parsed.outputTokens)
+	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 61324 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 56448 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 1115 {
+		t.Fatalf("expected session usage input=61324, cache_read=56448, output=1115, got %#v", parsed.usage)
 	}
 }
 

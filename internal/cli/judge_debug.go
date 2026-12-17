@@ -271,7 +271,7 @@ func generateDebugReport(ctx context.Context, cmd *cobra.Command, format string,
 
 	reportInput := report.Input{
 		SkillName:     "judge-debug",
-		SchemaVersion: "v1alpha1",
+		SchemaVersion: config.SchemaVersionV1,
 		EngineName:    "debug",
 		ModelName:     "local",
 		StartTime:     time.Now().Add(-time.Second),

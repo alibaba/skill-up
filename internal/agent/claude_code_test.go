@@ -18,6 +18,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/platform"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -529,7 +530,7 @@ func TestStreamEventNilPayloadsStillMaintainTurnState(t *testing.T) {
 	applyStreamToolCallEvent(&state, &streamEvent{})
 	applyStreamToolResultEvent(&state, &streamEvent{})
 	applyStreamAssistantEvent(&state, &streamEvent{})
-	applyStreamResultEvent(&state, &streamEvent{Usage: &streamUsage{OutputTokens: 2}})
+	applyStreamResultEvent(&state, &streamEvent{Usage: &streamUsage{OutputTokens: tokenusage.Ptr(2)}})
 	if len(state.messages) != 0 {
 		t.Fatalf("nil payload events appended messages: %#v", state.messages)
 	}
@@ -797,6 +798,79 @@ func TestParseSessionFile_MaxUsageIncludesCacheInputTokens(t *testing.T) {
 	}
 }
 
+func TestParseSessionFileResult_CapturesUsageByCategoryAndModel(t *testing.T) {
+	t.Parallel()
+
+	sessionFile := filepath.Join(t.TempDir(), "session-usage.jsonl")
+	content := `{"type":"assistant","message":{"model":"claude-sonnet-4-5","content":"A","role":"assistant","usage":{"input_tokens":10,"output_tokens":3,"cache_read_input_tokens":900,"cache_creation_input_tokens":10}}}` + "\n"
+	if err := os.WriteFile(sessionFile, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	parsed := parseSessionFileResult(context.Background(), sessionFile)
+	if parsed.model != "claude-sonnet-4-5" {
+		t.Fatalf("model = %q, want claude-sonnet-4-5", parsed.model)
+	}
+	if parsed.usage == nil {
+		t.Fatal("expected reported usage")
+	}
+	if parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 920 {
+		t.Fatalf("input tokens = %v, want 920", parsed.usage.InputTokens)
+	}
+	if parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 3 {
+		t.Fatalf("output tokens = %v, want 3", parsed.usage.OutputTokens)
+	}
+	if parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 900 {
+		t.Fatalf("cache read tokens = %v, want 900", parsed.usage.CacheReadTokens)
+	}
+	if parsed.usage.CacheWriteTokens == nil || *parsed.usage.CacheWriteTokens != 10 {
+		t.Fatalf("cache write tokens = %v, want 10", parsed.usage.CacheWriteTokens)
+	}
+}
+
+func TestParseSessionFileResult_PreservesUnknownAndReportedZero(t *testing.T) {
+	t.Parallel()
+
+	reportedZero := filepath.Join(t.TempDir(), "zero.jsonl")
+	zeroContent := `{"type":"assistant","message":{"role":"assistant","content":"A","usage":{"input_tokens":0,"output_tokens":0}}}` + "\n"
+	if err := os.WriteFile(reportedZero, []byte(zeroContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zero := parseSessionFileResult(context.Background(), reportedZero)
+	if zero.usage == nil || zero.usage.InputTokens == nil || *zero.usage.InputTokens != 0 ||
+		zero.usage.OutputTokens == nil || *zero.usage.OutputTokens != 0 {
+		t.Fatalf("explicit zero usage = %#v", zero.usage)
+	}
+	if zero.usage.CacheReadTokens != nil || zero.usage.CacheWriteTokens != nil {
+		t.Fatalf("unreported cache counters must stay unknown: %#v", zero.usage)
+	}
+
+	unknown := filepath.Join(t.TempDir(), "unknown.jsonl")
+	unknownContent := `{"type":"assistant","message":{"role":"assistant","content":"A"}}` + "\n"
+	if err := os.WriteFile(unknown, []byte(unknownContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if parsed := parseSessionFileResult(context.Background(), unknown); parsed.usage != nil {
+		t.Fatalf("missing usage must stay unknown, got %#v", parsed.usage)
+	}
+}
+
+func TestParseStreamOutputResult_CapturesUsageAndModel(t *testing.T) {
+	t.Parallel()
+
+	output := `{"type":"assistant","message":{"model":"claude-sonnet-4-5","role":"assistant","content":"Answer","usage":{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":5,"cache_creation_input_tokens":2}}}`
+	parsed := parseStreamOutputResult(output)
+	if parsed.model != "claude-sonnet-4-5" {
+		t.Fatalf("model = %q", parsed.model)
+	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 17 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 4 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 5 ||
+		parsed.usage.CacheWriteTokens == nil || *parsed.usage.CacheWriteTokens != 2 {
+		t.Fatalf("stream usage = %#v", parsed.usage)
+	}
+}
+
 func TestParseSessionFile_MaxUsageFromAssistantMessages(t *testing.T) {
 	t.Parallel()
 
@@ -845,7 +919,7 @@ func TestApplyStreamEvent(t *testing.T) {
 		state := &streamParseState{}
 		event := &streamEvent{
 			Type:    "assistant",
-			Message: &streamMessage{Content: "Hi", Role: "assistant", Usage: streamUsage{InputTokens: 10, OutputTokens: 5}},
+			Message: &streamMessage{Content: "Hi", Role: "assistant", Usage: streamUsage{InputTokens: tokenusage.Ptr(10), OutputTokens: tokenusage.Ptr(5)}},
 		}
 		applyStreamEvent(state, event)
 		if state.totalInputTokens != 10 {
@@ -864,7 +938,7 @@ func TestApplyStreamEvent(t *testing.T) {
 		event := &streamEvent{
 			Type:         "result",
 			FinalMessage: "Final answer",
-			Usage:        &streamUsage{InputTokens: 100, OutputTokens: 50},
+			Usage:        &streamUsage{InputTokens: tokenusage.Ptr(100), OutputTokens: tokenusage.Ptr(50)},
 		}
 		applyStreamEvent(state, event)
 		if state.finalMsg != "Final answer" {

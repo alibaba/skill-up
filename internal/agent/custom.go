@@ -19,6 +19,7 @@ import (
 	"github.com/alibaba/skill-up/internal/customengine"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -559,18 +560,21 @@ func usableSessionResult(raw string) bool {
 // parsedSessionResult mirrors the SessionResult JSON contract but keeps
 // exit_code as a pointer so a missing field can be distinguished from 0.
 type parsedSessionResult struct {
-	Engine       string                `json:"engine"`
-	Model        string                `json:"model"`
-	SessionID    string                `json:"session_id"`
-	ExitCode     *int                  `json:"exit_code"`
-	DurationMs   int64                 `json:"duration_ms"`
-	Turns        int                   `json:"turns"`
-	InputTokens  int                   `json:"input_tokens"`
-	OutputTokens int                   `json:"output_tokens"`
-	FinalMessage string                `json:"final_message"`
-	Stderr       string                `json:"stderr"`
-	Transcript   transcript.Transcript `json:"transcript"`
-	Artifacts    *SessionArtifacts     `json:"artifacts"`
+	Engine                string                `json:"engine"`
+	Model                 string                `json:"model"`
+	SessionID             string                `json:"session_id"`
+	ExitCode              *int                  `json:"exit_code"`
+	DurationMs            int64                 `json:"duration_ms"`
+	Turns                 int                   `json:"turns"`
+	InputTokens           *int                  `json:"input_tokens"`
+	OutputTokens          *int                  `json:"output_tokens"`
+	CacheReadInputTokens  *int                  `json:"cache_read_input_tokens"`
+	CacheWriteInputTokens *int                  `json:"cache_write_input_tokens"`
+	TotalTokens           *int                  `json:"total_tokens"`
+	FinalMessage          string                `json:"final_message"`
+	Stderr                string                `json:"stderr"`
+	Transcript            transcript.Transcript `json:"transcript"`
+	Artifacts             *SessionArtifacts     `json:"artifacts"`
 }
 
 func (a *CustomAgent) parseSessionResult(ctx context.Context, rt Runtime, opts ExecOptions, raw string, durationMs int64, messages []transcript.Message) (*SessionResult, error) {
@@ -625,6 +629,23 @@ func (a *CustomAgent) parseSessionResult(ctx context.Context, rt Runtime, opts E
 	// custom engine that echoes a credential into its self-identification
 	// fields cannot bypass the masking discipline applied to FinalMessage /
 	// Stderr / Transcript content above.
+	usage := &tokenusage.Counts{
+		InputTokens:      parsed.InputTokens,
+		OutputTokens:     parsed.OutputTokens,
+		CacheReadTokens:  parsed.CacheReadInputTokens,
+		CacheWriteTokens: parsed.CacheWriteInputTokens,
+		TotalTokens:      parsed.TotalTokens,
+	}
+	if !usage.Known() {
+		usage = nil
+	}
+	inputTokens, outputTokens := 0, 0
+	if parsed.InputTokens != nil {
+		inputTokens = *parsed.InputTokens
+	}
+	if parsed.OutputTokens != nil {
+		outputTokens = *parsed.OutputTokens
+	}
 	res := &SessionResult{
 		Engine:       firstNonEmpty(a.maskAPIKey(parsed.Engine), a.Name()),
 		Model:        a.maskAPIKey(parsed.Model),
@@ -632,8 +653,9 @@ func (a *CustomAgent) parseSessionResult(ctx context.Context, rt Runtime, opts E
 		ExitCode:     *parsed.ExitCode,
 		DurationMs:   parsed.DurationMs,
 		Turns:        turns,
-		InputTokens:  parsed.InputTokens,
-		OutputTokens: parsed.OutputTokens,
+		InputTokens:  inputTokens,
+		OutputTokens: outputTokens,
+		Usage:        usage,
 		FinalMessage: finalMsg,
 		Stderr:       a.maskAPIKey(parsed.Stderr),
 		Transcript:   trans,

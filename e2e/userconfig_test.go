@@ -18,7 +18,7 @@ func TestCLI_InitPrint(t *testing.T) {
 		t.Fatalf("expected exit 0, got %d\nstderr: %s", result.ExitCode, result.Stderr)
 	}
 	for _, want := range []string{
-		"schema_version: v1alpha1",
+		"schema_version: v1",
 		"kind: SkillUpConfig",
 		"telemetry:",
 		"# runtime_kwargs:",

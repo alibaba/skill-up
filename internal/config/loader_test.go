@@ -226,38 +226,53 @@ cases:
 	}
 }
 
-func TestLoader_LoadEvalConfig_LegacyAgentFields(t *testing.T) {
+func TestLoader_LoadEvalConfig_RejectsRemovedLegacyAgentFields(t *testing.T) {
 	t.Parallel()
 
-	content := `schema_version: v1alpha1
-environment:
-  type: none
-engine:
-  name: codex
-  entry: legacy-codex
-  model:
-    provider: openai
-    name: test-model
-    params:
-      reasoning: high
-cases:
-  files: []
-`
-
-	evalPath := filepath.Join(t.TempDir(), "eval.yaml")
-	if err := os.WriteFile(evalPath, []byte(content), 0o600); err != nil {
-		t.Fatalf("failed to write temp eval.yaml: %v", err)
+	tests := []struct {
+		name    string
+		content string
+		wantErr string
+	}{
+		{
+			name:    "engine.entry",
+			content: "schema_version: v1alpha1\nenvironment: {type: none}\nengine: {name: codex, entry: legacy-codex}\ncases: {files: []}\n",
+			wantErr: "field entry not found",
+		},
+		{
+			name:    "engine.model.params",
+			content: "schema_version: v1alpha1\nenvironment: {type: none}\nengine: {name: codex, model: {provider: openai, name: test-model, params: {reasoning: high}}}\ncases: {files: []}\n",
+			wantErr: "field params not found",
+		},
+		{
+			name:    "judge.engine.entry",
+			content: "schema_version: v1alpha1\nenvironment: {type: none}\nengine: {name: codex}\njudge: {type: agent_judge, engine: {name: claude_code, entry: legacy-claude}}\ncases: {files: []}\n",
+			wantErr: "field entry not found",
+		},
+		{
+			name:    "judge.engine.model.params",
+			content: "schema_version: v1alpha1\nenvironment: {type: none}\nengine: {name: codex}\njudge: {type: agent_judge, engine: {name: claude_code, model: {provider: anthropic, name: claude-sonnet-4-6, params: {reasoning: high}}}}\ncases: {files: []}\n",
+			wantErr: "field params not found",
+		},
 	}
 
-	cfg, err := NewLoader(evalPath).LoadEvalConfig()
-	if err != nil {
-		t.Fatalf("LoadEvalConfig failed: %v", err)
-	}
-	if cfg.Engine.Entry != "legacy-codex" {
-		t.Fatalf("engine.entry = %q, want legacy-codex", cfg.Engine.Entry)
-	}
-	if cfg.Engine.Model.Params["reasoning"] != "high" {
-		t.Fatalf("engine.model.params = %v, want reasoning=high", cfg.Engine.Model.Params)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			evalPath := filepath.Join(t.TempDir(), "eval.yaml")
+			if err := os.WriteFile(evalPath, []byte(tt.content), 0o600); err != nil {
+				t.Fatalf("failed to write temp eval.yaml: %v", err)
+			}
+
+			_, err := NewLoader(evalPath).LoadEvalConfig()
+			if err == nil {
+				t.Fatalf("LoadEvalConfig succeeded, want error containing %q", tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("LoadEvalConfig error = %q, want substring %q", err.Error(), tt.wantErr)
+			}
+		})
 	}
 }
 

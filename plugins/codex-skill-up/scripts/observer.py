@@ -19,8 +19,10 @@ import time
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = "v1alpha1"
+SCHEMA_VERSION = "v1"
+COMPAT_SCHEMA_VERSIONS = {SCHEMA_VERSION, "v1alpha1"}
 PLUGIN_NAME = "codex-skill-up"
+PLUGIN_VERSION = "1.0.0"
 OBSERVATION_DATA_NAME = "skill-up-observer"
 CAPTURE_CONTROL_SKILLS = {PLUGIN_NAME, OBSERVATION_DATA_NAME, "skill-upper"}
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -218,8 +220,8 @@ def assign_observation_id(observation: dict[str, Any]) -> str:
 
 
 def validate_observation(observation: dict[str, Any]) -> None:
-    if observation.get("schema_version") != SCHEMA_VERSION:
-        raise ValueError("schema_version must be v1alpha1")
+    if observation.get("schema_version") not in COMPAT_SCHEMA_VERSIONS:
+        raise ValueError("schema_version must be v1 (or legacy v1alpha1)")
     if not OBSERVATION_ID_RE.fullmatch(str(observation.get("id", ""))):
         raise ValueError("invalid observation id")
     if observation.get("host", {}).get("name") not in {"codex", "dsh"}:
@@ -321,7 +323,7 @@ def handle_hook(payload: dict[str, Any], root: Path | None = None) -> dict[str, 
         observation: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "id": "",
-            "host": {"name": "codex", "adapter_version": "v1alpha1"},
+            "host": {"name": "codex", "adapter_version": PLUGIN_VERSION},
             "skill": draft["skill"],
             "attribution": draft["attribution"],
             "input": {"text": draft["prompt"]},
@@ -661,7 +663,7 @@ def handle_rpc(request: dict[str, Any], root: Path) -> dict[str, Any] | None:
             {
                 "protocolVersion": requested,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": PLUGIN_NAME, "version": "0.1.0"},
+                "serverInfo": {"name": PLUGIN_NAME, "version": PLUGIN_VERSION},
             },
         )
     if method == "ping":
