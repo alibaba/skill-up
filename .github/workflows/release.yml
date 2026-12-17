@@ -63,8 +63,8 @@ jobs:
           test -f dist/alibaba-dsh-skill-up-0.0.0-test.tgz
           tar -tzf dist/codex-skill-up_0.0.0-test.tar.gz > "$RUNNER_TEMP/codex-skill-up-files"
           tar -tzf dist/alibaba-dsh-skill-up-0.0.0-test.tgz > "$RUNNER_TEMP/dsh-skill-up-files"
-          grep -Fqx 'codex-skill-up/schemas/skill-observation/v1alpha1/observation.schema.json' "$RUNNER_TEMP/codex-skill-up-files"
-          grep -Fqx 'package/dist/skill-observation/v1alpha1/observation.schema.json' "$RUNNER_TEMP/dsh-skill-up-files"
+          grep -Fqx 'codex-skill-up/schemas/skill-observation/v1/observation.schema.json' "$RUNNER_TEMP/codex-skill-up-files"
+          grep -Fqx 'package/dist/skill-observation/v1/observation.schema.json' "$RUNNER_TEMP/dsh-skill-up-files"
 
   build:
     name: Build release artifacts

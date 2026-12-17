@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Support `schema_version: v1` as the current evaluation configuration schema
+  and default output for `skill-up init`, `skill-up import`, and embedded
+  defaults. Existing `schema_version: v1alpha1` files remain accepted with a
+  deprecation warning.
+
+- Report token usage by role and configuration, including the evaluated agent,
+  each judge, and the multi-turn user simulator.
 - Run skills with an installed Kiro CLI using `--engine kiro`, including
   multi-turn conversations that resume by session ID. Use the optional
   `trust_tools` engine kwarg to approve selected tools in headless mode.
@@ -21,8 +28,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Graduate the `codex-skill-up` and `@alibaba/dsh-skill-up` host plugins and the
+  `schemas/skill-observation` contract to `1.0.0` / `v1`, while retaining
+  backward-compatible reading of legacy `v1alpha1` local observations. Update
+  the DSH plugin host peer set to `@deepseek-ai/dsh-*` `0.3.0-rc.3` and
+  `@deepseek-ai/cordis` `4.2.1`.
+
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
   run already did. It used to print the plan and exit 0.
+
+### Removed
+
+- Remove the unused legacy `engine.entry` and `engine.model.params` YAML fields
+  (including under `judge.engine`). Both fields were previously accepted as
+  no-ops with migration warnings and are now rejected by strict config decoding.
+  Use `engine.custom.local.command` and `args` for custom executables, and
+  `engine.kwargs` or `engine.custom.kwargs` for adapter-specific options.
 
 ### Fixed
 

@@ -182,8 +182,8 @@ func TestGenerateEvalConfig(t *testing.T) {
 
 	result := generateEvalConfig([]string{"case-1", "case-2", "case-3"}, "/tmp/test-skill/evals")
 
-	if result.SchemaVersion != "v1alpha1" {
-		t.Errorf("expected SchemaVersion 'v1alpha1', got '%s'", result.SchemaVersion)
+	if result.SchemaVersion != config.SchemaVersionV1 {
+		t.Errorf("expected SchemaVersion %q, got %q", config.SchemaVersionV1, result.SchemaVersion)
 	}
 
 	if result.Environment.Type != "none" {

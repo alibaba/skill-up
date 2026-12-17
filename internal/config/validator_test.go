@@ -1,11 +1,14 @@
 package config
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/alibaba/skill-up/internal/logging"
 )
 
 func TestNegativeCaseExecutionLimits(t *testing.T) {
@@ -590,7 +593,7 @@ func TestValidator_ValidateEvalConfig(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "schema_version must be 'v1alpha1'",
+			errMsg:  "schema_version must be 'v1' (or deprecated 'v1alpha1')",
 		},
 		{
 			name: "missing environment.type",
@@ -3031,5 +3034,49 @@ func TestValidateCasesParallelism(t *testing.T) {
 	}}
 	if err := NewValidator().ValidateAll(result); err == nil || !strings.Contains(err.Error(), "cases.parallelism must be between 1 and 256, got 5000") {
 		t.Fatalf("ValidateAll() error = %v, want a parallelism error", err)
+	}
+}
+
+func TestValidateEvalConfig_SchemaVersion(t *testing.T) {
+	const deprecateMsg = "schema_version 'v1alpha1' is deprecated; migrate to 'v1'"
+
+	tests := []struct {
+		name     string
+		version  string
+		wantErr  string
+		wantWarn bool
+	}{
+		{name: "v1 current", version: SchemaVersionV1},
+		{name: "v1alpha1 deprecated compat", version: SchemaVersionV1Alpha1, wantWarn: true},
+		{name: "missing", version: "", wantErr: "schema_version is required"},
+		{name: "unsupported", version: "v2", wantErr: "schema_version must be 'v1' (or deprecated 'v1alpha1'), got 'v2'"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &EvalConfig{
+				SchemaVersion: tt.version,
+				Environment:   Environment{Type: "none"},
+				Engine:        EngineConfig{Name: "claude_code"},
+				Cases:         CasesConfig{Files: []string{"evals/cases/test.yaml"}},
+			}
+			var logs bytes.Buffer
+			restore := logging.SetOutputForTest(&logs)
+			t.Cleanup(restore)
+
+			err := NewValidator().ValidateEvalConfig(cfg)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("ValidateEvalConfig() error = %v, want substring %q", err, tt.wantErr)
+				}
+			} else if err != nil {
+				t.Fatalf("ValidateEvalConfig() unexpected error = %v", err)
+			}
+
+			gotWarn := strings.Contains(logs.String(), deprecateMsg)
+			if gotWarn != tt.wantWarn {
+				t.Fatalf("deprecation warning present = %t, want %t; logs: %s", gotWarn, tt.wantWarn, logs.String())
+			}
+		})
 	}
 }

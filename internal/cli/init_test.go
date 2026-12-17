@@ -22,7 +22,7 @@ func newInitCmdForTest() *cobra.Command {
 func TestInit_TemplateContainsAllSections(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"schema_version: v1alpha1",
+		"schema_version: v1",
 		"kind: SkillUpConfig",
 		"telemetry:",
 		"traces:",
@@ -46,7 +46,7 @@ func TestInit_Print(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "schema_version: v1alpha1") {
+	if !strings.Contains(out.String(), "schema_version: v1") {
 		t.Errorf("print output missing schema_version: %q", out.String())
 	}
 }

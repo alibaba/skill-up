@@ -51,10 +51,6 @@ the subsequent adapter capability pass. `Version` retains the requested value;
 `AppliedVersion` is populated only for an exact selector supported by the
 adapter.
 
-The v1alpha1 loader still accepts the legacy no-op fields `engine.entry` and
-`engine.model.params`, but resolution emits migration warnings and deliberately
-does not carry them into `ResolvedAgentConfig`.
-
 ## Two Pipelines
 
 ### 1. Runner Agent

@@ -15,8 +15,8 @@ func TestDefaultEvalConfig(t *testing.T) { //nolint:cyclop,gocyclo // exhaustive
 	}
 
 	// Verify schema version
-	if cfg.SchemaVersion != "v1alpha1" {
-		t.Errorf("SchemaVersion = %q, want %q", cfg.SchemaVersion, "v1alpha1")
+	if cfg.SchemaVersion != SchemaVersionV1 {
+		t.Errorf("SchemaVersion = %q, want %q", cfg.SchemaVersion, SchemaVersionV1)
 	}
 
 	// Verify environment defaults
