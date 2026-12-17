@@ -750,6 +750,13 @@ func TestCopilotFailsClosedWhenScanToolExecutionFails(t *testing.T) {
 	}
 }
 
+func TestCopilotFailsClosedWhenPrintenvReadFails(t *testing.T) {
+	t.Parallel()
+	rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+	rt.failedPrintenv = true
+	assertCopilotScanFailure(t, rt, "printenv", "failed")
+}
+
 func assertCopilotScanFailure(t *testing.T, rt *copilotTestRuntime, tool, state string) {
 	t.Helper()
 	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
@@ -1132,6 +1139,7 @@ type copilotTestRuntime struct {
 	providersPath   string
 	missingScanTool string
 	failedScanTool  string
+	failedPrintenv  bool
 	scanEnv         map[string]string
 	// missingCopilot makes the fake shell behave like a runner image without
 	// the Copilot CLI: the presence probe and `copilot --version` both fail.
@@ -1197,20 +1205,7 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 		return runtime.ExecResult{Stdout: r.baselineEnv[copilotProviderBaseURL]}, nil
 	}
 	if strings.HasPrefix(command, copilotEnvScanMarker) {
-		scan := r.scanSecretEnvNames(command, opts)
-		if missing := r.missingScanTool; missing != "" {
-			return runtime.ExecResult{
-				ExitCode: copilotEnvScanExitMissingTool,
-				Stderr:   "copilot credential isolation requires " + missing + " in the target shell\n",
-			}, nil
-		}
-		if failed := r.failedScanTool; failed != "" {
-			return runtime.ExecResult{
-				ExitCode: copilotEnvScanExitEnumerationTool,
-				Stderr:   "copilot credential isolation: " + failed + " failed while enumerating environment\n",
-			}, nil
-		}
-		return runtime.ExecResult{Stdout: scan.stdout()}, nil
+		return r.scanResult(command, opts), nil
 	}
 	if strings.HasPrefix(command, "mkdir -p -m 700 -- ") || strings.HasPrefix(command, "chmod 600 ") || strings.HasPrefix(command, "rm -rf -- ") {
 		return runtime.ExecResult{}, nil
@@ -1232,6 +1227,28 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 		return r.execResult, nil
 	}
 	return runtime.ExecResult{}, nil
+}
+
+func (r *copilotTestRuntime) scanResult(command string, opts runtime.ExecOptions) runtime.ExecResult {
+	if missing := r.missingScanTool; missing != "" {
+		return runtime.ExecResult{
+			ExitCode: copilotEnvScanExitMissingTool,
+			Stderr:   "copilot credential isolation requires " + missing + " in the target shell\n",
+		}
+	}
+	if failed := r.failedScanTool; failed != "" {
+		return runtime.ExecResult{
+			ExitCode: copilotEnvScanExitEnumerationTool,
+			Stderr:   "copilot credential isolation: " + failed + " failed while enumerating environment\n",
+		}
+	}
+	if r.failedPrintenv {
+		return runtime.ExecResult{
+			ExitCode: copilotEnvScanExitPrintenvFailure,
+			Stderr:   "copilot credential isolation: printenv failed while reading COPILOT_PROVIDER_API_KEY\n",
+		}
+	}
+	return runtime.ExecResult{Stdout: r.scanSecretEnvNames(command, opts).stdout()}
 }
 
 // missingCopilotResult models a runner image without the Copilot CLI: both the
@@ -1367,7 +1384,7 @@ func (r *copilotTestRuntime) scanSecretEnvNames(command string, opts runtime.Exe
 		}
 	}
 	references := map[string]struct{}{}
-	for _, match := range regexp.MustCompile(`(?m)^v=\$\(printenv '(.+?)' 2>/dev/null\)`).FindAllStringSubmatch(command, -1) {
+	for _, match := range regexp.MustCompile(`(?m)^if v=\$\(printenv '(.+?)' 2>/dev/null\); then$`).FindAllStringSubmatch(command, -1) {
 		name := match[1]
 		if value := target[name]; value != "" {
 			references[value] = struct{}{}
@@ -1594,6 +1611,219 @@ func copilotCheckScanShellFailure(t *testing.T, scriptPath, binDir, failed strin
 			}
 			if !strings.Contains(string(out), failed) || !strings.Contains(string(out), "failed") {
 				t.Fatalf("error does not name failed tool %q: %s", failed, out)
+			}
+		})
+	}
+}
+
+func TestCopilotScanScriptFailsClosedWhenPrintenvFails(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"bad-interpreter", "exit-126", "exit-2"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			for _, site := range []string{"byok", "reference", "scan-name"} {
+				t.Run(site, func(t *testing.T) {
+					t.Parallel()
+					assertScanScriptPrintenvFailure(t, mode, site)
+				})
+			}
+		})
+	}
+}
+
+func assertScanScriptPrintenvFailure(t *testing.T, mode, site string) {
+	t.Helper()
+	const mockSecret = "{{SECRET_t3ldfaaq}}" // #nosec G101 -- fixed mock value for a leak assertion, not a credential
+	realPrintenv, err := exec.LookPath("printenv")
+	if err != nil {
+		t.Skipf("printenv not available: %v", err)
+	}
+	failedName := map[string]string{
+		"byok":      copilotProviderBaseURL,
+		"reference": "CUSTOM_REF",
+		"scan-name": "LEAK_COPY",
+	}[site]
+	binDir := t.TempDir()
+	writeFailingPrintenv(t, binDir, realPrintenv, failedName, mode)
+	linkScanTools(t, binDir)
+	refs := []string{copilotProviderAPIKey}
+	if site == "reference" {
+		refs = append(refs, "CUSTOM_REF")
+		slices.Sort(refs)
+	}
+	scriptPath := filepath.Join(t.TempDir(), "scan.sh")
+	if err := os.WriteFile(scriptPath, []byte(copilotEnvScanScript(refs)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmdEnv := []string{
+		"PATH=" + binDir,
+		"HOME=" + t.TempDir(),
+		copilotProviderAPIKey + "=" + mockSecret,
+		"ZZ_LATER=" + mockSecret,
+	}
+	if site == "scan-name" {
+		cmdEnv = append(cmdEnv, "LEAK_COPY="+mockSecret)
+	}
+	for _, shell := range []string{"bash", "sh", "dash"} {
+		t.Run(shell, func(t *testing.T) {
+			path, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skipf("%s not available: %v", shell, err)
+			}
+			cmd := exec.CommandContext(t.Context(), path, scriptPath)
+			cmd.Env = cmdEnv
+			out, err := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != copilotEnvScanExitPrintenvFailure {
+				t.Fatalf("exit = %v, want %d: %s", err, copilotEnvScanExitPrintenvFailure, out)
+			}
+			if strings.Contains(string(out), mockSecret) {
+				t.Fatalf("scan output leaked the credential value: %s", out)
+			}
+			if !strings.Contains(string(out), "printenv") || !strings.Contains(string(out), failedName) {
+				t.Fatalf("error does not name printenv and %s: %s", failedName, out)
+			}
+		})
+	}
+}
+
+func writeFailingPrintenv(t *testing.T, binDir, realPrintenv, failedName, mode string) {
+	t.Helper()
+	target := filepath.Join(binDir, "printenv")
+	if mode == "bad-interpreter" {
+		badInterp := filepath.Join(binDir, "bad-interp")
+		if err := os.WriteFile(badInterp, []byte("#!/nonexistent/skill-up-interp\n"), 0o700); err != nil { // #nosec G306 -- private test tool must be executable
+			t.Fatal(err)
+		}
+		content := "#!/bin/sh\n" +
+			"if [ \"$1\" = '" + failedName + "' ]; then\n" +
+			"  '" + badInterp + "' \"$@\"\n" +
+			"  exit $?\n" +
+			"fi\n" +
+			"exec '" + realPrintenv + "' \"$@\"\n"
+		if err := os.WriteFile(target, []byte(content), 0o700); err != nil { // #nosec G306 -- private test tool must be executable
+			t.Fatal(err)
+		}
+		return
+	}
+	exitCode := 126
+	if mode == "exit-2" {
+		exitCode = 2
+	}
+	content := "#!/bin/sh\n" +
+		"if [ \"$1\" = '" + failedName + "' ]; then\n" +
+		"  exit " + strconv.Itoa(exitCode) + "\n" +
+		"fi\n" +
+		"exec '" + realPrintenv + "' \"$@\"\n"
+	if err := os.WriteFile(target, []byte(content), 0o700); err != nil { // #nosec G306 -- private test tool must be executable
+		t.Fatal(err)
+	}
+}
+
+func TestCopilotScanScriptFailsClosedWhenPrintenvSelfCheckFails(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"bad-interpreter", "exit-126", "exit-2"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			realPrintenv, err := exec.LookPath("printenv")
+			if err != nil {
+				t.Skipf("printenv not available: %v", err)
+			}
+			binDir := t.TempDir()
+			writeFailingPrintenv(t, binDir, realPrintenv, "", mode)
+			linkScanTools(t, binDir)
+			scriptPath := filepath.Join(t.TempDir(), "scan.sh")
+			if err := os.WriteFile(scriptPath, []byte(copilotEnvScanScript([]string{copilotProviderAPIKey})), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			assertScanScriptSelfCheckFailure(t, scriptPath, binDir)
+		})
+	}
+}
+
+func linkScanTools(t *testing.T, binDir string) {
+	t.Helper()
+	for _, tool := range []string{"env", "cut", "sort"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s not available: %v", tool, err)
+		}
+		if err := os.Symlink(path, filepath.Join(binDir, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertScanScriptSelfCheckFailure(t *testing.T, scriptPath, binDir string) {
+	t.Helper()
+	const mockSecret = "{{SECRET_t3ldfaaq}}" // #nosec G101 -- fixed mock value for a leak assertion, not a credential
+	for _, shell := range []string{"bash", "sh", "dash"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			path, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skipf("%s not available: %v", shell, err)
+			}
+			cmd := exec.CommandContext(t.Context(), path, scriptPath)
+			cmd.Env = []string{
+				"PATH=" + binDir,
+				"HOME=" + t.TempDir(),
+				copilotProviderAPIKey + "=" + mockSecret,
+			}
+			out, err := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != copilotEnvScanExitPrintenvFailure {
+				t.Fatalf("exit = %v, want %d: %s", err, copilotEnvScanExitPrintenvFailure, out)
+			}
+			if !strings.Contains(string(out), "printenv") || strings.Contains(string(out), mockSecret) {
+				t.Fatalf("unexpected self-check error output: %s", out)
+			}
+		})
+	}
+}
+
+func TestCopilotScanScriptTreatsUnsetAndEmptyPrintenvAsNormal(t *testing.T) {
+	t.Parallel()
+	const mockSecret = "{{SECRET_t3ldfaaq}}" // #nosec G101 -- fixed mock value for a leak assertion, not a credential
+	const unsetName = "SKILL_UP_R13_UNSET_REFERENCE"
+	script := copilotEnvScanScript([]string{copilotProviderAPIKey, "OPENAI_API_KEY", unsetName})
+	scriptPath := filepath.Join(t.TempDir(), "scan.sh")
+	if err := os.WriteFile(scriptPath, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range []string{"bash", "sh", "dash"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			path, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skipf("%s not available: %v", shell, err)
+			}
+			cmd := exec.CommandContext(t.Context(), path, scriptPath)
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"),
+				"HOME=" + t.TempDir(),
+				copilotProviderAPIKey + "=" + mockSecret,
+				"OPENAI_API_KEY=",
+				"EMPTY_COPY=",
+				"ALIAS_COPY=" + mockSecret,
+			}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s exit: %v: %s", shell, err, out)
+			}
+			if strings.Contains(string(out), mockSecret) {
+				t.Fatalf("%s printed the credential value", shell)
+			}
+			want := []string{
+				copilotEnvScanBYOKLine,
+				copilotEnvScanNamePrefix + "ALIAS_COPY",
+				copilotEnvScanNamePrefix + copilotProviderAPIKey,
+			}
+			got := strings.Fields(string(out))
+			slices.Sort(want)
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s output = %v, want %v", shell, got, want)
 			}
 		})
 	}

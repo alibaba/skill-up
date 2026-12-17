@@ -47,6 +47,7 @@ const (
 	// exists but fails, which a POSIX pipeline would otherwise hide.
 	copilotEnvScanExitEnumerationTool = 97
 	copilotEnvScanExitNoPrintenv      = 98
+	copilotEnvScanExitPrintenvFailure = 99
 	copilotEnvScanMarker              = "# skill-up: copilot env name scan"
 	copilotEnvScanBYOKLine            = "SKILL_UP_COPILOT_BYOK"
 	copilotEnvScanNamePrefix          = "SKILL_UP_COPILOT_SECRET_ENV:"
@@ -611,6 +612,14 @@ if ! command -v printenv >/dev/null 2>&1; then
   printf '%s\n' 'copilot credential isolation requires printenv in the target shell' >&2
   exit ` + strconv.Itoa(copilotEnvScanExitNoPrintenv) + `
 fi
+# Probe printenv itself so a broken interpreter or non-executable binary fails
+# before any variable is read. GNU printenv also returns 1 on internal errors,
+# but every name passed below matches ^[A-Za-z_][A-Za-z0-9_]*$, so rc=1 from a
+# single-name read means unset and any other nonzero status means a failed read.
+if ! printenv >/dev/null 2>&1; then
+  printf '%s\n' 'copilot credential isolation: printenv failed while listing environment' >&2
+  exit ` + strconv.Itoa(copilotEnvScanExitPrintenvFailure) + `
+fi
 for tool in env cut sort; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     printf '%s\n' "copilot credential isolation requires $tool in the target shell" >&2
@@ -621,12 +630,23 @@ scan_failed() {
   printf '%s%s\n' 'copilot credential isolation: ' "$1 failed while enumerating environment" >&2
   exit ` + strconv.Itoa(copilotEnvScanExitEnumerationTool) + `
 }
+scan_printenv_failed() {
+  printf '%s%s\n' 'copilot credential isolation: printenv failed while reading ' "$1" >&2
+  exit ` + strconv.Itoa(copilotEnvScanExitPrintenvFailure) + `
+}
 scan_name() {
   n=$1
   shift
   [ -n "$n" ] || return 0
-  v=$(printenv "$n" 2>/dev/null) || return 0
-  [ -n "$v" ] || return 0
+  if v=$(printenv "$n" 2>/dev/null); then
+    [ -n "$v" ] || return 0
+  else
+    rc=$?
+    if [ "$rc" -eq 1 ]; then
+      return 0
+    fi
+    scan_printenv_failed "$n"
+  fi
   for ref in "$@"; do
     if [ "$v" = "$ref" ]; then
       printf '%s%s\n' '` + copilotEnvScanNamePrefix + `' "$n"
@@ -634,28 +654,8 @@ scan_name() {
     fi
   done
 }
-byok=0
-for n in`)
-	for _, name := range []string{copilotProviderBaseURL, copilotProviderAPIKey} {
-		script.WriteString(" " + shellQuote(name))
-	}
-	script.WriteString(`; do
-  v=$(printenv "$n" 2>/dev/null) || continue
-  [ -n "$v" ] || continue
-  byok=1
-done
-if [ "$byok" = 1 ]; then printf '%s\n' '` + copilotEnvScanBYOKLine + `'; fi
-# Reference values come from the same target shell, so a canonical name that
-# only environment.env carries still supplies the value to match. They stay in
-# positional parameters, which compare exactly and preserve any byte a value
-# can hold. Nothing is printed.
-set --
 `)
-	for _, name := range referenceNames {
-		script.WriteString(`v=$(printenv ` + shellQuote(name) + ` 2>/dev/null) || v=''
-[ -n "$v" ] && set -- "$@" "$v"
-`)
-	}
+	writeCopilotEnvScanReads(&script, referenceNames)
 	script.WriteString(`[ "$#" -gt 0 ] || exit 0
 env_values=$(env) || scan_failed env
 env_names=$(printf '%s\n' "$env_values" | cut -d= -f1) || scan_failed cut
@@ -667,6 +667,46 @@ printf '%s\n' "$sorted_names" | while IFS= read -r n; do
 done
 `)
 	return script.String()
+}
+
+func writeCopilotEnvScanReads(script *strings.Builder, referenceNames []string) {
+	script.WriteString(`byok=0
+for n in`)
+	for _, name := range []string{copilotProviderBaseURL, copilotProviderAPIKey} {
+		script.WriteString(" " + shellQuote(name))
+	}
+	script.WriteString(`; do
+  if v=$(printenv "$n" 2>/dev/null); then
+    [ -n "$v" ] || continue
+    byok=1
+  else
+    rc=$?
+    if [ "$rc" -eq 1 ]; then
+      continue
+    fi
+    scan_printenv_failed "$n"
+  fi
+done
+if [ "$byok" = 1 ]; then printf '%s\n' '` + copilotEnvScanBYOKLine + `'; fi
+# Reference values come from the same target shell, so a canonical name that
+# only environment.env carries still supplies the value to match. They stay in
+# positional parameters, which compare exactly and preserve any byte a value
+# can hold. Nothing is printed.
+set --
+`)
+	for _, name := range referenceNames {
+		script.WriteString(`if v=$(printenv ` + shellQuote(name) + ` 2>/dev/null); then
+  [ -n "$v" ] && set -- "$@" "$v"
+else
+  rc=$?
+  if [ "$rc" -eq 1 ]; then
+    v=''
+  else
+    scan_printenv_failed ` + shellQuote(name) + `
+  fi
+fi
+`)
+	}
 }
 
 type copilotEnvScan struct {
@@ -698,7 +738,7 @@ func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOpti
 	}
 	if result.ExitCode != 0 {
 		if result.ExitCode == copilotEnvScanExitMissingTool || result.ExitCode == copilotEnvScanExitNoPrintenv ||
-			result.ExitCode == copilotEnvScanExitEnumerationTool {
+			result.ExitCode == copilotEnvScanExitEnumerationTool || result.ExitCode == copilotEnvScanExitPrintenvFailure {
 			return copilotEnvScan{}, fmt.Errorf(
 				"copilot: cannot isolate the model credential: %s", strings.TrimSpace(result.Stderr),
 			)
