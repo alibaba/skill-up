@@ -135,7 +135,9 @@ skill-up run ./evals/eval.yaml -v
 
 同时读取 eval 和所有 case 声明的 mocked MCP fixture，并使用与 `run` 相同的检查。
 文件缺失、YAML 错误或工具定义无效时校验失败，不会启动服务器。
-不检查真实服务器的凭据或连接状态。
+对于用例会安装的每个真实 MCP Server，按 `run` 的传输检查校验 `eval.yaml` 中的取值：
+`transport` 无法识别，或 HTTP 缺少 `endpoint`、stdio 缺少 `command` 时校验失败。
+不检查 `config_ref` 文件提供的取值，也不检查真实服务器的凭据或连接状态。
 
 ```bash
 skill-up validate [path to eval.yaml or skill directory]

@@ -75,6 +75,57 @@ func TestValidateMockedFixturesSkipsRealServers(t *testing.T) {
 	}
 }
 
+func TestValidateCommandChecksRealServers(t *testing.T) {
+	override := "mcp:\n  servers:\n    - name: gh\n      mode: mocked\n      config_ref: evals/mock.yaml\n"
+	for _, tc := range []struct {
+		name      string
+		server    string
+		cases     []string
+		wantError string
+	}{
+		{"misspelled transport", `transport: htpp, endpoint: "https://mcp.example.test"`, []string{""}, `case case-0: mcp server "gh" transport must be one of: stdio, http`},
+		{"no endpoint or command", "transport: http", []string{""}, `mcp server "gh" real http mode requires endpoint`},
+		{"endpoint from environment", `endpoint: "${MCP_URL}"`, []string{""}, ""},
+		{"endpoint from config_ref", "config_ref: evals/real.yaml", []string{""}, ""},
+		{"replaced in every case", "transport: htpp", []string{override, override}, ""},
+		{"inherited by one case", "transport: htpp", []string{override, ""}, `case case-1: mcp server "gh" transport must be one of`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeAutoModeSkill(t, root)
+			evals := filepath.Join(root, "evals")
+			if err := os.MkdirAll(evals, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{"mock.yaml": "tools: {lookup: {response: null}}\n"}
+			var caseFiles []string
+			for i, caseMCP := range tc.cases {
+				name := fmt.Sprintf("case%d.yaml", i)
+				files[name] = fmt.Sprintf("id: case-%d\ninput: {prompt: task}\n%s", i, caseMCP)
+				caseFiles = append(caseFiles, "evals/"+name)
+			}
+			files["eval.yaml"] = "schema_version: v1\nenvironment: {type: none}\nengine: {name: claude_code}\nskills: []\n" +
+				"cases: {files: [" + strings.Join(caseFiles, ", ") + "]}\njudge: {type: rule_based}\n" +
+				"mcp:\n  servers:\n    - {name: gh, mode: real, " + tc.server + "}\n"
+			for name, content := range files {
+				if err := os.WriteFile(filepath.Join(evals, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := validateCmd.RunE(newRunPhaseTestCommand(t), []string{filepath.Join(evals, "eval.yaml")})
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("validate error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("validate error = %v, want containing %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestValidateCommand_ValidConfig(t *testing.T) {
 	t.Parallel()
 
