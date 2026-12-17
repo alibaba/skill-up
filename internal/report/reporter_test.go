@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
 // sampleInput returns a Input fixture used across all reporter tests.
@@ -1099,5 +1100,168 @@ func TestHTMLReporter_ComparisonPreservesTurnFailureEvidence(t *testing.T) {
 	cmd.Stdin = strings.NewReader(htmlTemplate)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("renderer: %v\n%s", err, output)
+	}
+}
+
+func TestRegradeAvailabilityReportsStoredRunInputs(t *testing.T) {
+	exitZero := 0
+	exitOne := 1
+	singleTranscript := transcript.Transcript{
+		{Role: transcript.RoleUser, Content: "run check", Turn: 1},
+		{Role: transcript.RoleToolCall, Turn: 1, ToolCall: &transcript.ToolCallInfo{Name: "bash"}},
+		{Role: transcript.RoleAssistant, Content: "done", Turn: 1},
+	}
+	turnOneTranscript := transcript.Transcript{
+		{Role: transcript.RoleUser, Content: "turn 1", Turn: 1},
+		{Role: transcript.RoleAssistant, Content: "turn 1 output", Turn: 1},
+	}
+
+	stored := Input{CaseResults: []CaseResult{
+		{
+			// Legacy single-turn summary with execution metadata only: neither transcript nor exit code is retained.
+			CaseID:        "c-legacy-summary",
+			Configuration: "with_skill",
+			Response:      "final message",
+			Execution:     &judge.ExecutionMetadata{Stage: judge.StageFinished, Completion: judge.CompletionFinished},
+		},
+		{
+			// Legacy multi-turn summary without retained per-turn or case-level transcript.
+			CaseID:        "c-legacy-turns",
+			Configuration: "without_skill",
+			Execution:     &judge.ExecutionMetadata{Stage: judge.StageFinished, Completion: judge.CompletionFinished},
+			TurnResults:   []CaseTurnResult{{TurnNumber: 1, Response: "turn output", Status: "completed"}},
+		},
+		{
+			// Single-turn entry retaining both normalized transcript and zero exit code.
+			CaseID:        "c-full-single",
+			Configuration: "with_skill",
+			Response:      "done",
+			Transcript:    singleTranscript,
+			ExitCode:      &exitZero,
+		},
+		{
+			// Generic CLI entry retaining a non-zero exit code but no normalized transcript.
+			CaseID:        "c-exit-only",
+			Configuration: "with_skill",
+			Response:      "failed",
+			ExitCode:      &exitOne,
+		},
+		{
+			// Multi-turn entry with case transcript and retained transcript on completed turn plus skipped turn.
+			CaseID:        "c-full-multiturn",
+			Configuration: "with_skill",
+			Transcript:    turnOneTranscript,
+			ExitCode:      &exitZero,
+			TurnResults: []CaseTurnResult{
+				{TurnNumber: 1, Response: "turn 1 output", Status: "completed", Transcript: turnOneTranscript},
+				{TurnNumber: 2, Status: "skipped"},
+			},
+		},
+		{
+			// Multi-turn entry missing per-turn transcript for a completed turn cannot replay per-turn tool checks.
+			CaseID:        "c-missing-turn-transcript",
+			Configuration: "with_skill",
+			Transcript:    turnOneTranscript,
+			ExitCode:      &exitZero,
+			TurnResults: []CaseTurnResult{
+				{TurnNumber: 1, Response: "turn 1 output", Status: "completed", Transcript: turnOneTranscript},
+				{TurnNumber: 2, Response: "turn 2 output", Status: "completed"},
+			},
+		},
+		{
+			// Multi-turn entry with per-turn transcript but missing case-level transcript.
+			CaseID:        "c-missing-case-transcript",
+			Configuration: "with_skill",
+			TurnResults: []CaseTurnResult{
+				{TurnNumber: 1, Response: "turn 1 output", Status: "completed", Transcript: turnOneTranscript},
+			},
+		},
+		{
+			CaseID:        "c-empty",
+			Configuration: "with_skill",
+		},
+	}}
+
+	want := []RegradeAvailability{
+		{CaseID: "c-legacy-summary", Configuration: "with_skill", TranscriptAvailable: false, ExitCodeAvailable: false},
+		{CaseID: "c-legacy-turns", Configuration: "without_skill", TranscriptAvailable: false, ExitCodeAvailable: false},
+		{CaseID: "c-full-single", Configuration: "with_skill", TranscriptAvailable: true, ExitCodeAvailable: true},
+		{CaseID: "c-exit-only", Configuration: "with_skill", TranscriptAvailable: false, ExitCodeAvailable: true},
+		{CaseID: "c-full-multiturn", Configuration: "with_skill", TranscriptAvailable: true, ExitCodeAvailable: true},
+		{CaseID: "c-missing-turn-transcript", Configuration: "with_skill", TranscriptAvailable: false, ExitCodeAvailable: true},
+		{CaseID: "c-missing-case-transcript", Configuration: "with_skill", TranscriptAvailable: false, ExitCodeAvailable: false},
+		{CaseID: "c-empty", Configuration: "with_skill", TranscriptAvailable: false, ExitCodeAvailable: false},
+	}
+
+	got := stored.RegradeAvailability()
+	if len(got) != len(want) {
+		t.Fatalf("availability entries = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("availability[%d] (%s) = %+v, want %+v", i, want[i].CaseID, got[i], want[i])
+		}
+	}
+}
+
+func TestRegradeAvailabilityJSONRoundTrip(t *testing.T) {
+	// Legacy result.json carrying response, turn_results, and execution metadata
+	// but no transcript or exit_code must report both replay inputs unavailable.
+	legacyJSON := `{
+		"case_results": [
+			{
+				"case_id": "legacy-1",
+				"configuration": "with_skill",
+				"response": "summary only",
+				"execution": {"execution_stage": "finished", "completion_state": "completed", "termination_cause": "none"},
+				"turn_results": [{"turn_number": 1, "content": "hi", "response": "hello", "status": "completed"}]
+			}
+		]
+	}`
+	var legacy Input
+	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
+		t.Fatalf("unmarshal legacy result.json: %v", err)
+	}
+	legacyAvail := legacy.RegradeAvailability()
+	if len(legacyAvail) != 1 || legacyAvail[0].TranscriptAvailable || legacyAvail[0].ExitCodeAvailable {
+		t.Fatalf("legacy result.json availability = %+v, want both false", legacyAvail)
+	}
+
+	// Retained zero exit code and normalized transcript must survive JSONReporter.Write + json.Unmarshal.
+	exitZero := 0
+	tr := transcript.Transcript{
+		{Role: transcript.RoleUser, Content: "hi", Turn: 1},
+		{Role: transcript.RoleAssistant, Content: "hello", Turn: 1},
+	}
+	path := filepath.Join(t.TempDir(), "result.json")
+	reporter := &JSONReporter{OutputPath: path}
+	in := Input{
+		CaseResults: []CaseResult{
+			{
+				CaseID:        "retained-1",
+				Configuration: "with_skill",
+				Response:      "hello",
+				Transcript:    tr,
+				ExitCode:      &exitZero,
+			},
+		},
+	}
+	if err := reporter.Write(context.Background(), in); err != nil {
+		t.Fatalf("JSONReporter.Write: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read result.json: %v", err)
+	}
+	var reloaded Input
+	if err := json.Unmarshal(raw, &reloaded); err != nil {
+		t.Fatalf("unmarshal reloaded result.json: %v", err)
+	}
+	if len(reloaded.CaseResults) != 1 || reloaded.CaseResults[0].ExitCode == nil || *reloaded.CaseResults[0].ExitCode != 0 {
+		t.Fatalf("reloaded exit_code = %#v, want pointer to 0", reloaded.CaseResults)
+	}
+	reloadedAvail := reloaded.RegradeAvailability()
+	if len(reloadedAvail) != 1 || !reloadedAvail[0].TranscriptAvailable || !reloadedAvail[0].ExitCodeAvailable {
+		t.Fatalf("reloaded result.json availability = %+v, want both true", reloadedAvail)
 	}
 }

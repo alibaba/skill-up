@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
 // Reporter writes evaluation output to a chosen format.
@@ -159,6 +160,8 @@ type CaseResult struct {
 	Configuration     string                   `json:"configuration,omitempty"`    // "with_skill" or "without_skill"
 	Prompt            string                   `json:"prompt,omitempty"`           // input prompt sent to the agent
 	Response          string                   `json:"response,omitempty"`         // agent final message
+	Transcript        transcript.Transcript    `json:"transcript,omitempty"`       // normalized interaction record when retained
+	ExitCode          *int                     `json:"exit_code,omitempty"`        // agent process exit code when retained
 	ObservedModel     string                   `json:"observed_model,omitempty"`   // model explicitly reported by the agent
 	ObservedVersion   string                   `json:"observed_version,omitempty"` // CLI version reported by static runtime inspection
 	TurnResults       []CaseTurnResult         `json:"turn_results,omitempty"`     // per-turn outcomes; nil for single-turn
@@ -166,13 +169,59 @@ type CaseResult struct {
 
 // CaseTurnResult holds the outcome of a single turn for reporting purposes.
 type CaseTurnResult struct {
-	TurnNumber int    `json:"turn_number"`
-	Content    string `json:"content"`
-	Source     string `json:"source,omitempty"`
-	Response   string `json:"response"`
-	Status     string `json:"status"`
-	Reason     string `json:"reason,omitempty"`
-	StopReason string `json:"stop_reason,omitempty"`
+	TurnNumber int                   `json:"turn_number"`
+	Content    string                `json:"content"`
+	Source     string                `json:"source,omitempty"`
+	Response   string                `json:"response"`
+	Transcript transcript.Transcript `json:"transcript,omitempty"` // per-turn normalized interaction record when retained
+	Status     string                `json:"status"`
+	Reason     string                `json:"reason,omitempty"`
+	StopReason string                `json:"stop_reason,omitempty"`
+}
+
+// RegradeAvailability reports whether a stored case result carries the replay
+// inputs a regrade needs: the normalized transcript and the exit code that
+// tool-call and exit-code rules read. A missing input means judges that need it
+// must be marked unsupported for this run rather than graded on missing data.
+type RegradeAvailability struct {
+	CaseID              string `json:"case_id"`
+	Configuration       string `json:"configuration,omitempty"`
+	TranscriptAvailable bool   `json:"transcript_available"`
+	ExitCodeAvailable   bool   `json:"exit_code_available"`
+}
+
+// RegradeAvailability reports whether this stored case result retains the
+// normalized transcript and exit code needed to replay judges without rerunning
+// the agent.
+func (cr CaseResult) RegradeAvailability() RegradeAvailability {
+	return RegradeAvailability{
+		CaseID:              cr.CaseID,
+		Configuration:       cr.Configuration,
+		TranscriptAvailable: cr.hasRetainedTranscript(),
+		ExitCodeAvailable:   cr.ExitCode != nil,
+	}
+}
+
+func (cr CaseResult) hasRetainedTranscript() bool {
+	if len(cr.Transcript) == 0 {
+		return false
+	}
+	for _, tr := range cr.TurnResults {
+		if (tr.Status == "" || tr.Status == "completed") && len(tr.Transcript) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// RegradeAvailability reports replay availability for every stored case result,
+// preserving order so a regrade report can be diffed against the original run.
+func (in Input) RegradeAvailability() []RegradeAvailability {
+	out := make([]RegradeAvailability, 0, len(in.CaseResults))
+	for _, cr := range in.CaseResults {
+		out = append(out, cr.RegradeAvailability())
+	}
+	return out
 }
 
 // BenchmarkResult is the top-level structure for benchmark.json.

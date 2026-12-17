@@ -263,7 +263,15 @@ func caseTurnResultsToEmbedded(turns []CaseTurnResult) []embeddedTurn {
 	}
 	out := make([]embeddedTurn, len(turns))
 	for i, tr := range turns {
-		out[i] = embeddedTurn(tr)
+		out[i] = embeddedTurn{
+			TurnNumber: tr.TurnNumber,
+			Content:    tr.Content,
+			Source:     tr.Source,
+			Response:   tr.Response,
+			Status:     tr.Status,
+			Reason:     tr.Reason,
+			StopReason: tr.StopReason,
+		}
 	}
 	return out
 }

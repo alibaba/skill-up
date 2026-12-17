@@ -16,6 +16,7 @@ import (
 	"github.com/alibaba/skill-up/internal/evaluator"
 	"github.com/alibaba/skill-up/internal/judge"
 	"github.com/alibaba/skill-up/internal/report"
+	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
 const testObservedVersion = "1.2.3"
@@ -845,5 +846,81 @@ func TestRunner_WriteResults_RejectsUnknownReportFormat(t *testing.T) {
 	}
 	if want := `unsupported report format "bogus"`; !strings.Contains(err.Error(), want) {
 		t.Fatalf("WriteResults() error = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestBuildReportInput_PreservesReplayInputsAndAvailability(t *testing.T) {
+	evalCfg := &config.EvalConfig{Engine: config.EngineConfig{Name: "test"}}
+	turn1Transcript := transcript.Transcript{
+		{Role: transcript.RoleUser, Content: "step 1", Turn: 1},
+		{Role: transcript.RoleToolCall, Turn: 1, ToolCall: &transcript.ToolCallInfo{Name: "read_file"}},
+		{Role: transcript.RoleAssistant, Content: "ok", Turn: 1},
+	}
+	grouped := map[string]*caseResults{
+		"recorded": {
+			withSkill: &evaluator.EvalResult{
+				CaseID:           "recorded",
+				Status:           judge.StatusPass,
+				Configuration:    "with_skill",
+				ExitCodeRecorded: true,
+				SessionResult: &agent.SessionResult{
+					FinalMessage: "ok",
+					ExitCode:     0,
+					Transcript:   turn1Transcript,
+				},
+				TurnResults: []evaluator.TurnResult{
+					{TurnNumber: 1, Content: "step 1", Response: "ok", Transcript: turn1Transcript, Status: evaluator.TurnCompleted},
+					{TurnNumber: 2, Content: "step 2", Status: evaluator.TurnSkipped},
+				},
+			},
+		},
+		"unexecuted": {
+			withSkill: &evaluator.EvalResult{
+				CaseID:           "unexecuted",
+				Status:           judge.StatusError,
+				Configuration:    "with_skill",
+				ExitCodeRecorded: false,
+				Execution:        &judge.ExecutionMetadata{Stage: judge.StageNotInvoked, Completion: judge.CompletionFailed},
+				SessionResult: &agent.SessionResult{
+					FinalMessage: "preflight failed",
+					ExitCode:     0,
+				},
+			},
+		},
+	}
+
+	input := buildReportInput("s", grouped, []string{"recorded", "unexecuted"}, time.Time{}, time.Time{}, evalCfg, credential.ResolvedAgentConfig{})
+	if len(input.CaseResults) != 2 {
+		t.Fatalf("CaseResults count = %d, want 2", len(input.CaseResults))
+	}
+
+	recorded := input.CaseResults[0]
+	if recorded.ExitCode == nil || *recorded.ExitCode != 0 {
+		t.Fatalf("recorded.ExitCode = %#v, want pointer to 0", recorded.ExitCode)
+	}
+	if len(recorded.Transcript) != len(turn1Transcript) {
+		t.Fatalf("recorded.Transcript len = %d, want %d", len(recorded.Transcript), len(turn1Transcript))
+	}
+	if len(recorded.TurnResults) != 2 || len(recorded.TurnResults[0].Transcript) != len(turn1Transcript) {
+		t.Fatalf("recorded.TurnResults = %#v, want retained turn 1 transcript", recorded.TurnResults)
+	}
+
+	unexecuted := input.CaseResults[1]
+	if unexecuted.ExitCode != nil {
+		t.Fatalf("unexecuted.ExitCode = %v, want nil when ExitCodeRecorded is false", *unexecuted.ExitCode)
+	}
+	if len(unexecuted.Transcript) != 0 {
+		t.Fatalf("unexecuted.Transcript = %#v, want empty", unexecuted.Transcript)
+	}
+
+	avail := input.RegradeAvailability()
+	if len(avail) != 2 {
+		t.Fatalf("RegradeAvailability len = %d, want 2", len(avail))
+	}
+	if !avail[0].TranscriptAvailable || !avail[0].ExitCodeAvailable {
+		t.Fatalf("recorded availability = %+v, want both true", avail[0])
+	}
+	if avail[1].TranscriptAvailable || avail[1].ExitCodeAvailable {
+		t.Fatalf("unexecuted availability = %+v, want both false", avail[1])
 	}
 }

@@ -1553,3 +1553,21 @@ func TestCaptureVariableScoping(t *testing.T) {
 		t.Fatalf("second run x = %q, want 3 (fresh scope)", results2[0].CapturedVars["x"])
 	}
 }
+
+func TestMultiTurnExitCodeRecorded(t *testing.T) {
+	if multiTurnExitCodeRecorded(nil) {
+		t.Fatal("empty turns should not record exit code")
+	}
+	if !multiTurnExitCodeRecorded([]TurnResult{
+		{TurnNumber: 1, Status: TurnCompleted, SessionResult: &agent.SessionResult{ExitCode: 0}},
+		{TurnNumber: 2, Status: TurnSkipped},
+	}) {
+		t.Fatal("completed turn followed by skipped turn should record exit code")
+	}
+	if multiTurnExitCodeRecorded([]TurnResult{
+		{TurnNumber: 1, Status: TurnCompleted, SessionResult: &agent.SessionResult{ExitCode: 0}},
+		{TurnNumber: 2, Status: TurnError, SessionResult: nil},
+	}) {
+		t.Fatal("errored last turn without SessionResult should not record exit code")
+	}
+}
