@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Support `schema_version: v1` as the current evaluation configuration schema
+  and default output for `skill-up init`, `skill-up import`, and embedded
+  defaults. Existing `schema_version: v1alpha1` files remain accepted with a
+  deprecation warning.
+
 - Report token usage by role and configuration, including the evaluated agent,
   each judge, and the multi-turn user simulator.
 - Run skills with an installed Kiro CLI using `--engine kiro`, including
