@@ -1,6 +1,6 @@
 {
   "name": "codex-skill-up",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Capture privacy-aware Skill observations locally and turn approved observations into candidate skill-up regression cases.",
   "author": {
     "name": "Alibaba skill-up maintainers"

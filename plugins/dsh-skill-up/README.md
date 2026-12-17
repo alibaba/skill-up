@@ -1,6 +1,6 @@
 # `@alibaba/dsh-skill-up`
 
-Experimental DeepSeek Harness (DSH) plugin for testing and iteratively improving
+DeepSeek Harness (DSH) plugin for testing and iteratively improving
 existing Agent Skills with `skill-up` and the bundled `skill-upper` Skill.
 
 The intended workflow starts from a real new input or scenario:
@@ -21,14 +21,13 @@ see the [repository demo](https://github.com/alibaba/skill-up/blob/main/plugins/
 
 Prerequisites:
 
-- `dsh` 0.1.5-rc.2 or newer
+- `dsh` 0.3.0-rc.3 or newer
 - `skill-up` available on `PATH`
 - `pnpm` available on `PATH` for `dsh plugin`
 
-Plugin tests pin the DSH host peer set to `0.1.5-rc.2`. Verify compatibility
+Plugin tests pin the DSH host peer set to `0.3.0-rc.3`. Verify compatibility
 separately when using a newer host. Release archive versions follow the
-skill-up CLI version; this plugin remains experimental regardless of the
-archive version.
+skill-up CLI version.
 
 From the repository root:
 
@@ -36,7 +35,7 @@ From the repository root:
 cd plugins/dsh-skill-up
 npm ci --ignore-scripts
 npm pack
-dsh plugin --profile web add ./alibaba-dsh-skill-up-0.1.0-alpha.1.tgz
+dsh plugin --profile web add ./alibaba-dsh-skill-up-1.0.0.tgz
 dsh --profile web --dump-config
 ```
 

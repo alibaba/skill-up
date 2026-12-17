@@ -14,7 +14,9 @@ import {
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-const SCHEMA_VERSION = 'v1alpha1'
+const SCHEMA_VERSION = 'v1'
+const COMPAT_SCHEMA_VERSIONS = new Set([SCHEMA_VERSION, 'v1alpha1'])
+const ADAPTER_VERSION = '1.0.0'
 const OBSERVATION_ID = /^obs_[a-f0-9]{24}$/
 const SKILL_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const CONTROL_SKILLS = new Set(['skill-upper', 'skill-up-observer', 'codex-skill-up', 'dsh-skill-up'])
@@ -104,7 +106,9 @@ function mergeStrings(...groups) {
 }
 
 export function validateObservation(observation) {
-  if (observation?.schema_version !== SCHEMA_VERSION) throw new Error('schema_version must be v1alpha1')
+  if (!COMPAT_SCHEMA_VERSIONS.has(observation?.schema_version)) {
+    throw new Error('schema_version must be v1 (or legacy v1alpha1)')
+  }
   if (!OBSERVATION_ID.test(String(observation?.id || ''))) throw new Error('invalid observation id')
   if (!['codex', 'dsh'].includes(observation?.host?.name)) throw new Error('host.name must be codex or dsh')
   if (!SKILL_NAME.test(String(observation?.skill?.name || ''))) throw new Error('invalid skill.name')
@@ -271,7 +275,7 @@ export class ObservationStore {
 }
 
 export class ObservationCollector {
-  constructor(store, { adapterVersion = 'v1alpha1', hostVersion = '' } = {}) {
+  constructor(store, { adapterVersion = ADAPTER_VERSION, hostVersion = '' } = {}) {
     this.store = store
     this.adapterVersion = adapterVersion
     this.hostVersion = hostVersion

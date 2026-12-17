@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Graduate the `codex-skill-up` and `@alibaba/dsh-skill-up` host plugins and the
+  `schemas/skill-observation` contract to `1.0.0` / `v1`, while retaining
+  backward-compatible reading of legacy `v1alpha1` local observations. Update
+  the DSH plugin host peer set to `@deepseek-ai/dsh-*` `0.3.0-rc.3` and
+  `@deepseek-ai/cordis` `4.2.1`.
+
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
   run already did. It used to print the plan and exit 0.
 

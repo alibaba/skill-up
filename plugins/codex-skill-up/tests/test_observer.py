@@ -20,10 +20,11 @@ SPEC.loader.exec_module(observer)
 
 class ObserverTest(unittest.TestCase):
     def test_cross_host_observation_fixtures_share_the_contract(self) -> None:
-        fixtures = SCRIPT.parents[3] / "schemas" / "skill-observation" / "v1alpha1" / "fixtures"
-        for name in ("codex-observation.json", "dsh-observation.json"):
-            observation = json.loads((fixtures / name).read_text(encoding="utf-8"))
-            observer.validate_observation(observation)
+        for version in ("v1", "v1alpha1"):
+            fixtures = SCRIPT.parents[3] / "schemas" / "skill-observation" / version / "fixtures"
+            for name in ("codex-observation.json", "dsh-observation.json"):
+                observation = json.loads((fixtures / name).read_text(encoding="utf-8"))
+                observer.validate_observation(observation)
 
     def test_plugin_exposes_only_skill_upper(self) -> None:
         manifest = json.loads((BUNDLE / ".codex-plugin" / "plugin.json").read_text())
@@ -58,7 +59,7 @@ class ObserverTest(unittest.TestCase):
             )
 
     def test_bundled_observation_schema_matches_canonical_contract(self) -> None:
-        relative_path = Path("schemas/skill-observation/v1alpha1/observation.schema.json")
+        relative_path = Path("schemas/skill-observation/v1/observation.schema.json")
         canonical_schema = SCRIPT.parents[3] / relative_path
         self.assertEqual((BUNDLE / relative_path).read_bytes(), canonical_schema.read_bytes())
 
