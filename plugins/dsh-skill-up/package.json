@@ -1,6 +1,6 @@
 {
   "name": "@alibaba/dsh-skill-up",
-  "version": "0.1.0-alpha.1",
+  "version": "1.0.0",
   "description": "Test and iteratively improve Agent Skills with skill-up inside DeepSeek Harness.",
   "type": "module",
   "main": "index.js",
@@ -44,31 +44,31 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.2",
-    "@deepseek-ai/dsh-jobs": "^0.1.5-rc.2",
-    "@deepseek-ai/dsh-session": "^0.1.5-rc.2",
-    "@deepseek-ai/dsh-skill": "^0.1.5-rc.2",
-    "@deepseek-ai/dsh-subprocess": "^0.1.5-rc.2",
-    "@deepseek-ai/dsh-tools": "^0.1.5-rc.2"
+    "@deepseek-ai/cordis": "^4.2.1",
+    "@deepseek-ai/dsh-jobs": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-session": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-skill": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-subprocess": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.3"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.0.2",
-    "@deepseek-ai/dsh-agent": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-brand": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-code-runtime": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-http-proxy": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-invariants": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-jobs": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-llm": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-scope": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-session": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-session-projection": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-skill": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-subprocess": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-system-prompt": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-tools": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-typert-protocol": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-user-approval": "0.1.5-rc.3",
-    "@deepseek-ai/dsh-util-values": "0.1.5-rc.3"
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-error": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-http-proxy": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-jobs": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-scope": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-user-approval": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-util-values": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-workspace": "0.3.0-rc.3"
   }
 }
