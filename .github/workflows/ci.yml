@@ -152,11 +152,13 @@ jobs:
           node-version: "22"
 
       - name: Install pinned GitHub Copilot CLI
-        # zizmor: ignore[adhoc-packages] Copilot e2e only: the CLI is exactly pinned to @github/copilot@1.0.126 and installed globally so no lockfile tree is added for one test tool.
         run: |
           set -euo pipefail
-          npm install -g --include=optional "@github/copilot@1.0.126"
-          echo "COPILOT_BIN=$(command -v copilot)" >> "$GITHUB_ENV"
+          prefix=$(mktemp -d "$RUNNER_TEMP/copilot-e2e.XXXXXX")
+          cp ".github/copilot-e2e/"package*.json "$prefix/"
+          npm ci --prefix "$prefix" --include=optional --registry=https://registry.npmjs.org
+          echo "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "COPILOT_BIN=$prefix/node_modules/.bin/copilot" >> "$GITHUB_ENV"
 
       - name: Prove GitHub Copilot CLI is runnable
         run: |
