@@ -450,6 +450,15 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 	if !usageByModelBreakdownComplete(first, second) {
 		aggregate.UsageByModel = markUsageByModelPartial(aggregate.UsageByModel)
 	}
+	fillAgentJudgeSessionIdentityFallbacks(&aggregate, first)
+	aggregate.Artifacts = mergeAgentJudgeSessionArtifacts(first.Artifacts, second.Artifacts)
+	if first.PromptDelivery != nil {
+		aggregate.PromptDelivery = first.PromptDelivery
+	}
+	return &aggregate
+}
+
+func fillAgentJudgeSessionIdentityFallbacks(aggregate, first *agent.SessionResult) {
 	if aggregate.Model == "" {
 		aggregate.Model = first.Model
 	}
@@ -465,11 +474,6 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 	if aggregate.RequestedModel == "" {
 		aggregate.RequestedModel = first.RequestedModel
 	}
-	aggregate.Artifacts = mergeAgentJudgeSessionArtifacts(first.Artifacts, second.Artifacts)
-	if first.PromptDelivery != nil {
-		aggregate.PromptDelivery = first.PromptDelivery
-	}
-	return &aggregate
 }
 
 // usageByModelBreakdownComplete reports whether both attempts broke their
