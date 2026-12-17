@@ -33,6 +33,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/report"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/internal/ui"
 )
 
@@ -741,6 +742,7 @@ func buildReportInput(
 		StartTime:              startTime,
 		EndTime:                endTime,
 	}
+	var tokenUsage *tokenusage.Report
 
 	for _, caseID := range caseIDs {
 		cr := grouped[caseID]
@@ -749,15 +751,18 @@ func buildReportInput(
 			input.CaseResults = append(input.CaseResults, caseResult)
 			input.TotalTokens += caseResult.InputTokens + caseResult.OutputTokens
 			input.JudgeTokens += caseResult.JudgeInputTokens + caseResult.JudgeOutputTokens
+			tokenUsage = tokenusage.MergeReports(tokenUsage, caseResult.TokenUsage)
 		}
 		if cr.withoutSkill != nil {
 			caseResult := evalResultToCaseResult(cr.withoutSkill)
 			input.CaseResults = append(input.CaseResults, caseResult)
 			input.TotalTokens += caseResult.InputTokens + caseResult.OutputTokens
 			input.JudgeTokens += caseResult.JudgeInputTokens + caseResult.JudgeOutputTokens
+			tokenUsage = tokenusage.MergeReports(tokenUsage, caseResult.TokenUsage)
 		}
 	}
 	input.OverallTokens = input.TotalTokens + input.JudgeTokens
+	input.TokenUsage = tokenUsage
 	input.ObservedConfiguration = observedRunnerConfiguration(grouped, caseIDs)
 
 	return input
@@ -830,6 +835,7 @@ func evalResultToCaseResult(res *evaluator.EvalResult) report.CaseResult {
 		ObservedModel:   res.Model,
 		ObservedVersion: res.Version,
 		TurnResults:     evalTurnResultsToReport(res.TurnResults),
+		TokenUsage:      res.TokenUsage,
 	}
 	judgeSession := res.JudgeSession
 	if judgeSession == nil && res.Grading != nil {

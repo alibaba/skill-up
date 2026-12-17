@@ -9,20 +9,22 @@ import (
 	"github.com/alibaba/skill-up/internal/agent"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/internal/usersimulator"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
 type scriptedSimulator struct {
 	decisions []usersimulator.Decision
+	usage     []*tokenusage.Entry
 	histories [][]usersimulator.Exchange
 	policies  []usersimulator.ResponsePolicy
 }
 
 type failingSimulator struct{}
 
-func (failingSimulator) Next(context.Context, string, string, []usersimulator.Exchange, usersimulator.ResponsePolicy) (usersimulator.Decision, error) {
-	return usersimulator.Decision{}, errors.New("simulator unavailable")
+func (failingSimulator) Next(context.Context, string, string, []usersimulator.Exchange, usersimulator.ResponsePolicy) (usersimulator.Decision, *tokenusage.Entry, error) {
+	return usersimulator.Decision{}, nil, errors.New("simulator unavailable")
 }
 
 func TestSimulatedReplyFailurePreservesEarlierTurns(t *testing.T) {
@@ -138,12 +140,17 @@ func TestSimulatedTurnExecutionErrorKeepsSource(t *testing.T) {
 
 const simulatedSource = "simulated"
 
-func (s *scriptedSimulator) Next(_ context.Context, _, _ string, history []usersimulator.Exchange, policy usersimulator.ResponsePolicy) (usersimulator.Decision, error) {
+func (s *scriptedSimulator) Next(_ context.Context, _, _ string, history []usersimulator.Exchange, policy usersimulator.ResponsePolicy) (usersimulator.Decision, *tokenusage.Entry, error) {
 	s.histories = append(s.histories, history)
 	s.policies = append(s.policies, policy)
 	decision := s.decisions[0]
 	s.decisions = s.decisions[1:]
-	return decision, nil
+	var entry *tokenusage.Entry
+	if len(s.usage) > 0 {
+		entry = s.usage[0]
+		s.usage = s.usage[1:]
+	}
+	return decision, entry, nil
 }
 
 func TestUserSimulationMixedTurns(t *testing.T) {

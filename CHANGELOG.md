@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   defaults. Existing `schema_version: v1alpha1` files remain accepted with a
   deprecation warning.
 
+- Report token usage by role and configuration, including the evaluated agent,
+  each judge, and the multi-turn user simulator.
 - Run skills with an installed Kiro CLI using `--engine kiro`, including
   multi-turn conversations that resume by session ID. Use the optional
   `trust_tools` engine kwarg to approve selected tools in headless mode.
