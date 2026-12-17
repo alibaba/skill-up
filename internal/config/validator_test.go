@@ -2227,6 +2227,38 @@ func TestValidator_CollectArtifacts(t *testing.T) {
 			t.Fatalf("expected invalid-glob error, got %v", err)
 		}
 	})
+
+	t.Run("patterns outside the workspace", func(t *testing.T) {
+		t.Parallel()
+		for _, p := range []string{"/workspace/out/report.md", "../out/*.md", "out/../../a.json", " /out/*.md"} {
+			evalCfg := &EvalConfig{
+				SchemaVersion: "v1alpha1",
+				Environment:   Environment{Type: "none"},
+				Engine:        EngineConfig{Name: "claude_code"},
+				Cases: CasesConfig{
+					Files:    []string{"evals/cases/a.yaml"},
+					Defaults: CaseDefaults{CollectArtifacts: []string{p}},
+				},
+			}
+			err := validator.ValidateEvalConfig(evalCfg)
+			if err == nil || !strings.Contains(err.Error(), "cases.defaults.collect_artifacts[0]") || !strings.Contains(err.Error(), "must be relative to the workspace root") {
+				t.Errorf("ValidateEvalConfig(%q) error = %v, want workspace-root error", p, err)
+			}
+			caseCfg := &CaseConfig{ID: "c1", Input: Input{Prompt: "hi"}, CollectArtifacts: []string{p}}
+			err = validator.ValidateCaseConfig(caseCfg)
+			if err == nil || !strings.Contains(err.Error(), "collect_artifacts[0]") || !strings.Contains(err.Error(), "must be relative to the workspace root") {
+				t.Errorf("ValidateCaseConfig(%q) error = %v, want workspace-root error", p, err)
+			}
+		}
+	})
+
+	t.Run("leading dot slash is accepted", func(t *testing.T) {
+		t.Parallel()
+		cfg := &CaseConfig{ID: "c1", Input: Input{Prompt: "hi"}, CollectArtifacts: []string{"./out/*.md", "./**"}}
+		if err := validator.ValidateCaseConfig(cfg); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
 }
 
 func TestValidator_Expect(t *testing.T) {

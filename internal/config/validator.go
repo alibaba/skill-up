@@ -654,13 +654,19 @@ func validateReportFormats(formats []string) []string {
 }
 
 // validateCollectArtifacts checks that every collect_artifacts entry is a
-// non-empty, valid doublestar glob. field is the YAML path used in error
-// messages (e.g. "cases.defaults.collect_artifacts").
+// non-empty, valid doublestar glob relative to the workspace root. field is the
+// YAML path used in error messages (e.g. "cases.defaults.collect_artifacts").
 func validateCollectArtifacts(field string, patterns []string) []string {
 	var errs []string
 	for i, p := range patterns {
 		if strings.TrimSpace(p) == "" {
 			errs = append(errs, fmt.Sprintf("%s[%d] must not be empty", field, i))
+			continue
+		}
+		// Patterns match workspace-relative file paths, which never start with
+		// "/" or contain "..", so such a pattern would silently collect nothing.
+		if !customengine.WorkspaceRelPathSafe(strings.TrimSpace(p)) {
+			errs = append(errs, fmt.Sprintf("%s[%d] %q must be relative to the workspace root (no leading / or ..)", field, i, p))
 			continue
 		}
 		if !doublestar.ValidatePattern(p) {
