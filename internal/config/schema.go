@@ -7,7 +7,13 @@ import (
 	"github.com/alibaba/skill-up/internal/runtime"
 )
 
-// EvalConfig is the root document loaded from evals/eval.yaml (v1alpha1).
+// Supported schema_version values for eval.yaml.
+const (
+	SchemaVersionV1       = "v1"
+	SchemaVersionV1Alpha1 = "v1alpha1"
+)
+
+// EvalConfig is the root document loaded from evals/eval.yaml (v1, with v1alpha1 compatibility).
 type EvalConfig struct {
 	SchemaVersion string             `yaml:"schema_version"`
 	Environment   Environment        `yaml:"environment"`

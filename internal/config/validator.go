@@ -47,7 +47,7 @@ func IsBuiltinEngineName(name string) bool {
 	return agentkind.IsBuiltin(name)
 }
 
-// Validator checks eval and case documents against the v1alpha1 schema.
+// Validator checks eval and case documents against the eval schema (v1, with v1alpha1 compatibility).
 type Validator struct{}
 
 // NewValidator creates a new Validator.
@@ -55,16 +55,25 @@ func NewValidator() *Validator {
 	return &Validator{}
 }
 
+func validateSchemaVersion(version string) []string {
+	switch version {
+	case "":
+		return []string{"schema_version is required"}
+	case SchemaVersionV1:
+		return nil
+	case SchemaVersionV1Alpha1:
+		logging.Warnf("schema_version 'v1alpha1' is deprecated; migrate to 'v1'")
+		return nil
+	default:
+		return []string{fmt.Sprintf("schema_version must be 'v1' (or deprecated 'v1alpha1'), got '%s'", version)}
+	}
+}
+
 // ValidateEvalConfig validates an eval configuration.
 func (v *Validator) ValidateEvalConfig(cfg *EvalConfig) error {
 	var errs []string
 
-	// schema_version is required and must be v1alpha1
-	if cfg.SchemaVersion == "" {
-		errs = append(errs, "schema_version is required")
-	} else if cfg.SchemaVersion != "v1alpha1" {
-		errs = append(errs, fmt.Sprintf("schema_version must be 'v1alpha1', got '%s'", cfg.SchemaVersion))
-	}
+	errs = append(errs, validateSchemaVersion(cfg.SchemaVersion)...)
 
 	// environment.type is required
 	if cfg.Environment.Type == "" {
