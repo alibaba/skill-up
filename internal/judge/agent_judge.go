@@ -447,6 +447,9 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 		aggregate.UsageByModel = sumUsageByModel(first.UsageByModel, second.UsageByModel)
 		aggregate.Turns = first.Turns + second.Turns
 	}
+	if !usageByModelBreakdownComplete(first, second) {
+		aggregate.UsageByModel = markUsageByModelPartial(aggregate.UsageByModel)
+	}
 	if aggregate.Model == "" {
 		aggregate.Model = first.Model
 	}
@@ -467,6 +470,13 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 		aggregate.PromptDelivery = first.PromptDelivery
 	}
 	return &aggregate
+}
+
+// usageByModelBreakdownComplete reports whether both attempts broke their
+// reported usage down by model. An attempt without per-model rows may still
+// have reported totals, so its per-model contribution is unknown.
+func usageByModelBreakdownComplete(first, second *agent.SessionResult) bool {
+	return len(first.UsageByModel) > 0 && len(second.UsageByModel) > 0
 }
 
 func markUsageByModelPartial(entries []tokenusage.ModelUsage) []tokenusage.ModelUsage {
