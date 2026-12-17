@@ -64,7 +64,7 @@
 - **Declarative Eval Config**: Define evaluation environment, engine, model, and cases through YAML (`eval.yaml` + `cases/*.yaml`).
 - **Environment Provisioning**: Prepare a local, Docker, or OpenSandbox runtime for each case, install configured real or mocked MCP servers into supported Agent Engines, and upload `context.repo_fixture` and `context.files` into the workspace.
 - **Skill-Optional Runs and Workspace Cases**: Evaluate an agent without a Skill, prepare repository fixtures per case, or run against an existing local workspace with `--workspace`.
-- **Multi-Engine Support**: Works with Qoder CLI, Claude Code, Codex, GitHub Copilot CLI, and Kiro CLI as built-in Agent Engines, plus user-defined agents via `engine.custom` (local commands or HTTP services — see [docs/design/custom-engine.md](docs/design/custom-engine.md)).
+- **Multi-Engine Support**: Works with Qoder CLI, Claude Code, Codex, and Kiro CLI as built-in Agent Engines, plus user-defined agents via `engine.custom` (local commands or HTTP services — see [docs/design/custom-engine.md](docs/design/custom-engine.md)).
 - **DeepSeek Harness Plugin**: Use the bundled `skill-upper` Skill, opt-in durable observation capture, approval-gated regression cases, isolated runs, and status comparison to verify evidence-backed Skill improvements. See [`plugins/dsh-skill-up`](plugins/dsh-skill-up/README.md).
 - **Multi-Turn Conversations and User Simulation**: Run fixed turns, mix scripted and simulated replies, or let an independent user model drive follow-ups and decide when to stop.
 - **Role-Specific Engines and Models**: Configure the evaluated agent, Agent Judge, and user simulator separately, including independent judging of custom agents.
@@ -82,7 +82,7 @@ For Skills, the official [Agent Skills evaluation guide](https://agentskills.io/
 - Replaces ad hoc run folders with a declarative `eval.yaml` + `cases/*.yaml` format.
 - Closes the improvement loop: skill-upper can interpret failed reports, repair or add eval cases, and drive the next skill-up run through conversation.
 - Automates workspace setup, optional Skill installation, Agent Engine invocation, judging, and report generation.
-- Supports multiple engines (`claude_code`, `codex`, `copilot`, `kiro`, `qodercli`, `qwen_code`) instead of tying the workflow to one client.
+- Supports multiple engines (`claude_code`, `codex`, `kiro`, `qodercli`, `qwen_code`) instead of tying the workflow to one client.
 - Keeps compatibility with Anthropic-style `evals.json` while adding richer judges, CI-friendly commands, and structured reports.
 
 ## Quick Start: Evolve a Skill with skill-upper
@@ -418,7 +418,7 @@ skill-up import ./evals/evals.json --output ./evals
 ## GitHub Action
 
 Run your Agent Skill evals in CI on every pull request — and check the same skill
-**across engines** (`claude_code` / `codex` / `copilot` / `qodercli` / `qwen_code`) in one step. This repo
+**across engines** (`claude_code` / `codex` / `qodercli` / `qwen_code`) in one step. This repo
 ships an action at its root ([`action.yml`](action.yml)):
 
 ```yaml
@@ -434,7 +434,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: alibaba/skill-up@main  # see "Versioning" below
         with:
-          engine: claude_code        # or codex / copilot / qodercli / qwen_code; empty = let eval.yaml decide
+          engine: claude_code        # or codex / qodercli / qwen_code; empty = let eval.yaml decide
           api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           base-url: https://api.anthropic.com   # your model endpoint
           skill-target: evals/eval.yaml

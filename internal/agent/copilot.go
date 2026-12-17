@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,14 +39,14 @@ const (
 	copilotProviderAPIKey    = "COPILOT_PROVIDER_API_KEY"
 	copilotModelEnv          = "COPILOT_MODEL"
 	copilotNullJSON          = "null"
-	// copilotEnvScanExitNoHashTool is the scan script's exit code when the
-	// target shell has no SHA-256 tool, so the caller can fail closed with a
-	// configuration error instead of silently finding no secret names.
-	copilotEnvScanExitNoHashTool = 97
-	copilotEnvScanExitNoPrintenv = 98
-	copilotEnvScanMarker         = "# skill-up: copilot env name scan"
-	copilotEnvScanBYOKLine       = "SKILL_UP_COPILOT_BYOK"
-	copilotEnvScanNamePrefix     = "SKILL_UP_COPILOT_SECRET_ENV:"
+	// copilotEnvScanExitMissingTool is the scan script's exit code when a tool
+	// the name scan needs is absent, so the caller can fail closed instead of
+	// reading an empty result as "no credential variables".
+	copilotEnvScanExitMissingTool = 96
+	copilotEnvScanExitNoPrintenv  = 98
+	copilotEnvScanMarker          = "# skill-up: copilot env name scan"
+	copilotEnvScanBYOKLine        = "SKILL_UP_COPILOT_BYOK"
+	copilotEnvScanNamePrefix      = "SKILL_UP_COPILOT_SECRET_ENV:"
 	// Copilot takes the prompt as one argv element (-p). Linux caps a single
 	// argument at MAX_ARG_STRLEN = 32 pages = 128 KiB on a 4 KiB-page kernel;
 	// 120 KiB leaves headroom for the shell's quoting around it and fails with
@@ -63,6 +61,12 @@ const (
 )
 
 const copilotExecPathProbeCmd = `printf '%s' "$HOME/.local/bin:$HOME/.nvm/current/bin:$PATH"`
+
+// copilotRuntimeBaseURLProbe reads the endpoint the runtime baseline
+// (environment.env / runtime config) carries. It deliberately runs without
+// the per-exec env overlay: that overlay is what the CLI gets, so it would
+// mask the baseline behind an explicit evaluation endpoint.
+const copilotRuntimeBaseURLProbe = `printf '%s' "${COPILOT_PROVIDER_BASE_URL:-}"`
 
 // copilotMissingCLIHint explains the most common cause of a missing `copilot`:
 // the GitHub Action pins a runner image that predates the built-in Copilot
@@ -440,9 +444,11 @@ func (a *CopilotAgent) copilotChatCommand(usagePath, mcpPath, sessionID string, 
 	// read-only even without an allow rule. Run untrusted skills under Docker
 	// or OpenSandbox rather than relying on tool approval.
 	cmd := "copilot --output-format json --no-auto-update --allow-all-tools --no-color"
-	if plan.byok && len(plan.secretEnvNames) > 0 {
-		// Keep every environment variable carrying the resolved BYOK key out of
-		// tool shells and MCP server environments, not just the canonical name.
+	if len(plan.secretEnvNames) > 0 {
+		// Keep every environment variable carrying the resolved model secret out
+		// of tool shells and MCP server environments, not just the canonical
+		// name. This applies in login mode too: a stray alias key is still a
+		// credential, even though it no longer decides the mode.
 		cmd += " --secret-env-vars=" + strings.Join(plan.secretEnvNames, ",")
 	}
 	if mcpPath != "" {
@@ -481,14 +487,18 @@ func (a *CopilotAgent) copilotSecretValues(env map[string]string) []string {
 }
 
 // copilotSecretEnvNames returns every environment variable name that carries a
-// resolved BYOK secret value, and whether the run is in BYOK mode. It looks at
-// the merged opts.Env (which includes overrides), the host process
-// environment, and the runtime environment (environment.env / runtime config),
-// so neither a synonym nor a credential that only the runtime baseline holds
-// is left unprotected.
-func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOptions) ([]string, bool, error) {
+// resolved model secret, the runtime environment's connection config (which
+// also decides BYOK when the adapter cannot see it from Go), and whether the
+// run is in BYOK mode. It looks at the merged opts.Env (which includes
+// overrides), the host process environment, and the runtime environment
+// (environment.env / runtime config), so a credential that only the runtime
+// baseline holds is still protected.
+func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOptions) (copilotEnvScan, error) {
 	secrets := a.copilotSecretValues(opts.Env)
 	candidates := a.copilotSecretEnvCandidates()
+	if err := validateCopilotScanReferenceNames(candidates); err != nil {
+		return copilotEnvScan{}, err
+	}
 	names := make(map[string]struct{})
 	for name, value := range opts.Env {
 		if value != "" && slices.Contains(secrets, value) {
@@ -500,41 +510,70 @@ func (a *CopilotAgent) copilotSecretEnvNames(ctx context.Context, rt Runtime, op
 			names[name] = struct{}{}
 		}
 	}
+	if err := validateCopilotSecretEnvNames(names); err != nil {
+		return copilotEnvScan{}, err
+	}
 	// Always scan. Go-side knowledge cannot rule out a credential that only the
 	// runtime baseline holds, so a "Go says no BYOK" early exit would reintroduce
-	// the fail-open gap. The scan itself returns before probing for a hash tool
-	// when it finds no BYOK variable, so a login-mode run costs one extra shell
-	// round trip and nothing else.
-	scan, err := copilotRuntimeSecretEnvNames(ctx, rt, opts, secrets, candidates)
+	// the fail-open gap. The scan reports only names, so a login-mode run still
+	// gets every alias that carries a reference value stripped.
+	scan, err := copilotRuntimeSecretEnvNames(ctx, rt, opts, a.copilotEnvScanReferences(candidates, names))
 	if err != nil {
-		return nil, false, err
+		return copilotEnvScan{}, err
 	}
 	for _, name := range scan.names {
 		names[name] = struct{}{}
 	}
 	byok := scan.byok || a.usesCopilotProviderEnv(opts.Env)
-	if !byok {
-		// Login mode: the CLI reads no BYOK variables, so nothing needs to be
-		// stripped from tool or MCP environments.
-		return nil, false, nil
-	}
-	if len(names) == 0 {
+	if byok && len(names) == 0 {
 		// BYOK by endpoint with no locally known key value (for example a proxy
 		// that injects the credential) still needs the canonical name hidden, so
 		// a stray inherited key cannot reach tool shells. This only names the
 		// canonical variable; it never widens the list.
 		names[copilotProviderAPIKey] = struct{}{}
 	}
+	if err := validateCopilotSecretEnvNames(names); err != nil {
+		return copilotEnvScan{}, err
+	}
 	sorted := slices.Sorted(maps.Keys(names))
-	for _, name := range sorted {
+	scan.byok = byok
+	scan.names = sorted
+	return scan, nil
+}
+
+func validateCopilotSecretEnvNames(names map[string]struct{}) error {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if !shellEnvNamePattern.MatchString(name) {
-			return nil, false, fmt.Errorf(
+			return fmt.Errorf(
 				"copilot: environment variable name %q cannot be passed to --secret-env-vars; it must match %s",
 				name, shellEnvNamePattern.String(),
 			)
 		}
 	}
-	return sorted, byok, nil
+	return nil
+}
+
+func validateCopilotScanReferenceNames(names []string) error {
+	for _, name := range names {
+		if !shellEnvNamePattern.MatchString(name) {
+			return fmt.Errorf(
+				"copilot: credential environment name %q cannot be scanned; it must match %s",
+				name, shellEnvNamePattern.String(),
+			)
+		}
+	}
+	return nil
+}
+
+// copilotEnvScanReferences lists the variable names whose target-shell values
+// the scan compares against every variable. Passing names, never values or
+// digests, keeps the secret inside the target shell and out of the docker exec
+// argv that the runtime records as process.command.
+func (a *CopilotAgent) copilotEnvScanReferences(candidates []string, names map[string]struct{}) []string {
+	references := slices.Clone(candidates)
+	references = append(references, slices.Sorted(maps.Keys(names))...)
+	slices.Sort(references)
+	return slices.Compact(references)
 }
 
 // copilotSecretEnvCandidates lists the names that can carry a model API key for
@@ -551,31 +590,33 @@ func (a *CopilotAgent) copilotSecretEnvCandidates() []string {
 	return slices.Compact(candidates)
 }
 
-// copilotEnvScanScript builds the target-shell scan. It decides BYOK mode first
-// (from the candidate names, which include values only the runtime baseline may
-// hold), prints the mode marker, then requires a hash tool and reports only the
-// variable names whose digest matches a resolved secret. Values never leave the
-// shell.
-func copilotEnvScanScript(secrets, candidateNames []string) string {
-	digests := make([]string, 0, len(secrets))
-	for _, secret := range secrets {
-		sum := sha256.Sum256([]byte(secret))
-		digests = append(digests, hex.EncodeToString(sum[:]))
-	}
+// copilotEnvScanScript builds the target-shell scan. It decides BYOK mode
+// first, from the canonical connection names only (environment.env aliases must
+// not change the mode), prints the mode plus the runtime endpoint, then
+// compares every variable's value against the values of the reference names.
+// Only variable names come back: neither a value nor a digest ever leaves the
+// shell, so the secret stays out of the docker exec argv and out of the
+// process.command span.
+func copilotEnvScanScript(referenceNames []string) string {
 	var script strings.Builder
-	// BYOK is decided inside the target shell: a credential may exist only in
-	// the runtime baseline (environment.env), which the adapter cannot read
-	// from Go. The mode marker is printed before any hashing so login-mode runs
-	// need no hash tool at all. Once BYOK is confirmed, a missing hash tool
-	// must fail closed rather than silently match nothing.
+	// BYOK is decided inside the target shell: a connection config may exist
+	// only in the runtime baseline (environment.env), which the adapter cannot
+	// read from Go. A missing tool must fail closed rather than silently match
+	// nothing.
 	script.WriteString(copilotEnvScanMarker + `
 if ! command -v printenv >/dev/null 2>&1; then
   printf '%s\n' 'copilot credential isolation requires printenv in the target shell' >&2
   exit ` + strconv.Itoa(copilotEnvScanExitNoPrintenv) + `
 fi
+for tool in env cut sort; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    printf '%s\n' "copilot credential isolation requires $tool in the target shell" >&2
+    exit ` + strconv.Itoa(copilotEnvScanExitMissingTool) + `
+  fi
+done
 byok=0
 for n in`)
-	for _, name := range candidateNames {
+	for _, name := range []string{copilotProviderBaseURL, copilotProviderAPIKey} {
 		script.WriteString(" " + shellQuote(name))
 	}
 	script.WriteString(`; do
@@ -583,50 +624,28 @@ for n in`)
   [ -n "$v" ] || continue
   byok=1
 done
-if [ "$byok" = 1 ]; then printf '%s\n' '` + copilotEnvScanBYOKLine + `'; else exit 0; fi
-if command -v sha256sum >/dev/null 2>&1; then hash_tool=sha256sum
-elif command -v shasum >/dev/null 2>&1; then hash_tool=shasum
-elif command -v openssl >/dev/null 2>&1; then hash_tool=openssl
-else
-  printf '%s\n' 'copilot credential isolation requires sha256sum, shasum -a 256, or openssl dgst -sha256 in the target shell' >&2
-  exit ` + strconv.Itoa(copilotEnvScanExitNoHashTool) + `
-fi
-h() {
-  case "$hash_tool" in
-    sha256sum) sha256sum | cut -d' ' -f1 ;;
-    shasum) shasum -a 256 | cut -d' ' -f1 ;;
-    *) openssl dgst -sha256 -r | cut -d' ' -f1 ;;
-  esac
-}
-basis=''
-for d in`)
-	for _, digest := range digests {
-		script.WriteString(" " + shellQuote(digest))
+if [ "$byok" = 1 ]; then printf '%s\n' '` + copilotEnvScanBYOKLine + `'; fi
+# Reference values come from the same target shell, so a canonical name that
+# only environment.env carries still supplies the value to match. They stay in
+# positional parameters, which compare exactly and preserve any byte a value
+# can hold. Nothing is printed.
+set --
+`)
+	for _, name := range referenceNames {
+		script.WriteString(`v=$(printenv ` + shellQuote(name) + ` 2>/dev/null) || v=''
+[ -n "$v" ] && set -- "$@" "$v"
+`)
 	}
-	script.WriteString(`; do basis="${basis:+$basis|}$d"; done
-# The credential may exist only in the runtime environment, under a known
-# provider name. Add its digest to the basis so a synonym under an arbitrary
-# key is still found. Only digests are compared here; no value is printed.
-for n in`)
-	for _, name := range candidateNames {
-		script.WriteString(" " + shellQuote(name))
-	}
-	script.WriteString(`; do
-  v=$(printenv "$n" 2>/dev/null) || continue
-  [ -n "$v" ] || continue
-  d=$(printf '%s' "$v" | h)
-  [ -n "$d" ] || continue
-  basis="${basis:+$basis|}$d"
-done
-[ -n "$basis" ] || exit 0
+	script.WriteString(`[ "$#" -gt 0 ] || exit 0
 env | cut -d= -f1 | sort -u | while IFS= read -r n; do
   [ -n "$n" ] || continue
   v=$(printenv "$n" 2>/dev/null) || continue
   [ -n "$v" ] || continue
-  d=$(printf '%s' "$v" | h)
-  [ -n "$d" ] || continue
-  for want in $(printf '%s' "$basis" | tr '|' ' '); do
-    if [ "$d" = "$want" ]; then printf '%s%s\n' '` + copilotEnvScanNamePrefix + `' "$n"; break; fi
+  for ref in "$@"; do
+    if [ "$v" = "$ref" ]; then
+      printf '%s%s\n' '` + copilotEnvScanNamePrefix + `' "$n"
+      break
+    fi
   done
 done
 `)
@@ -642,23 +661,18 @@ type copilotEnvScan struct {
 // hold exactly a resolved secret, and whether the run is in BYOK mode. Working
 // inside the target shell is deliberate: a credential may exist only in the
 // runtime baseline (environment.env), which the adapter cannot read from Go,
-// yet the CLI and its tool shells do see it. The script therefore decides
-// BYOK itself from the candidate names and never prints a value — only names
-// and a mode marker — so the secret never appears in a docker exec argv or
-// process listing.
-func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOptions, secrets, candidateNames []string) (copilotEnvScan, error) {
+// yet the CLI and its tool shells do see it. The script compares values inside
+// that shell and never prints one — only names, a mode marker, and the runtime
+// endpoint — so the secret never appears in a docker exec argv or process
+// listing. The runtime endpoint itself is read by copilotRuntimeBaseURL.
+func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOptions, referenceNames []string) (copilotEnvScan, error) {
 	if rt == nil {
 		return copilotEnvScan{}, nil
 	}
-	for _, name := range candidateNames {
-		if !shellEnvNamePattern.MatchString(name) {
-			return copilotEnvScan{}, fmt.Errorf(
-				"copilot: credential environment name %q cannot be scanned; it must match %s",
-				name, shellEnvNamePattern.String(),
-			)
-		}
+	if err := validateCopilotScanReferenceNames(referenceNames); err != nil {
+		return copilotEnvScan{}, err
 	}
-	script := copilotEnvScanScript(secrets, candidateNames)
+	script := copilotEnvScanScript(referenceNames)
 	// Run with the CLI's own options so the scan sees opts.Env overrides on top
 	// of the runtime baseline, exactly as Copilot will.
 	result, err := rt.Exec(ctx, script, opts)
@@ -666,12 +680,7 @@ func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOpti
 		return copilotEnvScan{}, fmt.Errorf("detect copilot secret environment names: %w", err)
 	}
 	if result.ExitCode != 0 {
-		if result.ExitCode == copilotEnvScanExitNoHashTool {
-			return copilotEnvScan{}, fmt.Errorf(
-				"copilot: cannot isolate the model credential: %s", strings.TrimSpace(result.Stderr),
-			)
-		}
-		if result.ExitCode == copilotEnvScanExitNoPrintenv {
+		if result.ExitCode == copilotEnvScanExitMissingTool || result.ExitCode == copilotEnvScanExitNoPrintenv {
 			return copilotEnvScan{}, fmt.Errorf(
 				"copilot: cannot isolate the model credential: %s", strings.TrimSpace(result.Stderr),
 			)
@@ -693,7 +702,7 @@ func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOpti
 	return scan, nil
 }
 
-func (a *CopilotAgent) checkCopilotEndpointOverride(env map[string]string) error {
+func (a *CopilotAgent) checkCopilotEndpointOverride(env map[string]string, runtimeBaseURL string) error {
 	type source struct {
 		name  string
 		value string
@@ -702,6 +711,7 @@ func (a *CopilotAgent) checkCopilotEndpointOverride(env map[string]string) error
 		{"resolved evaluation endpoint", strings.TrimSpace(a.Cfg.BaseURL)},
 		{"run environment", strings.TrimSpace(env[copilotProviderBaseURL])},
 		{"host environment", strings.TrimSpace(os.Getenv(copilotProviderBaseURL))},
+		{"runtime environment", strings.TrimSpace(runtimeBaseURL)},
 	}
 	var seen []source
 	for _, src := range sources {
@@ -721,8 +731,11 @@ func (a *CopilotAgent) checkCopilotEndpointOverride(env map[string]string) error
 	return nil
 }
 
-func (a *CopilotAgent) checkCopilotProvidersConfig(ctx context.Context, rt Runtime, opts ExecOptions) error {
-	if strings.TrimSpace(opts.Env[copilotProviderBaseURL]) == "" {
+func (a *CopilotAgent) checkCopilotProvidersConfig(ctx context.Context, rt Runtime, opts ExecOptions, runtimeBaseURL string) error {
+	if strings.TrimSpace(a.Cfg.BaseURL) == "" &&
+		strings.TrimSpace(opts.Env[copilotProviderBaseURL]) == "" &&
+		strings.TrimSpace(os.Getenv(copilotProviderBaseURL)) == "" &&
+		strings.TrimSpace(runtimeBaseURL) == "" {
 		return nil
 	}
 	// Probe with the same options Copilot runs with; the CLI reads its
@@ -760,22 +773,46 @@ func checkCopilotPromptSize(prompt string) error {
 	)
 }
 
-// prepareCopilotCredentials resolves the secret values, the environment names
-// that carry them, and rejects endpoint overrides that would bypass the
-// evaluation endpoint or shadow it with an inherited providers.json.
-func (a *CopilotAgent) prepareCopilotCredentials(ctx context.Context, rt Runtime, opts ExecOptions) (secrets, secretEnvNames []string, byok bool, err error) {
-	if err := a.checkCopilotEndpointOverride(opts.Env); err != nil {
-		return nil, nil, false, err
-	}
+// prepareCopilotCredentials resolves the secret values, the credential scan,
+// and rejects endpoint overrides that would bypass the evaluation endpoint or
+// shadow it with an inherited providers.json.
+func (a *CopilotAgent) prepareCopilotCredentials(ctx context.Context, rt Runtime, opts ExecOptions) (secrets []string, scan copilotEnvScan, err error) {
+	// The scan runs before the conflict checks so a credential scan that cannot
+	// fail closed is reported before any configuration verdict.
 	secrets = a.copilotSecretValues(opts.Env)
-	secretEnvNames, byok, err = a.copilotSecretEnvNames(ctx, rt, opts)
+	scan, err = a.copilotSecretEnvNames(ctx, rt, opts)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, copilotEnvScan{}, err
 	}
-	if err := a.checkCopilotProvidersConfig(ctx, rt, opts); err != nil {
-		return nil, nil, false, err
+	runtimeBaseURL, err := copilotRuntimeBaseURL(ctx, rt)
+	if err != nil {
+		return nil, copilotEnvScan{}, err
 	}
-	return secrets, secretEnvNames, byok, nil
+	if err := a.checkCopilotEndpointOverride(opts.Env, runtimeBaseURL); err != nil {
+		return nil, copilotEnvScan{}, err
+	}
+	if err := a.checkCopilotProvidersConfig(ctx, rt, opts, runtimeBaseURL); err != nil {
+		return nil, copilotEnvScan{}, err
+	}
+	return secrets, scan, nil
+}
+
+// copilotRuntimeBaseURL reads the endpoint the runtime baseline
+// (environment.env / runtime config) carries. Go cannot see that layer, and
+// the per-exec env overlay that the CLI receives would mask it behind an
+// explicit evaluation endpoint, so the probe runs without that overlay.
+func copilotRuntimeBaseURL(ctx context.Context, rt Runtime) (string, error) {
+	if rt == nil {
+		return "", nil
+	}
+	result, err := rt.Exec(ctx, copilotRuntimeBaseURLProbe, ExecOptions{})
+	if err != nil {
+		return "", fmt.Errorf("read copilot runtime endpoint: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return "", fmt.Errorf("read copilot runtime endpoint: exit %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
+	return strings.TrimSpace(result.Stdout), nil
 }
 
 func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (finalResult *SessionResult, finalErr error) {
@@ -789,7 +826,7 @@ func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions
 	start := time.Now()
 	opts = a.mergeExecOptionsEnv(ctx, opts, a.copilotRunEnvVars(), a.buildAgentObservabilityAttrs(nil))
 	ctx = observability.ContextWithConfiguredAgentSpanAttributes(ctx, opts.Env)
-	invocation, err := a.prepareCopilotRun(ctx, rt, opts, prompt, sessionID)
+	invocation, opts, err := a.prepareCopilotRun(ctx, rt, opts, prompt, sessionID)
 	if err != nil {
 		return &SessionResult{
 			Engine: a.Name(), ExitCode: 1, DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
@@ -847,15 +884,37 @@ func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions
 // prepareCopilotRun validates endpoint/credential isolation and builds the
 // command. It runs before ensureNodeRuntime so configuration errors surface
 // without touching the runtime.
-func (a *CopilotAgent) prepareCopilotRun(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (*copilotInvocation, error) {
-	secrets, secretEnvNames, byok, err := a.prepareCopilotCredentials(ctx, rt, opts)
+func (a *CopilotAgent) prepareCopilotRun(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (*copilotInvocation, ExecOptions, error) {
+	secrets, scan, err := a.prepareCopilotCredentials(ctx, rt, opts)
 	if err != nil {
-		return nil, err
+		return nil, opts, err
+	}
+	if scan.byok {
+		// A connection config that only environment.env carries still means BYOK
+		// mode, so the CLI needs the provider type (and model) the same way a
+		// Go-visible BYOK config would supply them.
+		env := mapsClone(opts.Env)
+		for name, value := range a.copilotBYOKEnvNames() {
+			if _, ok := env[name]; !ok {
+				env[name] = value
+			}
+		}
+		opts.Env = env
 	}
 	if err := ensureNodeRuntime(ctx, rt, copilotBinary, opts); err != nil {
-		return nil, fmt.Errorf("%w; %s", err, copilotMissingCLIHint)
+		return nil, opts, fmt.Errorf("%w; %s", err, copilotMissingCLIHint)
 	}
-	return a.prepareInvocation(ctx, rt, opts, prompt, sessionID, secrets, copilotCredentialPlan{byok: byok, secretEnvNames: secretEnvNames})
+	invocation, err := a.prepareInvocation(ctx, rt, opts, prompt, sessionID, secrets, copilotCredentialPlan{byok: scan.byok, secretEnvNames: scan.names})
+	return invocation, opts, err
+}
+
+// copilotBYOKEnvNames is the non-secret part of the BYOK run environment.
+func (a *CopilotAgent) copilotBYOKEnvNames() map[string]string {
+	envVars := map[string]string{copilotProviderType: "openai"}
+	if model := strings.TrimSpace(a.Cfg.ModelName); model != "" {
+		envVars[copilotModelEnv] = model
+	}
+	return envVars
 }
 
 type copilotInvocation struct {

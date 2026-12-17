@@ -64,7 +64,7 @@
 - **声明式评测配置**：通过 YAML（`eval.yaml` + `cases/*.yaml`）定义评测环境、引擎、模型和用例。
 - **运行环境准备**：为每个用例准备本地、Docker 或 OpenSandbox 环境，在支持的 Agent Engine 中安装配置的真实或 Mock MCP Server，并将 `context.repo_fixture` 和 `context.files` 上传到 workspace。
 - **可选 Skill 与 Workspace 用例**：无需安装 Skill 即可评测 Agent；可按用例准备代码仓库 fixture，或用 `--workspace` 评测已有本地目录。
-- **多引擎支持**：内置支持 Qoder CLI、Claude Code、Codex、GitHub Copilot CLI、Kiro CLI；亦可通过 `engine.custom` 接入用户自定义 Agent（本地命令或 HTTP 服务，详见 [docs/design/custom-engine.md](docs/design/custom-engine.md)）。
+- **多引擎支持**：内置支持 Qoder CLI、Claude Code、Codex、Kiro CLI；亦可通过 `engine.custom` 接入用户自定义 Agent（本地命令或 HTTP 服务，详见 [docs/design/custom-engine.md](docs/design/custom-engine.md)）。
 - **DeepSeek Harness 插件**：通过内置的 `skill-upper` Skill、显式启用的持久化观察采集、审批门禁回归用例、隔离运行与状态对比，验证有证据的 Skill 改进。详见 [`plugins/dsh-skill-up`](plugins/dsh-skill-up/README.md)。
 - **多轮对话与用户模拟**：支持固定轮次、固定与模拟回复混合编排，以及由独立模型驱动并自主结束的用户对话。
 - **按角色指定引擎与模型**：被测 Agent、Agent Judge 和用户模拟器可分别配置，便于独立评判自定义 Agent。
@@ -82,7 +82,7 @@
 - 用声明式的 `eval.yaml` + `cases/*.yaml` 取代临时拼出来的运行目录。
 - 补齐持续改进闭环：skill-upper 可以解读失败报告、修复或新增 eval 用例，并通过对话驱动下一轮 skill-up 运行。
 - 自动完成 Workspace 准备、按需安装 Skill、调用 Agent Engine、评分和生成报告。
-- 支持多个引擎（`claude_code`、`codex`、`copilot`、`kiro`、`qodercli`、`qwen_code`），不绑定单一客户端。
+- 支持多个引擎（`claude_code`、`codex`、`kiro`、`qodercli`、`qwen_code`），不绑定单一客户端。
 - 兼容 Anthropic 风格的 `evals.json`，同时提供更丰富的 judge、适合 CI 的命令和结构化报告。
 
 ## 快速上手：使用 skill-upper 演进 Skill
@@ -325,7 +325,7 @@ Engine 和凭据。它与旧式 `judge.model` 互斥，后者复用被测 Agent 
 ## GitHub Action
 
 在 CI 上对你的 Agent Skill 跑评测,每个 PR 自动触发——并在一步内**跨引擎**
-(`claude_code` / `codex` / `copilot` / `qodercli` / `qwen_code`)校验同一个 skill。本仓库根目录提供了
+(`claude_code` / `codex` / `qodercli` / `qwen_code`)校验同一个 skill。本仓库根目录提供了
 action([`action.yml`](action.yml)):
 
 ```yaml
@@ -341,7 +341,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: alibaba/skill-up@main  # 见下方「版本引用」
         with:
-          engine: claude_code        # 或 codex / copilot / qodercli / qwen_code;留空则由 eval.yaml 自行声明
+          engine: claude_code        # 或 codex / qodercli / qwen_code;留空则由 eval.yaml 自行声明
           api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           base-url: https://api.anthropic.com   # 你的模型端点
           skill-target: evals/eval.yaml
