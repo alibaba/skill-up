@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read `<skill dir>/evals/eval.yaml`, as `skill-up run <skill dir>` already
   does, instead of failing with "is a directory".
 
+- `skill-up run --auto <skill>/evals/evals.json` now runs that `evals.json`
+  when `evals/eval.yaml` also exists, as it does after `skill-up import`. It
+  used to run `eval.yaml` instead. A path to `evals.json` or `eval.yaml` given
+  to `--auto` now runs that file; `eval.yaml` is still preferred when the
+  argument is a skill directory or is omitted.
+
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 

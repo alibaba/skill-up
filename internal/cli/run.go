@@ -105,7 +105,7 @@ Examples:
 func init() {
 	var verbose verbosityValue
 
-	runCmd.Flags().Bool("auto", false, "Auto-detect evals/ directory, preferring eval.yaml over evals.json")
+	runCmd.Flags().Bool("auto", false, "Auto-detect evals/ directory, preferring eval.yaml over evals.json; a path to evals.json or eval.yaml runs that file")
 	runCmd.Flags().StringArray("include-case-name", nil, "Include cases matching glob pattern (can be specified multiple times)")
 	runCmd.Flags().StringArray("exclude-case-name", nil, "Exclude cases matching glob pattern (can be specified multiple times)")
 	runCmd.Flags().StringArray("format", nil, "Report format (json, junit, html). Can be specified multiple times. Default: json")
@@ -876,11 +876,14 @@ func loadRunInputs(ctx context.Context, cmd *cobra.Command, args []string) ([]*c
 	}
 	autoMode, _ := cmd.Flags().GetBool("auto")
 	if autoMode {
-		autoRoot, err := resolveAutoEvalRoot(ctx, args)
+		autoTarget, err := resolveAutoEvalRoot(ctx, args)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		cases, evalCfg, loader, err := loadAutoModeEvaluation(ctx, autoRoot, selected)
+		if len(args) > 0 && isNamedAutoEvalFile(args[0]) {
+			autoTarget = args[0]
+		}
+		cases, evalCfg, loader, err := loadAutoModeEvaluation(ctx, autoTarget, selected)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -902,10 +905,18 @@ func loadRunInputs(ctx context.Context, cmd *cobra.Command, args []string) ([]*c
 }
 
 // loadAutoModeEvaluation handles the --auto mode for loading eval.yaml or evals.json.
+// targetPath is a skill root, where eval.yaml wins over evals.json, or the
+// evals.json or eval.yaml file the user named, which is loaded as given.
 func loadAutoModeEvaluation(ctx context.Context, targetPath string, selected func(caseID string) bool) ([]*config.CaseConfig, *config.EvalConfig, *config.Loader, error) {
 	evalsDir := filepath.Join(targetPath, "evals")
 	evalsJSONPath := filepath.Join(evalsDir, "evals.json")
 	evalYamlPath := filepath.Join(evalsDir, "eval.yaml")
+	if isNamedAutoEvalFile(targetPath) {
+		evalYamlPath, evalsJSONPath = targetPath, ""
+		if filepath.Base(targetPath) == "evals.json" {
+			evalYamlPath, evalsJSONPath = "", targetPath
+		}
+	}
 
 	switch {
 	case fileExists(evalYamlPath):
@@ -982,6 +993,13 @@ func loadFromEvalYAML(evalPath string, selected func(string) bool) (string, []*c
 	}
 
 	return evalPath, cases, evalCfg, loader, nil
+}
+
+// isNamedAutoEvalFile reports whether pathname is an existing evals.json or
+// eval.yaml file, the two names auto mode detects.
+func isNamedAutoEvalFile(pathname string) bool {
+	base := filepath.Base(pathname)
+	return (base == "evals.json" || base == "eval.yaml") && isRegularFile(pathname)
 }
 
 func fileExists(pathname string) bool {
