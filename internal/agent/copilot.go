@@ -613,9 +613,12 @@ if ! command -v printenv >/dev/null 2>&1; then
   exit ` + strconv.Itoa(copilotEnvScanExitNoPrintenv) + `
 fi
 # Probe printenv itself so a broken interpreter or non-executable binary fails
-# before any variable is read. GNU printenv also returns 1 on internal errors,
-# but every name passed below matches ^[A-Za-z_][A-Za-z0-9_]*$, so rc=1 from a
-# single-name read means unset and any other nonzero status means a failed read.
+# before any variable is read. The probe runs with no arguments, so it only
+# lists the environment and any nonzero status means the probe failed.
+# For a single-name read, GNU printenv exits 1 when the variable is unset and
+# 2 for other errors such as a failed write. Every name passed below matches
+# ^[A-Za-z_][A-Za-z0-9_]*$, so rc=1 from a single-name read means unset, while
+# rc=2 and any other nonzero status mean a failed read.
 if ! printenv >/dev/null 2>&1; then
   printf '%s\n' 'copilot credential isolation: printenv failed while listing environment' >&2
   exit ` + strconv.Itoa(copilotEnvScanExitPrintenvFailure) + `
