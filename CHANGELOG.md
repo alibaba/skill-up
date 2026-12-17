@@ -79,6 +79,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
 
+- The Markdown report from `skill-up report --format markdown` now names the
+  configuration after the case ID in each case heading when the results hold
+  more than one, such as `### c1 (with_skill)` and `### c1 (without_skill)`
+  for a benchmark run, where both runs of a case had the same heading. A
+  report with a single configuration is unchanged.
+
 - `skill-up compare` no longer reports identical start and end times as
   changed. Timestamps whose UTC offset is not a whole number of hours, such
   as `+05:30` or `+05:45`, could be marked `"changed": true` even when a
