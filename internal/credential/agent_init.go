@@ -187,16 +187,6 @@ func resolveResolvedAgentConfig(in agentResolveInput) ResolvedAgentConfig {
 		Kwargs:     maps.Clone(in.engine.Kwargs),
 		Custom:     custom,
 	}
-	if strings.TrimSpace(in.engine.Entry) != "" {
-		params.Warnings = append(params.Warnings,
-			"engine.entry is deprecated and ignored; use engine.custom.local.command and args instead",
-		)
-	}
-	if len(in.engine.Model.Params) != 0 {
-		params.Warnings = append(params.Warnings,
-			"engine.model.params is deprecated and ignored; use engine.kwargs or engine.custom.kwargs instead",
-		)
-	}
 	if params.Provider != "" {
 		params.ProviderSource = in.valueSource
 	}
