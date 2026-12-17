@@ -39,7 +39,7 @@ my-skill/
 ### 最小配置
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   type: none
@@ -60,7 +60,7 @@ cases:
 
 ```yaml
 # ========== 1. 版本声明 ==========
-schema_version: v1alpha1          # 固定值，不可省略
+schema_version: v1                # 当前 schema 版本（兼容历史 v1alpha1 并输出废弃警告）
 
 # ========== 2. 运行环境 ==========
 environment:
@@ -1468,7 +1468,7 @@ skill-up run ./evals/eval.yaml --engine qwen_code --model qwen3-coder-plus
 
 ```yaml
 # eval.yaml
-schema_version: v1alpha1
+schema_version: v1
 environment:
   type: none
 engine:

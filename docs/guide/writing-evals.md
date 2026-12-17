@@ -39,7 +39,7 @@ my-skill/
 ### Minimal config
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   type: none
@@ -60,7 +60,7 @@ cases:
 
 ```yaml
 # ========== 1. Schema version ==========
-schema_version: v1alpha1          # Fixed value, required
+schema_version: v1                # Current schema version (legacy v1alpha1 still accepted with a deprecation warning)
 
 # ========== 2. Runtime environment ==========
 environment:
@@ -1691,7 +1691,7 @@ Lightweight scenario without filesystem state, verifying that the Skill routes t
 
 ```yaml
 # eval.yaml
-schema_version: v1alpha1
+schema_version: v1
 environment:
   type: none
 engine:

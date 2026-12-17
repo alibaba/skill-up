@@ -120,7 +120,7 @@ Language & comments:
 cmd/skill-up/       CLI main (keep minimal; delegate to internal/cli)
 internal/           Private implementation — never import from outside the module
   cli/              Cobra subcommands (run / validate / list-cases / report / import / debug)
-  config/           eval.yaml + cases/*.yaml loader, schema, validator (v1alpha1)
+  config/           eval.yaml + cases/*.yaml loader, schema, validator (v1, with v1alpha1 compatibility)
   credential/       API key resolution (flags / env / ~/.skill-up/credentials.yaml)
   runtime/          Workspace runtime: none / opensandbox
   agent/            Agent Engine adapters (qoder_cli / claude_code / codex)
@@ -163,7 +163,7 @@ schemas/skill-observation/ Host-neutral observation schema and conformance fixtu
 
 ## Configuration schema
 
-- Schema version: `v1alpha1` (declared in each YAML's `schema_version`).
+- Schema version: `v1` (declared in each YAML's `schema_version`; legacy `v1alpha1` remains accepted with a deprecation warning).
 - `eval.yaml` -> [`internal/config.EvalConfig`](internal/config/schema.go)
 - `cases/*.yaml` -> [`internal/config.CaseConfig`](internal/config/schema.go)
 - Path resolution: `cases.files` and fixture-style references are resolved

@@ -180,7 +180,7 @@ discovered Skill root, or from the directory containing `evals/` if none is foun
 
 ```yaml
 # evals/eval.yaml
-schema_version: v1alpha1
+schema_version: v1
 environment:
   type: none
 skills: []
@@ -361,7 +361,7 @@ preserved. Without `--config`, `init` writes a commented YAML template.
 ### Schema
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 
 telemetry:
