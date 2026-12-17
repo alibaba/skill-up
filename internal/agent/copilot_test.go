@@ -733,15 +733,32 @@ func TestCopilotFailsClosedWithoutScanTool(t *testing.T) {
 			t.Parallel()
 			rt := newCopilotTestRuntime(t, runtime.ExecResult{})
 			rt.missingScanTool = missing
-			ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
-			_, err := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
-			if err == nil || !strings.Contains(err.Error(), "cannot isolate the model credential") || !strings.Contains(err.Error(), missing) {
-				t.Fatalf("error = %v, want a fail-closed error naming the missing scan tool %s", err, missing)
-			}
-			if rt.runCommand != "" {
-				t.Fatalf("a missing scan tool must fail before invoking copilot: %s", rt.runCommand)
-			}
+			assertCopilotScanFailure(t, rt, missing, "missing")
 		})
+	}
+}
+
+func TestCopilotFailsClosedWhenScanToolExecutionFails(t *testing.T) {
+	t.Parallel()
+	for _, failed := range []string{"env", "cut", "sort"} {
+		t.Run(failed, func(t *testing.T) {
+			t.Parallel()
+			rt := newCopilotTestRuntime(t, runtime.ExecResult{})
+			rt.failedScanTool = failed
+			assertCopilotScanFailure(t, rt, failed, "failed")
+		})
+	}
+}
+
+func assertCopilotScanFailure(t *testing.T, rt *copilotTestRuntime, tool, state string) {
+	t.Helper()
+	ag := NewCopilotAgent(Config{APIKey: copilotMockKey, BaseURL: "http://127.0.0.1:18080/v1", ModelName: copilotMockModel})
+	_, err := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err == nil || !strings.Contains(err.Error(), "cannot isolate the model credential") || !strings.Contains(err.Error(), tool) {
+		t.Fatalf("error = %v, want a fail-closed error naming the %s scan tool %s", err, state, tool)
+	}
+	if rt.runCommand != "" {
+		t.Fatalf("a %s scan tool must fail before invoking copilot: %s", state, rt.runCommand)
 	}
 }
 
@@ -1114,6 +1131,7 @@ type copilotTestRuntime struct {
 	mergedEnv       map[string]string
 	providersPath   string
 	missingScanTool string
+	failedScanTool  string
 	scanEnv         map[string]string
 	// missingCopilot makes the fake shell behave like a runner image without
 	// the Copilot CLI: the presence probe and `copilot --version` both fail.
@@ -1184,6 +1202,12 @@ func (r *copilotTestRuntime) Exec(_ context.Context, command string, opts runtim
 			return runtime.ExecResult{
 				ExitCode: copilotEnvScanExitMissingTool,
 				Stderr:   "copilot credential isolation requires " + missing + " in the target shell\n",
+			}, nil
+		}
+		if failed := r.failedScanTool; failed != "" {
+			return runtime.ExecResult{
+				ExitCode: copilotEnvScanExitEnumerationTool,
+				Stderr:   "copilot credential isolation: " + failed + " failed while enumerating environment\n",
 			}, nil
 		}
 		return runtime.ExecResult{Stdout: scan.stdout()}, nil
@@ -1517,6 +1541,59 @@ func TestCopilotScanScriptFailsClosedWithoutCoreTool(t *testing.T) {
 			}
 			if !strings.Contains(string(out), missing) {
 				t.Fatalf("error does not name missing tool %q: %s", missing, out)
+			}
+		})
+	}
+}
+
+func TestCopilotScanScriptPropagatesEnumerationToolFailure(t *testing.T) {
+	t.Parallel()
+	for _, failed := range []string{"env", "cut", "sort"} {
+		t.Run(failed, func(t *testing.T) {
+			t.Parallel()
+			binDir := t.TempDir()
+			for _, tool := range []string{"printenv", "env", "cut", "sort"} {
+				target := filepath.Join(binDir, tool)
+				if tool == failed {
+					if err := os.WriteFile(target, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { // #nosec G302,G306 -- private test tool must be executable
+						t.Fatal(err)
+					}
+					continue
+				}
+				path, err := exec.LookPath(tool)
+				if err != nil {
+					t.Skipf("%s not available: %v", tool, err)
+				}
+				if err := os.Symlink(path, target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scriptPath := filepath.Join(t.TempDir(), "scan.sh")
+			if err := os.WriteFile(scriptPath, []byte(copilotEnvScanScript([]string{copilotProviderAPIKey})), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			copilotCheckScanShellFailure(t, scriptPath, binDir, failed)
+		})
+	}
+}
+
+func copilotCheckScanShellFailure(t *testing.T, scriptPath, binDir, failed string) {
+	t.Helper()
+	for _, shell := range []string{"bash", "sh", "dash"} {
+		t.Run(shell, func(t *testing.T) {
+			path, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skipf("%s not available: %v", shell, err)
+			}
+			cmd := exec.CommandContext(t.Context(), path, scriptPath)
+			cmd.Env = []string{"PATH=" + binDir, "HOME=" + t.TempDir(), copilotProviderAPIKey + "={{SECRET_t3ldfaaq}}"}
+			out, err := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != copilotEnvScanExitEnumerationTool {
+				t.Fatalf("exit = %v, want %d: %s", err, copilotEnvScanExitEnumerationTool, out)
+			}
+			if !strings.Contains(string(out), failed) || !strings.Contains(string(out), "failed") {
+				t.Fatalf("error does not name failed tool %q: %s", failed, out)
 			}
 		})
 	}

@@ -43,10 +43,13 @@ const (
 	// the name scan needs is absent, so the caller can fail closed instead of
 	// reading an empty result as "no credential variables".
 	copilotEnvScanExitMissingTool = 96
-	copilotEnvScanExitNoPrintenv  = 98
-	copilotEnvScanMarker          = "# skill-up: copilot env name scan"
-	copilotEnvScanBYOKLine        = "SKILL_UP_COPILOT_BYOK"
-	copilotEnvScanNamePrefix      = "SKILL_UP_COPILOT_SECRET_ENV:"
+	// copilotEnvScanExitEnumerationTool is returned when env, cut, or sort
+	// exists but fails, which a POSIX pipeline would otherwise hide.
+	copilotEnvScanExitEnumerationTool = 97
+	copilotEnvScanExitNoPrintenv      = 98
+	copilotEnvScanMarker              = "# skill-up: copilot env name scan"
+	copilotEnvScanBYOKLine            = "SKILL_UP_COPILOT_BYOK"
+	copilotEnvScanNamePrefix          = "SKILL_UP_COPILOT_SECRET_ENV:"
 	// Copilot takes the prompt as one argv element (-p). Linux caps a single
 	// argument at MAX_ARG_STRLEN = 32 pages = 128 KiB on a 4 KiB-page kernel;
 	// 120 KiB leaves headroom for the shell's quoting around it and fails with
@@ -601,8 +604,8 @@ func copilotEnvScanScript(referenceNames []string) string {
 	var script strings.Builder
 	// BYOK is decided inside the target shell: a connection config may exist
 	// only in the runtime baseline (environment.env), which the adapter cannot
-	// read from Go. A missing tool must fail closed rather than silently match
-	// nothing.
+	// read from Go. A missing or failing tool must fail closed rather than
+	// silently match nothing.
 	script.WriteString(copilotEnvScanMarker + `
 if ! command -v printenv >/dev/null 2>&1; then
   printf '%s\n' 'copilot credential isolation requires printenv in the target shell' >&2
@@ -614,6 +617,23 @@ for tool in env cut sort; do
     exit ` + strconv.Itoa(copilotEnvScanExitMissingTool) + `
   fi
 done
+scan_failed() {
+  printf '%s%s\n' 'copilot credential isolation: ' "$1 failed while enumerating environment" >&2
+  exit ` + strconv.Itoa(copilotEnvScanExitEnumerationTool) + `
+}
+scan_name() {
+  n=$1
+  shift
+  [ -n "$n" ] || return 0
+  v=$(printenv "$n" 2>/dev/null) || return 0
+  [ -n "$v" ] || return 0
+  for ref in "$@"; do
+    if [ "$v" = "$ref" ]; then
+      printf '%s%s\n' '` + copilotEnvScanNamePrefix + `' "$n"
+      break
+    fi
+  done
+}
 byok=0
 for n in`)
 	for _, name := range []string{copilotProviderBaseURL, copilotProviderAPIKey} {
@@ -637,16 +657,13 @@ set --
 `)
 	}
 	script.WriteString(`[ "$#" -gt 0 ] || exit 0
-env | cut -d= -f1 | sort -u | while IFS= read -r n; do
-  [ -n "$n" ] || continue
-  v=$(printenv "$n" 2>/dev/null) || continue
-  [ -n "$v" ] || continue
-  for ref in "$@"; do
-    if [ "$v" = "$ref" ]; then
-      printf '%s%s\n' '` + copilotEnvScanNamePrefix + `' "$n"
-      break
-    fi
-  done
+env_values=$(env) || scan_failed env
+env_names=$(printf '%s\n' "$env_values" | cut -d= -f1) || scan_failed cut
+unset env_values
+sorted_names=$(printf '%s\n' "$env_names" | sort -u) || scan_failed sort
+unset env_names
+printf '%s\n' "$sorted_names" | while IFS= read -r n; do
+  scan_name "$n" "$@"
 done
 `)
 	return script.String()
@@ -662,9 +679,9 @@ type copilotEnvScan struct {
 // inside the target shell is deliberate: a credential may exist only in the
 // runtime baseline (environment.env), which the adapter cannot read from Go,
 // yet the CLI and its tool shells do see it. The script compares values inside
-// that shell and never prints one — only names, a mode marker, and the runtime
-// endpoint — so the secret never appears in a docker exec argv or process
-// listing. The runtime endpoint itself is read by copilotRuntimeBaseURL.
+// that shell and never prints one — only names and a mode marker — so the
+// secret never appears in a docker exec argv or process listing. The runtime
+// endpoint itself is read by copilotRuntimeBaseURL.
 func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOptions, referenceNames []string) (copilotEnvScan, error) {
 	if rt == nil {
 		return copilotEnvScan{}, nil
@@ -680,7 +697,8 @@ func copilotRuntimeSecretEnvNames(ctx context.Context, rt Runtime, opts ExecOpti
 		return copilotEnvScan{}, fmt.Errorf("detect copilot secret environment names: %w", err)
 	}
 	if result.ExitCode != 0 {
-		if result.ExitCode == copilotEnvScanExitMissingTool || result.ExitCode == copilotEnvScanExitNoPrintenv {
+		if result.ExitCode == copilotEnvScanExitMissingTool || result.ExitCode == copilotEnvScanExitNoPrintenv ||
+			result.ExitCode == copilotEnvScanExitEnumerationTool {
 			return copilotEnvScan{}, fmt.Errorf(
 				"copilot: cannot isolate the model credential: %s", strings.TrimSpace(result.Stderr),
 			)
