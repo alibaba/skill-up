@@ -232,6 +232,7 @@ engine:
     name: qwen3.8-max
   custom:
     transport: local              # local | http
+    conversation_mode: batch      # batch（默认）| stateful
     response_format: session_result  # session_result（默认）| text
     timeout_seconds: 300
     env:                          # 凭据 / 敏感参数 —— 不要在 command/args 里引用这些
@@ -258,6 +259,10 @@ engine:
 - **`response_format`**（可选，默认 `session_result`）—— skill-up 如何解析 agent 输出。
   - `session_result`：从 `local.output_file`（若配置）或 stdout 读出完整的 `SessionResult` JSON，包含 `exit_code` / `final_message` / `transcript` / `turns` / `input_tokens` / `output_tokens` / `artifacts`。**推荐保留默认**，可以让 judge 和报告拿到完整上下文。
   - `text`：把 stdout 整体当作 `final_message`，skill-up 自动按输入消息 + 助手回复合成 minimal transcript，使 judge 仍能拿到一段对话。仅适合不输出结构化结果的简易脚本。
+- **`conversation_mode`**（可选，默认 `batch`）—— `input.turns` 的投递方式。
+  - `batch`：保持原有行为，只调用一次 Custom Engine，并传入全部已配置的消息。
+  - `stateful`：每个用户轮次调用一次同一条本地命令或 HTTP 端点。首次 `SessionInput` 不带 `session_id`；之后每次调用都会收到上一次 `SessionResult` 返回的 ID。该模式要求 `response_format: session_result`。
+    自定义 HTTP `request_body` 可以用 `${session_id}` 放入该值；首次调用时为空字符串。
 - **`timeout_seconds`**（可选）—— 单次调用的超时时间。未设时回退到 case 级 timeout；两者都设置时 skill-up 取较小值，保证传给 agent 的预算与真实墙钟一致。
 - **`env`**（可选）—— 凭据 / 敏感参数通道。值会以进程环境变量形式注入到 agent。**这是唯一允许携带凭据的字段**：`command` / `args` / `cwd` / `input_file` / `output_file` 在配置加载阶段会拒绝凭据形态的值。
 - **`kwargs`**（可选）—— 非敏感开关，模板里以 `${kwargs.<key>}` 暴露。与 `env` 不同，kwargs 也走严格凭据检查，不允许携带凭据值或凭据形态的 key（如 `token` / `api_key` / `bearerToken` 等）。kwargs **不会**被写进 `SessionInput` 载荷：local 传输会把该载荷落到工作区，被测 agent 可直接读取，因此需要哪个 kwarg，就在 `args` / `cwd` / `env`（或 `http.headers` / `http.request_body`）里用 `${kwargs.<key>}` 显式引用。
@@ -791,7 +796,7 @@ input:
 | `kiro` | 是 | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | 是 | `opencode run --session <session-id>` |
 | `qwen_code` | 尚不支持 | 回退为批量模式 |
-| `custom` | 尚不支持 | 回退为批量模式 |
+| `custom` | 可选启用 | `conversation_mode: stateful` 配合 `SessionInput.session_id`；否则为批量模式 |
 
 当 Agent 不支持会话恢复时，所有轮次内容会拼接为单条 prompt 发送，并记录警告日志。
 
@@ -818,6 +823,10 @@ judge:
         turn: 2
         name: delete_file
 ```
+
+这些规则读取轮次结果，只有配置了 `input.turns` 或 `user_simulator.scenario` 的用例才会记录轮次结果。如果用例只有 `input.prompt`，无论规则写在用例自己的 judge 中，还是写在用例从 `eval.yaml` 继承的 judge 中，配置校验都会拒绝。
+
+此外，引擎还必须支持会话恢复（见上文的 Agent 支持矩阵）。回退为批量模式的引擎（如 `qwen_code`）会在一次运行中收到所有脚本轮次，不记录轮次结果。此时配置校验可以通过，但所有按轮次规则都判定为不满足：`success` 规则失败，`failure` 规则不会触发，因此 `failure` 下的 `tool_called_in_turn` 可能漏掉一次工具调用。批量模式下请改用 `tool_called` 等针对整次运行的规则。
 
 失败行为：
 
