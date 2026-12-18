@@ -22,7 +22,7 @@ skill-up run [path] [flags]
 
 | Flag                  | 默认值                       | 说明                                                                                                                                                     |
 | :-------------------: | :--------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------: |
-| `--auto`              | `false`                      | 自动检测 `evals/` 目录，支持直接消费 Anthropic `evals.json`                                                                                                 |
+| `--auto`              | `false`                      | 自动检测 `evals/` 目录，`eval.yaml` 优先于 `evals.json`；支持直接消费 Anthropic `evals.json`。传入 `evals/evals.json` 或 `evals/eval.yaml` 的路径时运行该文件 |
 | `--include-case-name` | —                            | 只运行匹配的用例（支持 glob，可多次指定）                                                                                                                  |
 | `--exclude-case-name` | —                            | 排除匹配的用例（支持 glob，可多次指定）                                                                                                                    |
 | `--format`            | —                            | 附加报告格式：`junit` / `html`（可多次指定）。`result.json` 始终写入；`--format junit` 生成 `report.xml`，`--format html` 生成 `report.html`；`--format json` 为空操作 |

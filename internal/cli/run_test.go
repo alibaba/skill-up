@@ -1011,6 +1011,41 @@ func TestLoadAutoModeEvaluation_FallsBackToEvalsJSON(t *testing.T) {
 	}
 }
 
+func TestRunAutoHonorsExplicitEvalFile(t *testing.T) {
+	root := t.TempDir()
+	writeAutoModeSkill(t, root)
+	writeAutoModeEvalYAML(t, root, "yaml-case")
+	writeAutoModeEvalsJSON(t, root)
+	if err := os.WriteFile(filepath.Join(root, "evals", "notes.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		arg    string
+		wantID string
+	}{
+		{"evals.json path", filepath.Join(root, "evals", "evals.json"), "case-1"},
+		{"eval.yaml path", filepath.Join(root, "evals", "eval.yaml"), "yaml-case"},
+		{"skill directory prefers eval.yaml", root, "yaml-case"},
+		{"other file keeps detection", filepath.Join(root, "evals", "notes.json"), "yaml-case"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newRunPhaseTestCommand(t)
+			cmd.RunE = runCmd.RunE
+			cmd.SetArgs([]string{"--auto", "--dry-run", "--output-dir", filepath.Join(t.TempDir(), "output"), tc.arg})
+
+			stdout, err := captureStdout(t, cmd.Execute)
+			if err != nil {
+				t.Fatalf("run --auto %s: %v", tc.arg, err)
+			}
+			if !strings.Contains(stdout, "Would run 1 case(s)") || !strings.Contains(stdout, "  - "+tc.wantID+"\n") {
+				t.Fatalf("run --auto plan = %q, want only %s", stdout, tc.wantID)
+			}
+		})
+	}
+}
+
 func TestLoadManualModeEvaluationAcceptsSkillRootOrEvalFile(t *testing.T) {
 	root := t.TempDir()
 	writeAutoModeSkill(t, root)

@@ -90,6 +90,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Codex default, are now read. A longer line stops parsing with a warning that
   names the file and the line number.
 
+- `skill-up run --auto <skill>/evals/evals.json` now runs that `evals.json`
+  when `evals/eval.yaml` also exists, as it does after `skill-up import`. It
+  used to run `eval.yaml` instead. A path to `evals.json` or `eval.yaml` given
+  to `--auto` now runs that file; `eval.yaml` is still preferred when the
+  argument is a skill directory or is omitted.
+
 - The HTML report no longer says feedback was saved when the server rejects
   it. Opened from a plain static file server, both the autosave and the
   final submit got an HTTP error, yet the page showed "Saved" and downloaded
