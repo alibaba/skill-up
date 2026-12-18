@@ -88,7 +88,7 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / copilot / kiro / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / copilot / antigravity (agy) / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # Optional concrete CLI version; see version lifecycle below
   model:
     provider: dashscope
@@ -267,7 +267,7 @@ When the case deadline kills a custom engine before it writes its session result
 
 ### Custom Engine
 
-When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `copilot`, `kiro`, `opencode`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
+When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `copilot`, `antigravity`, `kiro`, `opencode`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
 
 ```yaml
 engine:

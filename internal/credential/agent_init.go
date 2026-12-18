@@ -173,7 +173,7 @@ func parseJudgeModel(value string) (provider, model string) {
 func resolveResolvedAgentConfig(in agentResolveInput) ResolvedAgentConfig {
 	custom := customengine.CloneConfig(in.engine.Custom)
 	// Keep reserved-name collisions visible to the factory even without YAML validation.
-	if config.IsBuiltinEngineName(in.engine.Name) && !agentkind.IsKiro(in.engine.Name) && !agentkind.IsCopilot(in.engine.Name) {
+	if config.IsBuiltinEngineName(in.engine.Name) && !agentkind.IsKiro(in.engine.Name) && !agentkind.IsCopilot(in.engine.Name) && !agentkind.IsAntigravity(in.engine.Name) {
 		custom = nil
 	}
 	params := ResolvedAgentConfig{
