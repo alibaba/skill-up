@@ -62,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read `<skill dir>/evals/eval.yaml`, as `skill-up run <skill dir>` already
   does, instead of failing with "is a directory".
 
+- `skill-up validate` now rejects a real MCP server with an unknown
+  `transport` (such as `htpp`), or with no `endpoint` for HTTP or no `command`
+  for stdio, which `run` rejected in every case that installs it. Values a
+  `config_ref` file or an environment variable supplies are still checked only
+  at run time, and a real server that every case replaces is not checked.
+
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
