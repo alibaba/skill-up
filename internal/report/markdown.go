@@ -45,11 +45,12 @@ func (r *MarkdownReporter) Write(_ context.Context, in Input) error {
 }
 
 func writeMarkdownJudgeDetails(sb *strings.Builder, in Input) {
-	for _, cr := range in.CaseResults {
+	headings := markdownCaseHeadings(in)
+	for i, cr := range in.CaseResults {
 		if len(cr.JudgeResults) == 0 {
 			continue
 		}
-		fmt.Fprintf(sb, "### %s: gates and judges\n\n", markdownText(cr.CaseID))
+		fmt.Fprintf(sb, "### %s: gates and judges\n\n", headings[i])
 		if cr.Gates != nil {
 			fmt.Fprintf(sb, "- Gates: %t\n", cr.Gates.Passed)
 			for _, failure := range cr.Gates.Failures {
@@ -294,11 +295,12 @@ func markdownHasJudgeMetrics(in Input) bool {
 
 func writeMarkdownFailureDetails(sb *strings.Builder, in Input) {
 	var details strings.Builder
-	for _, cr := range in.CaseResults {
+	headings := markdownCaseHeadings(in)
+	for i, cr := range in.CaseResults {
 		if cr.Status != judge.StatusFail && cr.Status != judge.StatusError {
 			continue
 		}
-		writeMarkdownCaseDetails(&details, cr)
+		writeMarkdownCaseDetails(&details, headings[i], cr)
 	}
 	if details.Len() == 0 {
 		return
@@ -307,8 +309,27 @@ func writeMarkdownFailureDetails(sb *strings.Builder, in Input) {
 	sb.WriteString(details.String())
 }
 
-func writeMarkdownCaseDetails(sb *strings.Builder, cr CaseResult) {
-	fmt.Fprintf(sb, "### %s\n\n", markdownText(cr.CaseID))
+// markdownCaseHeadings returns the heading text for each case result. When the
+// results hold more than one configuration, as a benchmark run's with_skill
+// and without_skill results do, each heading names its configuration so the
+// sections for one case can be told apart.
+func markdownCaseHeadings(in Input) []string {
+	configurations := make(map[string]struct{})
+	for _, cr := range in.CaseResults {
+		configurations[cr.Configuration] = struct{}{}
+	}
+	headings := make([]string, len(in.CaseResults))
+	for i, cr := range in.CaseResults {
+		headings[i] = markdownText(cr.CaseID)
+		if len(configurations) > 1 && cr.Configuration != "" {
+			headings[i] += " (" + markdownText(cr.Configuration) + ")"
+		}
+	}
+	return headings
+}
+
+func writeMarkdownCaseDetails(sb *strings.Builder, heading string, cr CaseResult) {
+	fmt.Fprintf(sb, "### %s\n\n", heading)
 	if cr.Error != "" {
 		fmt.Fprintf(sb, "- Error: %s\n", markdownText(cr.Error))
 	}
