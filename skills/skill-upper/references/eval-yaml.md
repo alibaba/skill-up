@@ -25,7 +25,7 @@ skills:
     exclude: [".qoder/repowiki/**"]                     # Optional; exclude takes priority
 
 engine:
-  name: opencode                  # claude_code | codex | opencode | qodercli (qoder-cli also accepted) | qwen_code
+  name: opencode                  # claude_code | codex | copilot (copilot-cli) | opencode | qodercli (qoder-cli) | qwen_code
   model:
     provider: dashscope
     name: qwen3.8-max
@@ -193,6 +193,7 @@ engine:
 | --- | --- | --- | --- |
 | `bypass_sandbox` | `codex` | Forces `--dangerously-bypass-approvals-and-sandbox`, overriding the runtime-derived sandbox flag. Useful where the host kernel lacks Landlock support, such as some CI containers. | `none` uses `--sandbox workspace-write`; other runtimes already bypass the sandbox. |
 | `bypass_sandbox` | `claude_code` | No-op; Claude already uses `--permission-mode=bypassPermissions`. | No-op. |
+| `bypass_sandbox` | `copilot` | No-op; Copilot already runs with `--allow-all-tools`. | No-op. |
 | `bypass_sandbox` | `qodercli` | No-op; qoder CLI has no corresponding flag. | No-op. |
 
 ## Common errors

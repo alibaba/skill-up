@@ -1,0 +1,8 @@
+{
+  "name": "skill-up-copilot-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "@github/copilot": "1.0.126"
+  }
+}
