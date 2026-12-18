@@ -128,6 +128,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep previously collected artifacts and download readable matches when the
   workspace file listing is incomplete.
 
+- Use prompt-file delivery for resumed Codex turns when the message exceeds
+  the inline limit or the target is Windows, as the first turn and the other
+  resumable engines already do. Follow-up messages were always inline, so on
+  Windows targets they could be truncated near 8 KiB, and the turn recorded no
+  prompt delivery metadata.
+
 ## [0.17.0] - 2026-12-08
 
 ### Security
