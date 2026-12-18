@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
@@ -351,6 +352,89 @@ func TestExcludeInstallTarget_DifferentWindowsVolumes(t *testing.T) {
 	}
 	if !slices.Equal(got, exclude) {
 		t.Fatalf("excludeInstallTarget exclusions = %v, want %v", got, exclude)
+	}
+}
+
+func TestExcludeInstallTarget_UnresolvableWorkspaceFallsBackToLexicalPath(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == platform.GOOSWindows {
+		t.Skip("symlink creation requires extra privileges on this platform")
+	}
+
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	if err := os.Mkdir(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("# Skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A workspace under a path filepath.EvalSymlinks cannot resolve, the way a
+	// workspace under a Windows NTFS directory junction cannot be resolved
+	// (golang/go#82447) even though the directory itself stays usable. The
+	// install must still be classified against the lexical workspace root
+	// instead of failing with "resolve runtime workspace".
+	workspace := filepath.Join(source, "workspace-link")
+	if err := os.Symlink(filepath.Join(root, "missing"), workspace); err != nil {
+		t.Fatal(err)
+	}
+
+	got, alreadyInstalled, err := excludeInstallTarget(workspace, source, ".codex/skills/test-skill", []string{"private/**"})
+	if err != nil {
+		t.Fatalf("excludeInstallTarget failed for an unresolvable workspace: %v", err)
+	}
+	if alreadyInstalled {
+		t.Fatal("target reported as already installed")
+	}
+	const relTarget = "workspace-link/.codex/skills/test-skill"
+	want := []string{"private/**", ".git", ".git/**", relTarget, relTarget + "/**"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("excludeInstallTarget exclusions = %v, want %v", got, want)
+	}
+}
+
+func TestInstallSkill_WindowsJunctionToSourceSubdirDoesNotRecurse(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != platform.GOOSWindows {
+		t.Skip("Windows NTFS directory junction requires Windows")
+	}
+
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	subdir := filepath.Join(source, "scratch")
+	if err := os.MkdirAll(subdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "SKILL.md"), []byte("# Skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	junction := filepath.Join(root, "ws-junction")
+	cmd := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", junction, subdir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J %s %s failed: %v\n%s", junction, subdir, err, out)
+	}
+
+	rt, err := runtime.NewRuntime(runtime.Config{Type: "none", WorkspaceDir: junction})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Create(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rt.Close() }()
+
+	const target = ".codex/skills/test-skill"
+	for range 2 {
+		if err := installSkill(context.Background(), rt, source, target, nil, nil); err != nil {
+			t.Fatalf("installSkill failed: %v", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(subdir, filepath.FromSlash(target), "SKILL.md")); err != nil {
+		t.Fatalf("installed skill missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(subdir, filepath.FromSlash(target), "scratch")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recursive install copied source subdir into target: %v", err)
 	}
 }
 
