@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `collect_artifacts` patterns with a leading `./`, such as `./out/*.md`, now
+  match workspace files; they used to collect nothing. `skill-up validate` now
+  rejects a pattern that starts with `/` or contains a `..` segment, which
+  could never match a workspace file and also collected nothing.
+
 - Use the sole unnamed regex group for a multi-turn capture when another named
   group precedes it and no group is named `value`.
 
