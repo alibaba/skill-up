@@ -741,6 +741,8 @@ input:
         on_fail: fail
 ```
 
+judge 收到的最终回复是最后一个实际执行轮次的回复。如需检查更早轮次的回复，请使用 `turn_response_contains` 等按轮次规则。
+
 ### `post_condition` — 轮间门控
 
 `post_condition` 在每轮结束后检查 Agent 的响应。它是**门控**而非 judge 的替代品，
@@ -753,7 +755,7 @@ input:
 - `must_not_contain`：所列字符串均不能出现。
 - `on_fail`：条件失败时的行为：
   - `fail`（默认）：立即将用例标记为 FAIL。
-  - `skip_remaining`：跳过后续所有轮次；最终结果取决于 judge 评判。
+  - `skip_remaining`：跳过后续所有轮次；最终结果取决于 judge 评判。judge 收到的最终回复是条件失败那一轮的回复，而不是更早轮次的回复。
 
 ### `capture` — 模板变量
 

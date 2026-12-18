@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
+- A multi-turn case is now judged on the reply of the last turn that ran,
+  whatever the engine returned: the turn that failed its `post_condition`
+  under `on_fail: skip_remaining`, or the final turn when every turn
+  completed. When that turn's reply was missing from the transcript, an
+  earlier turn's reply could be judged instead, so a case could pass or fail
+  on the wrong reply.
+
 - The Codex plugin now appends a case on its own line when `eval.yaml`
   ends with a case path and has no final newline.
 

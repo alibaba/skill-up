@@ -805,6 +805,10 @@ input:
         on_fail: fail
 ```
 
+The final response the judge receives is the reply of the last turn that ran.
+To check an earlier turn's reply, use a per-turn rule such as
+`turn_response_contains`.
+
 ### Simulated user replies
 
 Configure a separate model for the simulated user in `eval.yaml`:
@@ -888,7 +892,8 @@ Fields:
 - `on_fail`: what happens when the condition fails:
   - `fail` (default): mark the case as FAIL immediately.
   - `skip_remaining`: skip all subsequent turns; the case result depends on
-    what the judge sees.
+    what the judge sees. The final response the judge receives is the reply of
+    the turn that failed the condition, not an earlier turn's.
 
 ### `capture` — template variables
 
