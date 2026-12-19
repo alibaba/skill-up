@@ -62,8 +62,9 @@ const (
 	antigravityGCSBase = "https://storage.googleapis.com/antigravity-public/antigravity-cli/" + antigravityBuildID
 
 	// agy takes the prompt as one argv element (-p). Linux caps a single argument
-	// at MAX_ARG_STRLEN = 128 KiB; 120 KiB leaves headroom for quoting and fails
-	// with a clear error instead of an E2BIG from exec.
+	// at MAX_ARG_STRLEN = 128 KiB; 120 KiB leaves headroom for the argv element
+	// and fails with a clear error instead of an E2BIG from exec. Inline delivery
+	// is separately bounded by deliverPrompt after accounting for shell quoting.
 	antigravityMaxPromptBytes = 120 * 1024
 
 	antigravityEventInit       = "init"
@@ -620,6 +621,44 @@ type antigravityMCPState struct {
 	dirCreated bool
 }
 
+const (
+	antigravitySymlinkDirExit  = 41
+	antigravitySymlinkFileExit = 42
+)
+
+// checkAntigravityMCPPathSymlinks refuses to follow a symlinked directory or
+// config path. It runs in the target shell so Docker/OpenSandbox runtimes get
+// the same protection as the local runtime.
+func checkAntigravityMCPPathSymlinks(ctx context.Context, rt Runtime, dir, path string) error {
+	command := fmt.Sprintf(
+		"if [ -L %s ]; then exit %d; fi\nif [ -L %s ]; then exit %d; fi",
+		shellQuote(dir), antigravitySymlinkDirExit, shellQuote(path), antigravitySymlinkFileExit,
+	)
+	result, err := rt.Exec(ctx, command, ExecOptions{})
+	if err != nil {
+		return fmt.Errorf("check antigravity MCP config symlinks: %w", err)
+	}
+	switch result.ExitCode {
+	case 0:
+		return nil
+	case antigravitySymlinkDirExit:
+		return fmt.Errorf("antigravity MCP config directory %s is a symlink; refusing to write through it", dir)
+	case antigravitySymlinkFileExit:
+		return fmt.Errorf("antigravity MCP config %s is a symlink; refusing to write through it", path)
+	default:
+		return fmt.Errorf("check antigravity MCP config symlinks: exit %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
+}
+
+func checkAntigravityMCPConfigSecrets(mcpConfig []byte, secrets []string) error {
+	for _, secret := range secrets {
+		if secret != "" && strings.Contains(string(mcpConfig), secret) {
+			return errors.New("antigravity MCP config would copy the resolved model credential; configure a separate credential for MCP servers")
+		}
+	}
+	return nil
+}
+
 func (s *antigravityMCPState) restore(ctx context.Context, rt Runtime) error {
 	if s == nil || s.path == "" {
 		return nil
@@ -628,6 +667,10 @@ func (s *antigravityMCPState) restore(ctx context.Context, rt Runtime) error {
 	defer cancel()
 	if s.hadFile {
 		return s.restoreExisting(cleanupCtx, rt)
+	}
+	if err := checkAntigravityMCPPathSymlinks(cleanupCtx, rt, s.dir, s.path); err != nil {
+		logging.WarnContextf(cleanupCtx, "AntigravityAgent: refusing to remove %s: %v", s.path, err)
+		return err
 	}
 	if result, err := rt.Exec(cleanupCtx, "rm -f -- "+shellQuote(s.path), ExecOptions{}); err != nil || result.ExitCode != 0 {
 		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to remove %s: err=%v exit=%d", s.path, err, result.ExitCode)
@@ -643,26 +686,40 @@ func (s *antigravityMCPState) restore(ctx context.Context, rt Runtime) error {
 }
 
 func (s *antigravityMCPState) restoreExisting(cleanupCtx context.Context, rt Runtime) error {
+	if err := checkAntigravityMCPPathSymlinks(cleanupCtx, rt, s.dir, s.path); err != nil {
+		logging.WarnContextf(cleanupCtx, "AntigravityAgent: refusing to restore %s: %v", s.path, err)
+		return err
+	}
 	if err := persistRuntimeArtifact(cleanupCtx, rt, s.path, string(s.backup)); err != nil {
 		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to restore %s: %v", s.path, err)
-		// The backup may hold a user's MCP credentials too, but our resolved
-		// MCP secret file must never remain on disk when restore fails.
-		removeResult, removeErr := rt.Exec(cleanupCtx, "rm -f -- "+shellQuote(s.path), ExecOptions{})
-		restoreErr := fmt.Errorf("restore antigravity MCP config %s: %w", s.path, err)
-		if removeErr != nil || removeResult.ExitCode != 0 {
-			logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to remove un-restored %s: err=%v exit=%d", s.path, removeErr, removeResult.ExitCode)
-			if removeErr != nil {
-				return fmt.Errorf("%w; failed to remove the file: %w", restoreErr, removeErr)
-			}
-			return fmt.Errorf("%w; failed to remove the file: exit %d", restoreErr, removeResult.ExitCode)
-		}
-		return restoreErr
+		return s.removeAfterRestoreFailure(cleanupCtx, rt, err)
+	}
+	if err := checkAntigravityMCPPathSymlinks(cleanupCtx, rt, s.dir, s.path); err != nil {
+		logging.WarnContextf(cleanupCtx, "AntigravityAgent: refusing to chmod restored %s: %v", s.path, err)
+		return err
 	}
 	// Keeping a restored existing file owner-only (0600) is intentional.
 	if result, err := rt.Exec(cleanupCtx, "chmod 600 "+shellQuote(s.path), ExecOptions{}); err != nil || result.ExitCode != 0 {
 		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to restrict restored %s permissions: err=%v exit=%d", s.path, err, result.ExitCode)
 	}
 	return nil
+}
+
+func (s *antigravityMCPState) removeAfterRestoreFailure(cleanupCtx context.Context, rt Runtime, cause error) error {
+	restoreErr := fmt.Errorf("restore antigravity MCP config %s: %w", s.path, cause)
+	if err := checkAntigravityMCPPathSymlinks(cleanupCtx, rt, s.dir, s.path); err != nil {
+		logging.WarnContextf(cleanupCtx, "AntigravityAgent: refusing to remove un-restored %s: %v", s.path, err)
+		return fmt.Errorf("%w; refusing to remove the file: %w", restoreErr, err)
+	}
+	removeResult, removeErr := rt.Exec(cleanupCtx, "rm -f -- "+shellQuote(s.path), ExecOptions{})
+	if removeErr != nil || removeResult.ExitCode != 0 {
+		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to remove un-restored %s: err=%v exit=%d", s.path, removeErr, removeResult.ExitCode)
+		if removeErr != nil {
+			return fmt.Errorf("%w; failed to remove the file: %w", restoreErr, removeErr)
+		}
+		return fmt.Errorf("%w; failed to remove the file: exit %d", restoreErr, removeResult.ExitCode)
+	}
+	return restoreErr
 }
 
 // writeAntigravityMCPConfig writes the per-runtime MCP config to the workspace
@@ -678,14 +735,15 @@ func writeAntigravityMCPConfig(ctx context.Context, rt Runtime, secrets []string
 	if err != nil {
 		return nil, err
 	}
-	for _, secret := range secrets {
-		if secret != "" && strings.Contains(string(mcpConfig), secret) {
-			return nil, errors.New("antigravity MCP config would copy the resolved model credential; configure a separate credential for MCP servers")
-		}
+	if err := checkAntigravityMCPConfigSecrets(mcpConfig, secrets); err != nil {
+		return nil, err
 	}
 	dir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents")
 	mcpPath := targetPathJoin(rt.Shell().GOOS, dir, "mcp_config.json")
 	state := &antigravityMCPState{path: mcpPath, dir: dir}
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, mcpPath); err != nil {
+		return nil, err
+	}
 	if existing, readErr := rt.ReadFile(ctx, mcpPath); readErr == nil {
 		state.hadFile = true
 		state.backup = existing
@@ -702,7 +760,14 @@ func writeAntigravityMCPConfig(ctx context.Context, rt Runtime, secrets []string
 		return nil, fmt.Errorf("prepare antigravity MCP config directory: exit %d: %s", prep.ExitCode, strings.TrimSpace(prep.Stderr))
 	}
 	state.dirCreated = strings.TrimSpace(prep.Stdout) == "created"
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, mcpPath); err != nil {
+		return nil, err
+	}
 	if err := persistRuntimeArtifact(ctx, rt, mcpPath, string(mcpConfig)); err != nil {
+		_ = state.restore(ctx, rt)
+		return nil, err
+	}
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, mcpPath); err != nil {
 		_ = state.restore(ctx, rt)
 		return nil, err
 	}
@@ -730,9 +795,11 @@ func (a *AntigravityAgent) prepareAntigravityInvocation(ctx context.Context, rt 
 		return nil, err
 	}
 	baseCmd := a.antigravityChatCommand(sessionID)
+	inline := func(value string) string { return baseCmd + " -p " + shellQuote(value) }
 	cmd, delivery, err := deliverPrompt(ctx, rt, opts, prompt, promptCommandBuilder{
-		Inline:    func(value string) string { return baseCmd + " -p " + shellQuote(value) },
-		StdinFile: func(path string) string { return baseCmd + ` -p "$(cat ` + shellQuote(path) + `)"` },
+		Inline:     inline,
+		InlineSize: func(value string) int { return len([]byte(inline(value))) },
+		StdinFile:  func(path string) string { return baseCmd + ` -p "$(cat ` + shellQuote(path) + `)"` },
 	})
 	if err != nil {
 		_ = mcpState.restore(ctx, rt)

@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -529,6 +531,172 @@ func TestAntigravityRuntimeSecretProbeFailsClosed(t *testing.T) {
 	}
 }
 
+func TestAntigravityQuoteHeavyPromptUsesFileDelivery(t *testing.T) {
+	ctx := context.Background()
+	rt := newAntigravityTestRuntime(t)
+	rt.execResult = runtime.ExecResult{Stdout: antigravityStreamFixture(1, 1)}
+	ag := NewAntigravityAgent(Config{})
+	t.Setenv(envPromptInlineMaxBytes, "64")
+
+	quoteHeavy := strings.Repeat("'", 32)
+	res, err := ag.Run(ctx, rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: quoteHeavy}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PromptDelivery == nil || res.PromptDelivery.Mode != promptDeliveryModeFile {
+		t.Fatalf("quote-heavy prompt delivery = %+v, want file", res.PromptDelivery)
+	}
+	if !strings.Contains(rt.runCommand, "$(cat ") || strings.Contains(rt.runCommand, quoteHeavy) {
+		t.Fatalf("quote-heavy prompt did not use file delivery: %s", rt.runCommand)
+	}
+	promptPath := filepath.Join(rt.Workspace(), ".skill-up", "prompts", "prompt.txt")
+	if got := rt.lastUpload(promptPath); got != quoteHeavy {
+		t.Fatalf("prompt file content = %q, want quote-heavy prompt", got)
+	}
+
+	t.Setenv(envPromptInlineMaxBytes, "1024")
+	rt2 := newAntigravityTestRuntime(t)
+	rt2.execResult = runtime.ExecResult{Stdout: antigravityStreamFixture(1, 1)}
+	inlineRes, err := ag.Run(ctx, rt2, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inlineRes.PromptDelivery == nil || inlineRes.PromptDelivery.Mode != promptDeliveryModeInline || !strings.Contains(rt2.runCommand, "-p 'ping'") || strings.Contains(rt2.runCommand, "$(cat") {
+		t.Fatalf("small prompt delivery = %+v, command = %s", inlineRes.PromptDelivery, rt2.runCommand)
+	}
+}
+
+func TestAntigravityMCPRejectsSymlinkedConfig(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	rt := newAntigravityMCPTestRuntime(t)
+	agentsDir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside-mcp.json")
+	sentinel := `{"sentinel":"unchanged"}`
+	writeAntigravityTestFile(t, target, sentinel, 0o600)
+	mcpPath := targetPathJoin(rt.Shell().GOOS, agentsDir, "mcp_config.json")
+	symlinkAntigravityTestPath(t, target, mcpPath)
+	if _, err := writeAntigravityMCPConfig(ctx, rt, nil); err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), mcpPath) {
+		t.Fatalf("symlinked MCP config error = %v", err)
+	}
+	assertAntigravitySymlinkIntact(t, mcpPath, target, sentinel)
+}
+
+func TestAntigravityMCPRejectsSymlinkedDirectory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	rt := newAntigravityMCPTestRuntime(t)
+	agentsDir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents")
+	targetDir := t.TempDir()
+	symlinkAntigravityTestPath(t, targetDir, agentsDir)
+	if _, err := writeAntigravityMCPConfig(ctx, rt, nil); err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), agentsDir) {
+		t.Fatalf("symlinked .agents error = %v", err)
+	}
+	assertAntigravitySymlinkPresent(t, agentsDir)
+	if _, err := os.Stat(filepath.Join(targetDir, "mcp_config.json")); !os.IsNotExist(err) {
+		t.Fatalf("MCP config was written through the .agents symlink: err=%v", err)
+	}
+}
+
+func TestAntigravityMCPRestoreRejectsSymlinkedPath(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		existing string
+	}{
+		{name: "existing file", existing: `{"mcpServers":{"original":{"command":"original"}}}`},
+		{name: "created file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runAntigravityMCPRestoreSymlinkCase(t, tc.existing)
+		})
+	}
+}
+
+func runAntigravityMCPRestoreSymlinkCase(t *testing.T, existingContent string) {
+	t.Helper()
+	ctx := context.Background()
+	rt := newAntigravityMCPTestRuntime(t)
+	agentsDir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents")
+	mcpPath := targetPathJoin(rt.Shell().GOOS, agentsDir, "mcp_config.json")
+	wantHadFile := existingContent != ""
+	if wantHadFile {
+		if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeAntigravityTestFile(t, mcpPath, existingContent, 0o600)
+	}
+	state, err := writeAntigravityMCPConfig(ctx, rt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.hadFile != wantHadFile {
+		t.Fatalf("state.hadFile = %v, want %v", state.hadFile, wantHadFile)
+	}
+	if err := os.Remove(mcpPath); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside-mcp.json")
+	sentinel := `{"sentinel":"unchanged"}`
+	writeAntigravityTestFile(t, target, sentinel, 0o600)
+	symlinkAntigravityTestPath(t, target, mcpPath)
+	if err := state.restore(ctx, rt); err == nil || !strings.Contains(err.Error(), "symlink") || !strings.Contains(err.Error(), mcpPath) {
+		t.Fatalf("restore symlink error = %v", err)
+	}
+	assertAntigravitySymlinkIntact(t, mcpPath, target, sentinel)
+}
+
+func TestAntigravityMCPRestoreRejectsSymlinkRace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		uploadErr error
+	}{
+		{name: "upload failure cleanup", uploadErr: errors.New("simulated restore upload failure")},
+		{name: "chmod guard"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runAntigravityMCPRestoreSymlinkRaceCase(t, tc.uploadErr)
+		})
+	}
+}
+
+func runAntigravityMCPRestoreSymlinkRaceCase(t *testing.T, uploadErr error) {
+	t.Helper()
+	ctx := context.Background()
+	rt := newAntigravityMCPTestRuntime(t)
+	agentsDir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents")
+	mcpPath := targetPathJoin(rt.Shell().GOOS, agentsDir, "mcp_config.json")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeAntigravityTestFile(t, mcpPath, `{"mcpServers":{"original":{"command":"original"}}}`, 0o600)
+	state, err := writeAntigravityMCPConfig(ctx, rt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside-mcp.json")
+	sentinel := `{"sentinel":"unchanged"}`
+	writeAntigravityTestFile(t, target, sentinel, 0o400)
+	race := &antigravitySymlinkRaceRuntime{
+		Runtime: rt, targetPath: mcpPath, linkTarget: target,
+		swap: true, uploadErr: uploadErr,
+	}
+	if err := state.restore(ctx, race); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("restore symlink race error = %v", err)
+	}
+	assertAntigravitySymlinkIntact(t, mcpPath, target, sentinel)
+	targetInfo, err := os.Stat(target)
+	if err != nil || targetInfo.Mode().Perm() != 0o400 {
+		t.Fatalf("restore changed symlink target permissions: info=%v err=%v", targetInfo, err)
+	}
+}
+
 func TestAntigravityMCPRestoreFailureRemovesSecretsAndWarns(t *testing.T) {
 	ctx := context.Background()
 	mcpKey := "mcp-restore-secret-408"
@@ -669,4 +837,89 @@ func (r *antigravityTestRuntime) sawCommand(command string) bool {
 
 func (r *antigravityTestRuntime) lastUpload(path string) string {
 	return r.uploads[path]
+}
+
+func newAntigravityNoneRuntime(t *testing.T) Runtime {
+	t.Helper()
+	rt, err := runtime.NewRuntime(runtime.Config{Type: "none", WorkspaceDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Create(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	return rt
+}
+
+func newAntigravityMCPTestRuntime(t *testing.T) Runtime {
+	t.Helper()
+	rt := newAntigravityNoneRuntime(t)
+	ag := NewAntigravityAgent(Config{})
+	if err := ag.InstallMCP(t.Context(), rt, runtime.MCPConfig{Servers: []runtime.MCPServerConfig{{
+		Name: "demo", Transport: "stdio", Command: "node",
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ag.ReleaseRuntime(rt) })
+	return rt
+}
+
+func writeAntigravityTestFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func symlinkAntigravityTestPath(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+}
+
+func assertAntigravitySymlinkPresent(t *testing.T, link string) {
+	t.Helper()
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink was removed or replaced: link=%s info=%v err=%v", link, info, err)
+	}
+}
+
+func assertAntigravitySymlinkIntact(t *testing.T, link, target, want string) {
+	t.Helper()
+	assertAntigravitySymlinkPresent(t, link)
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != want {
+		t.Fatalf("symlink target changed: %s got=%q err=%v", target, got, err)
+	}
+}
+
+type antigravitySymlinkRaceRuntime struct {
+	Runtime
+
+	targetPath string
+	linkTarget string
+	swap       bool
+	uploadErr  error
+}
+
+func (r *antigravitySymlinkRaceRuntime) UploadFile(ctx context.Context, sourcePath, targetPath string) error {
+	if !r.swap || targetPath != r.targetPath {
+		return r.Runtime.UploadFile(ctx, sourcePath, targetPath)
+	}
+	r.swap = false
+	if r.uploadErr == nil {
+		if err := r.Runtime.UploadFile(ctx, sourcePath, targetPath); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(targetPath); err != nil {
+		return err
+	}
+	if err := os.Symlink(r.linkTarget, targetPath); err != nil {
+		return err
+	}
+	return r.uploadErr
 }
