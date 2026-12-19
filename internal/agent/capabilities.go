@@ -77,6 +77,8 @@ func CapabilitiesForEngine(engineName string) Capabilities {
 		}
 	case agentkind.Copilot, agentkind.CopilotCLIAlias:
 		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
+	case agentkind.Antigravity, agentkind.AntigravityCLIAlias, agentkind.AgyAlias:
+		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
 	case agentkind.Kiro, agentkind.KiroCLIAlias:
 		return Capabilities{Protocol: ProtocolKiro, ModelPolicy: ModelPolicyPassthrough, SupportedKwargs: []string{KwargTrustTools}}
 	case agentkind.OpenCode:

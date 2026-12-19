@@ -15,37 +15,43 @@ import (
 // Built-in engine name constants. Aliases (with both - and _) are listed
 // because the YAML config and CLI flag historically accept either.
 const (
-	ClaudeCode      = "claude_code"
-	ClaudeCodeAlias = "claude-code"
-	Codex           = "codex"
-	Copilot         = "copilot"
-	CopilotCLIAlias = "copilot-cli"
-	Kiro            = "kiro"
-	KiroCLIAlias    = "kiro-cli"
-	OpenCode        = "opencode"
-	QoderCLI        = "qodercli"
-	QoderAlias      = "qoder"
-	QoderCLIAlias   = "qoder-cli"
-	QwenCode        = "qwen_code"
-	QwenCodeAlias   = "qwen-code"
-	QwenAlias       = "qwen"
+	ClaudeCode          = "claude_code"
+	ClaudeCodeAlias     = "claude-code"
+	Codex               = "codex"
+	Copilot             = "copilot"
+	CopilotCLIAlias     = "copilot-cli"
+	Antigravity         = "antigravity"
+	AntigravityCLIAlias = "antigravity-cli"
+	AgyAlias            = "agy"
+	Kiro                = "kiro"
+	KiroCLIAlias        = "kiro-cli"
+	OpenCode            = "opencode"
+	QoderCLI            = "qodercli"
+	QoderAlias          = "qoder"
+	QoderCLIAlias       = "qoder-cli"
+	QwenCode            = "qwen_code"
+	QwenCodeAlias       = "qwen-code"
+	QwenAlias           = "qwen"
 )
 
 var builtinNames = map[string]struct{}{
-	ClaudeCode:      {},
-	ClaudeCodeAlias: {},
-	Codex:           {},
-	Copilot:         {},
-	CopilotCLIAlias: {},
-	Kiro:            {},
-	KiroCLIAlias:    {},
-	OpenCode:        {},
-	QoderCLI:        {},
-	QoderAlias:      {},
-	QoderCLIAlias:   {},
-	QwenCode:        {},
-	QwenCodeAlias:   {},
-	QwenAlias:       {},
+	ClaudeCode:          {},
+	ClaudeCodeAlias:     {},
+	Codex:               {},
+	Copilot:             {},
+	CopilotCLIAlias:     {},
+	Antigravity:         {},
+	AntigravityCLIAlias: {},
+	AgyAlias:            {},
+	Kiro:                {},
+	KiroCLIAlias:        {},
+	OpenCode:            {},
+	QoderCLI:            {},
+	QoderAlias:          {},
+	QoderCLIAlias:       {},
+	QwenCode:            {},
+	QwenCodeAlias:       {},
+	QwenAlias:           {},
 }
 
 const semverIdentifier = `(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`
@@ -72,17 +78,25 @@ func IsCopilot(name string) bool {
 	return name == Copilot || name == CopilotCLIAlias
 }
 
+// IsAntigravity identifies every name reserved by the Antigravity CLI adapter.
+func IsAntigravity(name string) bool {
+	return name == Antigravity || name == AntigravityCLIAlias || name == AgyAlias
+}
+
 // KiroCustomConflict explains how to retain a wrapper that predates Kiro support.
 const KiroCustomConflict = "kiro and kiro-cli are built-in engine names: rename engine.name to keep your custom wrapper or remove engine.custom to use Kiro CLI"
 
 // CopilotCustomConflict explains how to retain a wrapper that predates Copilot support.
 const CopilotCustomConflict = "copilot and copilot-cli are built-in engine names: rename engine.name to keep your custom wrapper or remove engine.custom to use GitHub Copilot CLI"
 
+// AntigravityCustomConflict explains how to retain a wrapper that predates Antigravity support.
+const AntigravityCustomConflict = "antigravity, antigravity-cli and agy are built-in engine names: rename engine.name to keep your custom wrapper or remove engine.custom to use Antigravity CLI"
+
 // SupportsVersion reports whether the built-in adapter can select and enforce
 // an engine version.
 func SupportsVersion(name string) bool {
 	switch name {
-	case ClaudeCode, ClaudeCodeAlias, Codex, Copilot, CopilotCLIAlias, OpenCode, QwenCode, QwenCodeAlias, QwenAlias:
+	case ClaudeCode, ClaudeCodeAlias, Codex, Copilot, CopilotCLIAlias, Antigravity, AntigravityCLIAlias, AgyAlias, OpenCode, QwenCode, QwenCodeAlias, QwenAlias:
 		return true
 	default:
 		return false

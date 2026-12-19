@@ -40,6 +40,8 @@ func DetectAgent(engineName string, cfg Config) (Agent, error) {
 		return NewCodexAgent(cfg), nil
 	case agentkind.Copilot, agentkind.CopilotCLIAlias:
 		return detectCopilotAgent(cfg)
+	case agentkind.Antigravity, agentkind.AntigravityCLIAlias, agentkind.AgyAlias:
+		return detectAntigravityAgent(cfg)
 	case agentkind.Kiro, agentkind.KiroCLIAlias:
 		return detectKiroAgent(cfg)
 	case agentkind.OpenCode:
