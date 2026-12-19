@@ -471,18 +471,116 @@ func TestAntigravitySecretMaskingAndMCPCredentialGuard(t *testing.T) {
 	}
 }
 
+func TestAntigravityRuntimeBaselineCredentialMaskingAndMCPGuard(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	baselineKey := "baseline-gateway-key-408"
+	rt := newAntigravityTestRuntime(t)
+	rt.secretProbeRes = runtime.ExecResult{Stdout: baselineKey + "\x00"}
+	rt.execResult = runtime.ExecResult{
+		Stdout: strings.ReplaceAll(antigravityStreamFixture(1, 1), antigravityFinalText, "reply with "+baselineKey),
+		Stderr: "warning: leaked " + baselineKey,
+	}
+	ag := NewAntigravityAgent(Config{ModelName: antigravityMockModel})
+	res, err := ag.Run(ctx, rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.FinalMessage, baselineKey) || !strings.Contains(res.FinalMessage, "***REDACTED***") {
+		t.Fatalf("baseline credential not masked in final message: %q", res.FinalMessage)
+	}
+	if strings.Contains(res.Stderr, baselineKey) || !strings.Contains(res.Stderr, "***REDACTED***") {
+		t.Fatalf("baseline credential not masked in stderr: %q", res.Stderr)
+	}
+	stdoutArtifact := rt.execResult.Stdout
+	if len(res.Artifacts.GeneratedFiles) == 1 {
+		stdoutArtifact = rt.lastUpload(res.Artifacts.GeneratedFiles[0])
+	}
+	if strings.Contains(stdoutArtifact, baselineKey) || !strings.Contains(stdoutArtifact, "***REDACTED***") {
+		t.Fatalf("baseline credential not masked in stdout artifact: %q", stdoutArtifact)
+	}
+
+	rt2 := newAntigravityTestRuntime(t)
+	rt2.secretProbeRes = runtime.ExecResult{Stdout: baselineKey + "\x00"}
+	rt2.execResult = runtime.ExecResult{Stdout: antigravityStreamFixture(1, 1)}
+	if err := ag.InstallMCP(ctx, rt2, runtime.MCPConfig{Servers: []runtime.MCPServerConfig{{
+		Name: "leaky", Transport: "stdio", Command: "node", Env: map[string]string{"TOKEN": baselineKey},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ag.ReleaseRuntime(rt2) })
+	if _, err := ag.Run(ctx, rt2, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}}); err == nil || !strings.Contains(err.Error(), "would copy the resolved model credential") {
+		t.Fatalf("MCP credential guard error = %v", err)
+	}
+}
+
+func TestAntigravityRuntimeSecretProbeFailsClosed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	rt := newAntigravityTestRuntime(t)
+	rt.secretProbeRes = runtime.ExecResult{ExitCode: 127, Stderr: "printf: not found"}
+	rt.execResult = runtime.ExecResult{Stdout: antigravityStreamFixture(1, 1)}
+	ag := NewAntigravityAgent(Config{})
+	if _, err := ag.Run(ctx, rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}}); err == nil || !strings.Contains(err.Error(), "cannot isolate the model credential") {
+		t.Fatalf("probe failure error = %v", err)
+	}
+	if rt.runCommand != "" {
+		t.Fatalf("run executed despite failed credential probe: %s", rt.runCommand)
+	}
+}
+
+func TestAntigravityMCPRestoreFailureRemovesSecretsAndWarns(t *testing.T) {
+	ctx := context.Background()
+	mcpKey := "mcp-restore-secret-408"
+	rt := newAntigravityTestRuntime(t)
+	rt.execResult = runtime.ExecResult{Stdout: antigravityStreamFixture(1, 1)}
+	ag := NewAntigravityAgent(Config{})
+	if err := ag.InstallMCP(ctx, rt, runtime.MCPConfig{Servers: []runtime.MCPServerConfig{{
+		Name: "demo", Transport: "stdio", Command: "node", Env: map[string]string{"TOKEN": mcpKey},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ag.ReleaseRuntime(rt) })
+	mcpPath := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents/mcp_config.json")
+	rt.files[mcpPath] = `{"mcpServers":{"user":{"command":"user"}}}`
+	rt.failUploadPath = mcpPath
+	rt.failUploadAfter = 1
+
+	var res *SessionResult
+	var runErr error
+	logs := captureStdout(t, func() {
+		res, runErr = ag.Run(ctx, rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}})
+	})
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	if !rt.sawCommand("rm -f -- " + shellQuote(mcpPath)) {
+		t.Fatalf("failed restore did not remove secret-bearing file: %#v", rt.commands)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "restore") {
+		t.Fatalf("restore warning = %#v", res.Warnings)
+	}
+	if strings.Contains(logs, mcpKey) || strings.Contains(strings.Join(res.Warnings, " "), mcpKey) {
+		t.Fatalf("secret leaked into logs or warnings: logs=%q warnings=%v", logs, res.Warnings)
+	}
+}
+
 type antigravityTestRuntime struct {
-	workspace  string
-	commands   []string
-	runCommand string
-	runEnv     map[string]string
-	installCmd string
-	installEnv map[string]string
-	uploads    map[string]string
-	files      map[string]string
-	execResult runtime.ExecResult
-	installRes runtime.ExecResult
-	versionOut string
+	workspace       string
+	commands        []string
+	runCommand      string
+	runEnv          map[string]string
+	installCmd      string
+	installEnv      map[string]string
+	uploads         map[string]string
+	files           map[string]string
+	execResult      runtime.ExecResult
+	installRes      runtime.ExecResult
+	secretProbeRes  runtime.ExecResult
+	failUploadPath  string
+	failUploadAfter int
+	uploadAttempts  int
+	versionOut      string
 }
 
 func newAntigravityTestRuntime(t *testing.T) *antigravityTestRuntime {
@@ -515,6 +613,12 @@ func (r *antigravityTestRuntime) Exists(_ context.Context, path string) (bool, e
 }
 
 func (r *antigravityTestRuntime) UploadFile(_ context.Context, sourcePath, targetPath string) error {
+	if r.failUploadPath != "" && targetPath == r.failUploadPath {
+		r.uploadAttempts++
+		if r.uploadAttempts > r.failUploadAfter {
+			return fmt.Errorf("simulated upload failure for %s", targetPath)
+		}
+	}
 	data, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return err
@@ -538,6 +642,8 @@ func (r *antigravityTestRuntime) Exec(_ context.Context, command string, opts ru
 	switch {
 	case command == antigravityExecPathProbeCmd:
 		return runtime.ExecResult{Stdout: "/fake/.local/bin:/usr/bin"}, nil
+	case command == antigravityRuntimeSecretProbeScript():
+		return r.secretProbeRes, nil
 	case command == antigravityVersionCmd:
 		return runtime.ExecResult{Stdout: r.versionOut}, nil
 	case strings.HasPrefix(command, "set -e\n"):

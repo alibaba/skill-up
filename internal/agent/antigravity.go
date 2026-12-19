@@ -533,7 +533,7 @@ func (a *AntigravityAgent) antigravityChatCommand(sessionID string) string {
 	return cmd
 }
 
-func (a *AntigravityAgent) antigravitySecretValues(env map[string]string) []string {
+func (a *AntigravityAgent) antigravitySecretValues(env map[string]string, runtimeSecrets ...string) []string {
 	candidates := []string{
 		a.Cfg.APIKey,
 		a.Cfg.EnvVars[antigravityGatewayAPIKey],
@@ -544,6 +544,7 @@ func (a *AntigravityAgent) antigravitySecretValues(env map[string]string) []stri
 	if env != nil {
 		candidates = append(candidates, env[antigravityGatewayAPIKey], env[antigravityGeminiAPIKey])
 	}
+	candidates = append(candidates, runtimeSecrets...)
 	seen := make(map[string]struct{}, len(candidates))
 	unique := candidates[:0]
 	for _, value := range candidates {
@@ -573,6 +574,32 @@ func maskAntigravitySecrets(value string, secrets ...string) string {
 	return value
 }
 
+func antigravityRuntimeSecretProbeScript() string {
+	return `printf '%s\0%s' "${` + antigravityGatewayAPIKey + `:-}" "${` + antigravityGeminiAPIKey + `:-}"`
+}
+
+// antigravityRuntimeSecretValues reads model-credential variables from the
+// target shell's baseline environment, which may contain values from
+// environment.env that Go cannot see. The script expands the values inside the
+// target shell and returns them over stdout; the probe command itself never
+// contains a credential. Any probe failure fails closed.
+func antigravityRuntimeSecretValues(ctx context.Context, rt Runtime) ([]string, error) {
+	if rt == nil {
+		return nil, nil
+	}
+	result, err := rt.Exec(ctx, antigravityRuntimeSecretProbeScript(), ExecOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("antigravity: cannot isolate the model credential: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return nil, fmt.Errorf(
+			"antigravity: cannot isolate the model credential: exit %d: %s",
+			result.ExitCode, strings.TrimSpace(result.Stderr),
+		)
+	}
+	return strings.Split(result.Stdout, "\x00"), nil
+}
+
 func checkAntigravityPromptSize(prompt string) error {
 	if len(prompt) <= antigravityMaxPromptBytes {
 		return nil
@@ -593,27 +620,49 @@ type antigravityMCPState struct {
 	dirCreated bool
 }
 
-func (s *antigravityMCPState) restore(ctx context.Context, rt Runtime) {
+func (s *antigravityMCPState) restore(ctx context.Context, rt Runtime) error {
 	if s == nil || s.path == "" {
-		return
+		return nil
 	}
 	cleanupCtx, cancel := sessionCleanupContext(ctx)
 	defer cancel()
 	if s.hadFile {
-		if err := persistRuntimeArtifact(cleanupCtx, rt, s.path, string(s.backup)); err != nil {
-			logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to restore %s: %v", s.path, err)
-		}
-		if result, err := rt.Exec(cleanupCtx, "chmod 600 "+shellQuote(s.path), ExecOptions{}); err != nil || result.ExitCode != 0 {
-			logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to restrict restored %s permissions: err=%v exit=%d", s.path, err, result.ExitCode)
-		}
-		return
+		return s.restoreExisting(cleanupCtx, rt)
 	}
 	if result, err := rt.Exec(cleanupCtx, "rm -f -- "+shellQuote(s.path), ExecOptions{}); err != nil || result.ExitCode != 0 {
 		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to remove %s: err=%v exit=%d", s.path, err, result.ExitCode)
+		if err != nil {
+			return fmt.Errorf("remove antigravity MCP config %s: %w", s.path, err)
+		}
+		return fmt.Errorf("remove antigravity MCP config %s: exit %d", s.path, result.ExitCode)
 	}
 	if s.dirCreated {
 		_, _ = rt.Exec(cleanupCtx, "rmdir -- "+shellQuote(s.dir)+" 2>/dev/null || true", ExecOptions{})
 	}
+	return nil
+}
+
+func (s *antigravityMCPState) restoreExisting(cleanupCtx context.Context, rt Runtime) error {
+	if err := persistRuntimeArtifact(cleanupCtx, rt, s.path, string(s.backup)); err != nil {
+		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to restore %s: %v", s.path, err)
+		// The backup may hold a user's MCP credentials too, but our resolved
+		// MCP secret file must never remain on disk when restore fails.
+		removeResult, removeErr := rt.Exec(cleanupCtx, "rm -f -- "+shellQuote(s.path), ExecOptions{})
+		restoreErr := fmt.Errorf("restore antigravity MCP config %s: %w", s.path, err)
+		if removeErr != nil || removeResult.ExitCode != 0 {
+			logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to remove un-restored %s: err=%v exit=%d", s.path, removeErr, removeResult.ExitCode)
+			if removeErr != nil {
+				return fmt.Errorf("%w; failed to remove the file: %w", restoreErr, removeErr)
+			}
+			return fmt.Errorf("%w; failed to remove the file: exit %d", restoreErr, removeResult.ExitCode)
+		}
+		return restoreErr
+	}
+	// Keeping a restored existing file owner-only (0600) is intentional.
+	if result, err := rt.Exec(cleanupCtx, "chmod 600 "+shellQuote(s.path), ExecOptions{}); err != nil || result.ExitCode != 0 {
+		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to restrict restored %s permissions: err=%v exit=%d", s.path, err, result.ExitCode)
+	}
+	return nil
 }
 
 // writeAntigravityMCPConfig writes the per-runtime MCP config to the workspace
@@ -654,16 +703,16 @@ func writeAntigravityMCPConfig(ctx context.Context, rt Runtime, secrets []string
 	}
 	state.dirCreated = strings.TrimSpace(prep.Stdout) == "created"
 	if err := persistRuntimeArtifact(ctx, rt, mcpPath, string(mcpConfig)); err != nil {
-		state.restore(ctx, rt)
+		_ = state.restore(ctx, rt)
 		return nil, err
 	}
 	chmodResult, err := rt.Exec(ctx, "chmod 600 "+shellQuote(mcpPath), ExecOptions{})
 	if err != nil {
-		state.restore(ctx, rt)
+		_ = state.restore(ctx, rt)
 		return nil, fmt.Errorf("secure antigravity MCP config: %w", err)
 	}
 	if chmodResult.ExitCode != 0 {
-		state.restore(ctx, rt)
+		_ = state.restore(ctx, rt)
 		return nil, fmt.Errorf("secure antigravity MCP config: exit %d: %s", chmodResult.ExitCode, strings.TrimSpace(chmodResult.Stderr))
 	}
 	return state, nil
@@ -686,7 +735,7 @@ func (a *AntigravityAgent) prepareAntigravityInvocation(ctx context.Context, rt 
 		StdinFile: func(path string) string { return baseCmd + ` -p "$(cat ` + shellQuote(path) + `)"` },
 	})
 	if err != nil {
-		mcpState.restore(ctx, rt)
+		_ = mcpState.restore(ctx, rt)
 		return nil, err
 	}
 	return &antigravityInvocation{command: cmd, delivery: delivery, mcp: mcpState}, nil
@@ -729,7 +778,13 @@ func (a *AntigravityAgent) execute(ctx context.Context, rt Runtime, opts ExecOpt
 	start := time.Now()
 	opts = a.mergeExecOptionsEnv(ctx, opts, a.antigravityRunEnvVars(), a.buildAgentObservabilityAttrs(nil))
 	ctx = observability.ContextWithConfiguredAgentSpanAttributes(ctx, opts.Env)
-	secrets := a.antigravitySecretValues(opts.Env)
+	runtimeSecrets, err := antigravityRuntimeSecretValues(ctx, rt)
+	if err != nil {
+		return &SessionResult{
+			Engine: a.Name(), ExitCode: 1, DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
+		}, err
+	}
+	secrets := a.antigravitySecretValues(opts.Env, runtimeSecrets...)
 
 	invocation, err := a.prepareAntigravityInvocation(ctx, rt, opts, prompt, sessionID, secrets)
 	if err != nil {
@@ -737,7 +792,6 @@ func (a *AntigravityAgent) execute(ctx context.Context, rt Runtime, opts ExecOpt
 			Engine: a.Name(), ExitCode: 1, DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
 		}, err
 	}
-	defer invocation.mcp.restore(ctx, rt)
 
 	out, execErr := rt.Exec(ctx, invocation.command, opts)
 	safeStdout := maskAntigravitySecrets(out.Stdout, secrets...)
@@ -750,6 +804,11 @@ func (a *AntigravityAgent) execute(ctx context.Context, rt Runtime, opts ExecOpt
 		Artifacts:  &SessionArtifacts{},
 	}
 	res.recordPromptDelivery(invocation.delivery)
+	defer func() {
+		if restoreErr := invocation.mcp.restore(ctx, rt); restoreErr != nil {
+			res.Warnings = appendUniqueWarning(res.Warnings, "Antigravity MCP config restore failed: "+restoreErr.Error())
+		}
+	}()
 
 	cleanupCtx, cleanupCancel := sessionCleanupContext(ctx)
 	defer cleanupCancel()

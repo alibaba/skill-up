@@ -50,6 +50,15 @@ Both are parsed by **`parseSessionFile`** in `internal/agent/claude_code.go` (`c
 - **Tool policy**: runs pass `--allow-all-tools`, consistent with the other headless adapters. This is not a sandbox boundary: Copilot executes shell commands it classifies as read-only without approval even without allow rules. Run untrusted skills inside Docker or OpenSandbox.
 - **Artifacts**: `stdout.jsonl` in the output directory when configured, plus `usage.json` when `--usage-output-file` was produced.
 
+#### Antigravity CLI
+
+- **Engine and install**: `antigravity` (aliases `antigravity-cli` and `agy`), backed by the `agy` binary. The pinned version is `1.6.0` (build `1.6.0-6289397793030144`): installs download the versioned GCS tarball, verify its SHA512, and never run `install.sh`; every install and run sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Darwin/Linux only (`linux_amd64`, `linux_arm64`, `linux_amd64_musl`, `linux_arm64_musl`, `darwin_amd64`, `darwin_arm64`); Windows is unsupported and other `engine.version` values have no pinned artifact.
+- **Credentials**: uses `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_API_KEY`, `AGY_LLM_GATEWAY_MODELS`, and `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai` for OpenAI-compatible endpoints (or `GOOGLE_GEMINI_BASE_URL` and `GEMINI_API_KEY` with `--settings '{"modelProvider":"gemini"}'` for Gemini). Without credentials it delegates to the runtime's Antigravity login. Runtime baseline credentials from `environment.env` are read inside the target shell and fail closed on probe errors; captured stdout/stderr are masked.
+- **Output and parsing**: `--output-format stream-json` emits JSONL, and usage totals are cumulative and converted to per-turn deltas. Tool calls come from `step_update` events, and denied actions emit a warning.
+- **Skills, MCP, and resume**: project skills install under `.agents/skills/<name>/SKILL.md`. MCP servers are per-runtime in `<workspace>/.agents/mcp_config.json` (`0600`, directory `0700`), backed up before writing and restored or deleted after the run; restore failures delete the secret-bearing file and add a warning. MCP config containing a resolved model credential is rejected. Multi-turn conversation uses `--conversation <conversation-id>`.
+- **Tool policy**: every headless run passes `--dangerously-skip-permissions`, which approves every tool and is not a sandbox boundary. Run untrusted skills inside Docker or OpenSandbox.
+- **Limitations**: `environment.agent_home: temporary` is not supported, and the GitHub Action's `ENGINE_PROTOCOL` map does not include Antigravity.
+
 ## Architecture
 
 ```
@@ -60,6 +69,7 @@ internal/agent/
 ├── claude_code.go     # ClaudeCodeAgent implementation
 ├── qodercli.go        # QoderCLIAgent implementation
 ├── copilot.go         # GitHub Copilot CLI adapter and JSONL parser
+├── antigravity.go     # Antigravity CLI adapter and stream parser
 ├── kiro.go            # Kiro CLI adapter and stream parser
 ├── codex.go           # CodexAgent implementation (OpenAI Codex CLI)
 ├── qwen_code.go       # QwenCodeAgent implementation (Qwen Code CLI, OpenAI-compatible)
@@ -153,6 +163,7 @@ rejected Codex provider cannot leak its key or endpoint into local fallback.
 | Claude Code | `anthropic` | pass through | yes | none |
 | Codex | `openai` | requires a usable Codex provider configuration | yes | `bypass_sandbox`, `wire_api` (`chat` default; `responses` for newer CLIs and Responses-capable endpoints), JSONL size limits |
 | Copilot | `openai` | pass through (`COPILOT_MODEL` for BYOK, `--model` for login) | yes | none |
+| Antigravity | `openai` | pass through (`--model`; CLI validates slugs) | yes | none |
 | QoderCLI | `qoder` | trimmed model name/ID passthrough, including historical tiers; availability validated by Qoder | no | `edition` |
 | Qwen Code | `openai` | pass through | yes | none |
 | Custom Engine | `custom` | pass through | no; use `engine.custom.http.url` | none; use `engine.custom.kwargs` |
