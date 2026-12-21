@@ -664,8 +664,7 @@ func checkAntigravityMCPPathSymlinks(ctx context.Context, rt Runtime, dir, path 
 
 func checkAntigravityMCPConfigSecrets(mcpConfig antigravityMCPFile, secrets []string) error {
 	for name, server := range mcpConfig.MCPServers {
-		values := make([]string, 0, 3+len(server.Args)+2*len(server.Env)+2*len(server.Headers))
-		values = append(values, name, server.Command, server.ServerURL)
+		values := []string{name, server.Command, server.ServerURL}
 		values = append(values, server.Args...)
 		for key, value := range server.Env {
 			values = append(values, key, value)
