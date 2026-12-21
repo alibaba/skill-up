@@ -395,17 +395,25 @@ type antigravityMCPServer struct {
 	Headers   map[string]string `json:"headers,omitempty"`
 }
 
-func antigravityMCPConfigJSON(servers []runtime.MCPServerConfig) ([]byte, error) {
+func resolveAntigravityMCPFile(servers []runtime.MCPServerConfig) (antigravityMCPFile, error) {
 	file := antigravityMCPFile{MCPServers: make(map[string]antigravityMCPServer, len(servers))}
 	for _, server := range servers {
 		if server.Name == "" {
-			return nil, errors.New("antigravity MCP server name is required")
+			return antigravityMCPFile{}, errors.New("antigravity MCP server name is required")
 		}
 		entry, err := antigravityMCPServerEntry(server)
 		if err != nil {
-			return nil, err
+			return antigravityMCPFile{}, err
 		}
 		file.MCPServers[server.Name] = entry
+	}
+	return file, nil
+}
+
+func antigravityMCPConfigJSON(servers []runtime.MCPServerConfig) ([]byte, error) {
+	file, err := resolveAntigravityMCPFile(servers)
+	if err != nil {
+		return nil, err
 	}
 	data, err := json.Marshal(file)
 	if err != nil {
@@ -464,6 +472,9 @@ func (*AntigravityAgent) RequiresSessionIDForNextTurn() bool { return true }
 func (*AntigravityAgent) ReturnsIncrementalSessionResults() bool { return true }
 
 func (a *AntigravityAgent) usesGeminiAPI() bool {
+	if a.Cfg.Protocol == string(ProtocolGemini) {
+		return true
+	}
 	for _, provider := range []string{a.Cfg.ModelProvider, a.Cfg.RequestedProvider} {
 		if strings.EqualFold(strings.TrimSpace(provider), "gemini") {
 			return true
@@ -619,6 +630,7 @@ type antigravityMCPState struct {
 	backup     []byte
 	hadFile    bool
 	dirCreated bool
+	installed  bool
 }
 
 const (
@@ -650,11 +662,113 @@ func checkAntigravityMCPPathSymlinks(ctx context.Context, rt Runtime, dir, path 
 	}
 }
 
-func checkAntigravityMCPConfigSecrets(mcpConfig []byte, secrets []string) error {
-	for _, secret := range secrets {
-		if secret != "" && strings.Contains(string(mcpConfig), secret) {
-			return errors.New("antigravity MCP config would copy the resolved model credential; configure a separate credential for MCP servers")
+func checkAntigravityMCPConfigSecrets(mcpConfig antigravityMCPFile, secrets []string) error {
+	for name, server := range mcpConfig.MCPServers {
+		values := make([]string, 0, 3+len(server.Args)+2*len(server.Env)+2*len(server.Headers))
+		values = append(values, name, server.Command, server.ServerURL)
+		values = append(values, server.Args...)
+		for key, value := range server.Env {
+			values = append(values, key, value)
 		}
+		for key, value := range server.Headers {
+			values = append(values, key, value)
+		}
+		for _, value := range values {
+			for _, secret := range secrets {
+				if secret != "" && strings.Contains(value, secret) {
+					return errors.New("antigravity MCP config would copy the resolved model credential; configure a separate credential for MCP servers")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func createAntigravityMCPStage(ctx context.Context, rt Runtime, filePath string) (string, error) {
+	stageResult, err := rt.Exec(
+		ctx,
+		"umask 077 && mktemp "+shellQuote(filePath+".tmp.XXXXXX"),
+		ExecOptions{},
+	)
+	if err != nil {
+		return "", fmt.Errorf("create temporary antigravity MCP config: %w", err)
+	}
+	if stageResult.ExitCode != 0 {
+		return "", fmt.Errorf("create temporary antigravity MCP config: exit %d: %s", stageResult.ExitCode, strings.TrimSpace(stageResult.Stderr))
+	}
+	stagePath := strings.TrimSpace(stageResult.Stdout)
+	if stagePath == "" {
+		return "", errors.New("create temporary antigravity MCP config: no path returned")
+	}
+	return stagePath, nil
+}
+
+func removeAntigravityMCPStage(ctx context.Context, rt Runtime, dir, stagePath string, cause error) error {
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, stagePath); err != nil {
+		return fmt.Errorf("%w; refusing to remove temporary MCP config %s: %w", cause, stagePath, err)
+	}
+	removeResult, removeErr := rt.Exec(ctx, "rm -f -- "+shellQuote(stagePath), ExecOptions{})
+	if removeErr != nil {
+		return fmt.Errorf("%w; remove temporary antigravity MCP config: %w", cause, removeErr)
+	}
+	if removeResult.ExitCode != 0 {
+		return fmt.Errorf("%w; remove temporary antigravity MCP config: exit %d", cause, removeResult.ExitCode)
+	}
+	return cause
+}
+
+func secureAntigravityMCPStage(ctx context.Context, rt Runtime, stagePath string) error {
+	chmodResult, err := rt.Exec(ctx, "chmod 600 "+shellQuote(stagePath), ExecOptions{})
+	if err != nil {
+		return fmt.Errorf("secure temporary antigravity MCP config: %w", err)
+	}
+	if chmodResult.ExitCode != 0 {
+		return fmt.Errorf("secure temporary antigravity MCP config: exit %d: %s", chmodResult.ExitCode, strings.TrimSpace(chmodResult.Stderr))
+	}
+	return nil
+}
+
+// replaceAntigravityMCPConfig stages content beside the verified destination
+// and renames it into place, leaving the destination untouched on failure.
+func replaceAntigravityMCPConfig(ctx context.Context, rt Runtime, dir, filePath, content string) error {
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, filePath); err != nil {
+		return err
+	}
+	stagePath, err := createAntigravityMCPStage(ctx, rt, filePath)
+	if err != nil {
+		return err
+	}
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, stagePath); err != nil {
+		return removeAntigravityMCPStage(ctx, rt, dir, stagePath, err)
+	}
+	if err := persistRuntimeArtifact(ctx, rt, stagePath, content); err != nil {
+		cause := fmt.Errorf("stage antigravity MCP config: %w", err)
+		if symlinkErr := checkAntigravityMCPPathSymlinks(ctx, rt, dir, filePath); symlinkErr != nil {
+			cause = symlinkErr
+		}
+		return removeAntigravityMCPStage(ctx, rt, dir, stagePath, cause)
+	}
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, stagePath); err != nil {
+		return removeAntigravityMCPStage(ctx, rt, dir, stagePath, err)
+	}
+	if err := secureAntigravityMCPStage(ctx, rt, stagePath); err != nil {
+		return removeAntigravityMCPStage(ctx, rt, dir, stagePath, err)
+	}
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, stagePath); err != nil {
+		return removeAntigravityMCPStage(ctx, rt, dir, stagePath, err)
+	}
+	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, filePath); err != nil {
+		return removeAntigravityMCPStage(ctx, rt, dir, stagePath, err)
+	}
+	moveResult, err := rt.Exec(ctx, "mv -f -- "+shellQuote(stagePath)+" "+shellQuote(filePath), ExecOptions{})
+	if err != nil {
+		return removeAntigravityMCPStage(ctx, rt, dir, stagePath, fmt.Errorf("replace antigravity MCP config: %w", err))
+	}
+	if moveResult.ExitCode != 0 {
+		return removeAntigravityMCPStage(
+			ctx, rt, dir, stagePath,
+			fmt.Errorf("replace antigravity MCP config: exit %d: %s", moveResult.ExitCode, strings.TrimSpace(moveResult.Stderr)),
+		)
 	}
 	return nil
 }
@@ -665,6 +779,13 @@ func (s *antigravityMCPState) restore(ctx context.Context, rt Runtime) error {
 	}
 	cleanupCtx, cancel := sessionCleanupContext(ctx)
 	defer cancel()
+	if !s.installed {
+		// A failed initial replacement left the destination untouched.
+		if s.dirCreated {
+			_, _ = rt.Exec(cleanupCtx, "rmdir -- "+shellQuote(s.dir)+" 2>/dev/null || true", ExecOptions{})
+		}
+		return nil
+	}
 	if s.hadFile {
 		return s.restoreExisting(cleanupCtx, rt)
 	}
@@ -690,17 +811,9 @@ func (s *antigravityMCPState) restoreExisting(cleanupCtx context.Context, rt Run
 		logging.WarnContextf(cleanupCtx, "AntigravityAgent: refusing to restore %s: %v", s.path, err)
 		return err
 	}
-	if err := persistRuntimeArtifact(cleanupCtx, rt, s.path, string(s.backup)); err != nil {
+	if err := replaceAntigravityMCPConfig(cleanupCtx, rt, s.dir, s.path, string(s.backup)); err != nil {
 		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to restore %s: %v", s.path, err)
 		return s.removeAfterRestoreFailure(cleanupCtx, rt, err)
-	}
-	if err := checkAntigravityMCPPathSymlinks(cleanupCtx, rt, s.dir, s.path); err != nil {
-		logging.WarnContextf(cleanupCtx, "AntigravityAgent: refusing to chmod restored %s: %v", s.path, err)
-		return err
-	}
-	// Keeping a restored existing file owner-only (0600) is intentional.
-	if result, err := rt.Exec(cleanupCtx, "chmod 600 "+shellQuote(s.path), ExecOptions{}); err != nil || result.ExitCode != 0 {
-		logging.WarnContextf(cleanupCtx, "AntigravityAgent: failed to restrict restored %s permissions: err=%v exit=%d", s.path, err, result.ExitCode)
 	}
 	return nil
 }
@@ -731,12 +844,16 @@ func writeAntigravityMCPConfig(ctx context.Context, rt Runtime, secrets []string
 	if len(servers) == 0 {
 		return &antigravityMCPState{}, nil
 	}
-	mcpConfig, err := antigravityMCPConfigJSON(servers)
+	mcpFile, err := resolveAntigravityMCPFile(servers)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkAntigravityMCPConfigSecrets(mcpConfig, secrets); err != nil {
+	if err := checkAntigravityMCPConfigSecrets(mcpFile, secrets); err != nil {
 		return nil, err
+	}
+	mcpConfig, err := json.Marshal(mcpFile)
+	if err != nil {
+		return nil, fmt.Errorf("encode antigravity MCP config: %w", err)
 	}
 	dir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents")
 	mcpPath := targetPathJoin(rt.Shell().GOOS, dir, "mcp_config.json")
@@ -763,23 +880,11 @@ func writeAntigravityMCPConfig(ctx context.Context, rt Runtime, secrets []string
 	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, mcpPath); err != nil {
 		return nil, err
 	}
-	if err := persistRuntimeArtifact(ctx, rt, mcpPath, string(mcpConfig)); err != nil {
+	if err := replaceAntigravityMCPConfig(ctx, rt, dir, mcpPath, string(mcpConfig)); err != nil {
 		_ = state.restore(ctx, rt)
 		return nil, err
 	}
-	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, mcpPath); err != nil {
-		_ = state.restore(ctx, rt)
-		return nil, err
-	}
-	chmodResult, err := rt.Exec(ctx, "chmod 600 "+shellQuote(mcpPath), ExecOptions{})
-	if err != nil {
-		_ = state.restore(ctx, rt)
-		return nil, fmt.Errorf("secure antigravity MCP config: %w", err)
-	}
-	if chmodResult.ExitCode != 0 {
-		_ = state.restore(ctx, rt)
-		return nil, fmt.Errorf("secure antigravity MCP config: exit %d: %s", chmodResult.ExitCode, strings.TrimSpace(chmodResult.Stderr))
-	}
+	state.installed = true
 	return state, nil
 }
 

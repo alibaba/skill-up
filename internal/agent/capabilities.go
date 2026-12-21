@@ -22,6 +22,8 @@ const (
 	ProtocolAnthropic = credential.ProtocolAnthropic
 	// ProtocolOpenAI is the OpenAI-compatible protocol used by Codex and Qwen Code.
 	ProtocolOpenAI = credential.ProtocolOpenAI
+	// ProtocolGemini is Antigravity's native Gemini API protocol.
+	ProtocolGemini Protocol = "gemini"
 	// ProtocolQoder is Qoder CLI's managed local protocol and authentication flow.
 	ProtocolQoder = credential.ProtocolQoder
 	// ProtocolKiro uses Kiro CLI's native connection.
@@ -115,6 +117,9 @@ func ResolveAdapterConfig(params credential.ResolvedAgentConfig, resolver *crede
 	capabilities := CapabilitiesForEngine(params.Engine)
 	if params.Engine == agentkind.OpenCode && params.Provider == agentProviderAnthropic {
 		capabilities.Protocol = ProtocolAnthropic
+	}
+	if agentkind.IsAntigravity(params.Engine) && strings.EqualFold(strings.TrimSpace(params.Provider), "gemini") {
+		capabilities.Protocol = ProtocolGemini
 	}
 	params.Protocol = string(capabilities.Protocol)
 	connection := resolveModelConnection(params, resolver, capabilities.Protocol)

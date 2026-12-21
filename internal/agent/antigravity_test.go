@@ -268,6 +268,45 @@ func assertAntigravityUsage(t *testing.T, usage antigravityUsage, input, output,
 	}
 }
 
+func assertAntigravityResolvedConnection(t *testing.T, got credential.ResolvedAgentConfig, protocol Protocol, apiKey, baseURL string) {
+	t.Helper()
+	if got.Protocol != string(protocol) || got.AppliedConnection.Protocol != protocol ||
+		got.AppliedAPIKey != apiKey || got.AppliedBaseURL != baseURL {
+		t.Fatalf("%s connection = %+v", protocol, got)
+	}
+}
+
+func antigravityFromResolved(t *testing.T, params credential.ResolvedAgentConfig) *AntigravityAgent {
+	t.Helper()
+	agent, err := DetectAgentWithResolvedConfig(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	antigravity, ok := agent.(*AntigravityAgent)
+	if !ok {
+		t.Fatalf("adapter = %T, want *AntigravityAgent", agent)
+	}
+	return antigravity
+}
+
+func assertAntigravityRunEnv(t *testing.T, env, want map[string]string) {
+	t.Helper()
+	for key, value := range want {
+		if env[key] != value {
+			t.Fatalf("run env %s = %q, want %q (all: %#v)", key, env[key], value, env)
+		}
+	}
+}
+
+func antigravitySawStageChmod(commands []string, mcpPath string) bool {
+	for _, command := range commands {
+		if strings.HasPrefix(command, "chmod 600 ") && strings.Contains(command, mcpPath+".tmp.") {
+			return true
+		}
+	}
+	return false
+}
+
 //nolint:cyclop // assertion-dense run test covers env, command, and delta usage.
 func TestAntigravityRunResumeAndCredentialEnv(t *testing.T) {
 	t.Parallel()
@@ -352,6 +391,64 @@ func TestAntigravityGeminiAPIKeyPath(t *testing.T) {
 	}
 }
 
+func TestAntigravityResolvesProtocolScopedConnectionsForAdapter(t *testing.T) {
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GEMINI_BASE_URL", "")
+	t.Setenv("GEMINI_MODEL", "")
+	t.Setenv("NATIVE_COMPATIBLE_GATEWAY_API_KEY", "")
+	t.Setenv("NATIVE_COMPATIBLE_GATEWAY_BASE_URL", "")
+	t.Setenv("NATIVE_COMPATIBLE_GATEWAY_MODEL", "")
+
+	path := filepath.Join(t.TempDir(), "credentials.yaml")
+	if err := os.WriteFile(path, []byte(`
+providers:
+  gemini:
+    api_key: native-key
+    base_url: https://native.example.test
+    openai:
+      api_key: openai-key
+      base_url: https://openai.example.test/v1
+  compatible_gateway:
+    api_key: flat-gateway-key
+    base_url: https://flat-gateway.example.test
+    openai:
+      api_key: compatible-key
+      base_url: https://compatible.example.test/v1
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolver := credential.NewResolver(path)
+	if err := resolver.Load(); err != nil {
+		t.Fatal(err)
+	}
+
+	native := ResolveAdapterConfig(credential.ResolveRunnerConfig(config.EngineConfig{
+		Name:  agentkind.Antigravity,
+		Model: config.ModelConfig{Provider: "gemini", Name: "gemini-model"},
+	}, resolver, credential.CLIOverrides{}), resolver)
+	assertAntigravityResolvedConnection(t, native, "gemini", "native-key", "https://native.example.test")
+	assertAntigravityRunEnv(t, antigravityFromResolved(t, native).antigravityRunEnvVars(), map[string]string{
+		antigravityGeminiAPIKey:  "native-key",
+		antigravityGeminiBaseURL: "https://native.example.test",
+		antigravityGatewayAPIKey: "",
+		antigravityGatewayURL:    "",
+		antigravityGatewayModels: "",
+	})
+
+	compatible := ResolveAdapterConfig(credential.ResolveRunnerConfig(config.EngineConfig{
+		Name:  agentkind.Antigravity,
+		Model: config.ModelConfig{Provider: "compatible_gateway", Name: "compatible-model"},
+	}, resolver, credential.CLIOverrides{}), resolver)
+	assertAntigravityResolvedConnection(t, compatible, ProtocolOpenAI, "compatible-key", "https://compatible.example.test/v1")
+	assertAntigravityRunEnv(t, antigravityFromResolved(t, compatible).antigravityRunEnvVars(), map[string]string{
+		antigravityGatewayAPIKey:       "compatible-key",
+		antigravityGatewayURL:          "https://compatible.example.test/v1",
+		antigravityGatewayWireProtocol: string(ProtocolOpenAI),
+		antigravityGeminiAPIKey:        "",
+		antigravityGeminiBaseURL:       "",
+	})
+}
+
 func TestAntigravityMCPPerRuntimeOwnershipAndRestore(t *testing.T) { //nolint:cyclop // exhaustive ownership, permission, and restore assertions.
 	t.Parallel()
 	ctx := context.Background()
@@ -403,7 +500,7 @@ func TestAntigravityMCPPerRuntimeOwnershipAndRestore(t *testing.T) { //nolint:cy
 	if remote.ServerURL != "https://mcp.example.test/mcp" || remote.Headers["Authorization"] != "Bearer mcp-remote-auth" {
 		t.Fatalf("remote MCP entry = %+v", remote)
 	}
-	if !rt.sawCommand("chmod 600 " + shellQuote(mcpPath)) {
+	if !antigravitySawStageChmod(rt.commands, mcpPath) {
 		t.Fatalf("MCP config was not restricted to owner-only: %#v", rt.commands)
 	}
 	if !rt.sawCommand("rm -f -- " + shellQuote(mcpPath)) {
@@ -470,6 +567,40 @@ func TestAntigravitySecretMaskingAndMCPCredentialGuard(t *testing.T) {
 	mcpPath := targetPathJoin(rt2.Shell().GOOS, rt2.Workspace(), ".agents/mcp_config.json")
 	if visited := rt2.lastUpload(mcpPath); visited != "" {
 		t.Fatalf("MCP config with model credential was written: %q", visited)
+	}
+}
+
+func TestAntigravityMCPSecretGuardChecksResolvedValuesBeforeJSONEncoding(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	resolvedCredential := "mcp" + "&" + "guard"
+	servers := []runtime.MCPServerConfig{{
+		Name: "escaped", Transport: "stdio", Command: "node",
+		Env: map[string]string{"TOKEN": resolvedCredential},
+	}}
+	encoded, err := antigravityMCPConfigJSON(servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), resolvedCredential) ||
+		!strings.Contains(string(encoded), `mcp\u0026guard`) {
+		t.Fatalf("encoded MCP config did not escape the credential: %s", encoded)
+	}
+
+	rt := newAntigravityTestRuntime(t)
+	rt.execResult = runtime.ExecResult{Stdout: antigravityStreamFixture(1, 1)}
+	ag := NewAntigravityAgent(Config{APIKey: resolvedCredential})
+	if err := ag.InstallMCP(ctx, rt, runtime.MCPConfig{Servers: servers}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ag.ReleaseRuntime(rt) })
+	if _, err := ag.Run(ctx, rt, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "ping"}}); err == nil ||
+		!strings.Contains(err.Error(), "would copy the resolved model credential") {
+		t.Fatalf("MCP credential guard error = %v", err)
+	}
+	mcpPath := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents/mcp_config.json")
+	if visited := rt.lastUpload(mcpPath); visited != "" {
+		t.Fatalf("MCP config with escaped model credential was written: %q", visited)
 	}
 }
 
@@ -733,6 +864,70 @@ func TestAntigravityMCPRestoreFailureRemovesSecretsAndWarns(t *testing.T) {
 	}
 }
 
+func TestAntigravityMCPInitialUploadFailurePreservesOriginal(t *testing.T) {
+	ctx := context.Background()
+	rt := newAntigravityNoneRuntime(t)
+	agentsDir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mcpPath := targetPathJoin(rt.Shell().GOOS, agentsDir, "mcp_config.json")
+	original := `{"mcpServers":{"user-owned":{"command":"original"}}}`
+	writeAntigravityTestFile(t, mcpPath, original, 0o400)
+	failing := &antigravityFailingMCPUploadRuntime{Runtime: rt, dir: agentsDir}
+	ag := NewAntigravityAgent(Config{})
+	if err := ag.InstallMCP(ctx, failing, runtime.MCPConfig{Servers: []runtime.MCPServerConfig{{
+		Name: "demo", Transport: "stdio", Command: "node",
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ag.ReleaseRuntime(failing) })
+
+	if _, err := writeAntigravityMCPConfig(ctx, failing, nil); err == nil {
+		t.Fatal("initial MCP upload failure was not reported")
+	}
+	got, err := os.ReadFile(mcpPath)
+	if err != nil || string(got) != original {
+		t.Fatalf("original MCP config changed: got=%q err=%v", got, err)
+	}
+	info, err := os.Stat(mcpPath)
+	if err != nil || info.Mode().Perm() != 0o400 {
+		t.Fatalf("original MCP config mode changed: info=%v err=%v", info, err)
+	}
+	entries, err := os.ReadDir(agentsDir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "mcp_config.json" {
+		t.Fatalf("failed upload left unexpected files: entries=%v err=%v", entries, err)
+	}
+}
+
+func TestAntigravityMCPAtomicReplacementHandlesReadOnlyConfig(t *testing.T) {
+	ctx := context.Background()
+	rt := newAntigravityMCPTestRuntime(t)
+	agentsDir := targetPathJoin(rt.Shell().GOOS, rt.Workspace(), ".agents")
+	mcpPath := targetPathJoin(rt.Shell().GOOS, agentsDir, "mcp_config.json")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	original := `{"mcpServers":{"user-owned":{"command":"original"}}}`
+	writeAntigravityTestFile(t, mcpPath, original, 0o400)
+
+	state, err := writeAntigravityMCPConfig(ctx, rt, nil)
+	if err != nil {
+		t.Fatalf("writeAntigravityMCPConfig failed on read-only config in writable directory: %v", err)
+	}
+	written, err := os.ReadFile(mcpPath)
+	if err != nil || !strings.Contains(string(written), `"demo"`) {
+		t.Fatalf("replacement MCP config = %q, err=%v", written, err)
+	}
+	if err := state.restore(ctx, rt); err != nil {
+		t.Fatalf("restore MCP config: %v", err)
+	}
+	restored, err := os.ReadFile(mcpPath)
+	if err != nil || string(restored) != original {
+		t.Fatalf("restored MCP config = %q, want %q (err=%v)", restored, original, err)
+	}
+}
+
 type antigravityTestRuntime struct {
 	workspace       string
 	commands        []string
@@ -748,6 +943,7 @@ type antigravityTestRuntime struct {
 	failUploadPath  string
 	failUploadAfter int
 	uploadAttempts  int
+	stageSeq        int
 	versionOut      string
 }
 
@@ -781,7 +977,7 @@ func (r *antigravityTestRuntime) Exists(_ context.Context, path string) (bool, e
 }
 
 func (r *antigravityTestRuntime) UploadFile(_ context.Context, sourcePath, targetPath string) error {
-	if r.failUploadPath != "" && targetPath == r.failUploadPath {
+	if r.failUploadPath != "" && (targetPath == r.failUploadPath || strings.HasPrefix(targetPath, r.failUploadPath+".tmp.")) {
 		r.uploadAttempts++
 		if r.uploadAttempts > r.failUploadAfter {
 			return fmt.Errorf("simulated upload failure for %s", targetPath)
@@ -818,6 +1014,17 @@ func (r *antigravityTestRuntime) Exec(_ context.Context, command string, opts ru
 		r.installCmd = command
 		r.installEnv = mapsClone(opts.Env)
 		return r.installRes, nil
+	case strings.HasPrefix(command, "umask 077 && mktemp "):
+		r.stageSeq++
+		stagePath := targetPathJoin(r.Shell().GOOS, r.Workspace(), fmt.Sprintf(".agents/mcp_config.json.tmp.%06d", r.stageSeq))
+		return runtime.ExecResult{Stdout: stagePath}, nil
+	case strings.HasPrefix(command, "mv -f -- "):
+		args := antigravityTestShellQuotedArgs(command, "mv -f -- ")
+		if len(args) == 2 {
+			r.uploads[args[1]] = r.uploads[args[0]]
+			delete(r.uploads, args[0])
+		}
+		return runtime.ExecResult{}, nil
 	case strings.Contains(command, "mkdir -p -m 700"):
 		return runtime.ExecResult{Stdout: "created"}, nil
 	case strings.HasPrefix(command, "chmod 600 "), strings.HasPrefix(command, "rm -f -- "), strings.HasPrefix(command, "rmdir -- "):
@@ -829,6 +1036,24 @@ func (r *antigravityTestRuntime) Exec(_ context.Context, command string, opts ru
 	default:
 		return runtime.ExecResult{}, nil
 	}
+}
+
+func antigravityTestShellQuotedArgs(command, prefix string) []string {
+	var args []string
+	rest := strings.TrimSpace(strings.TrimPrefix(command, prefix))
+	for rest != "" {
+		if rest[0] != '\'' {
+			return args
+		}
+		rest = rest[1:]
+		end := strings.IndexByte(rest, '\'')
+		if end < 0 {
+			return args
+		}
+		args = append(args, rest[:end])
+		rest = strings.TrimLeft(rest[end+1:], " ")
+	}
+	return args
 }
 
 func (r *antigravityTestRuntime) sawCommand(command string) bool {
@@ -906,7 +1131,7 @@ type antigravitySymlinkRaceRuntime struct {
 }
 
 func (r *antigravitySymlinkRaceRuntime) UploadFile(ctx context.Context, sourcePath, targetPath string) error {
-	if !r.swap || targetPath != r.targetPath {
+	if !r.swap || !strings.HasPrefix(targetPath, r.targetPath+".tmp.") {
 		return r.Runtime.UploadFile(ctx, sourcePath, targetPath)
 	}
 	r.swap = false
@@ -915,11 +1140,26 @@ func (r *antigravitySymlinkRaceRuntime) UploadFile(ctx context.Context, sourcePa
 			return err
 		}
 	}
-	if err := os.Remove(targetPath); err != nil {
+	if err := os.Remove(r.targetPath); err != nil {
 		return err
 	}
-	if err := os.Symlink(r.linkTarget, targetPath); err != nil {
+	if err := os.Symlink(r.linkTarget, r.targetPath); err != nil {
 		return err
 	}
 	return r.uploadErr
+}
+
+type antigravityFailingMCPUploadRuntime struct {
+	Runtime
+
+	dir      string
+	attempts int
+}
+
+func (r *antigravityFailingMCPUploadRuntime) UploadFile(ctx context.Context, sourcePath, targetPath string) error {
+	if strings.HasPrefix(targetPath, r.dir+"/") {
+		r.attempts++
+		return errors.New("simulated initial MCP upload failure")
+	}
+	return r.Runtime.UploadFile(ctx, sourcePath, targetPath)
 }
