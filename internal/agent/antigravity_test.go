@@ -270,9 +270,21 @@ func assertAntigravityUsage(t *testing.T, usage antigravityUsage, input, output,
 
 func assertAntigravityResolvedConnection(t *testing.T, got credential.ResolvedAgentConfig, protocol Protocol, apiKey, baseURL string) {
 	t.Helper()
-	if got.Protocol != string(protocol) || got.AppliedConnection.Protocol != protocol ||
-		got.AppliedAPIKey != apiKey || got.AppliedBaseURL != baseURL {
-		t.Fatalf("%s connection = %+v", protocol, got)
+	var mismatched []string
+	if got.Protocol != string(protocol) {
+		mismatched = append(mismatched, "Protocol")
+	}
+	if got.AppliedConnection.Protocol != protocol {
+		mismatched = append(mismatched, "AppliedConnection.Protocol")
+	}
+	if got.AppliedAPIKey != apiKey {
+		mismatched = append(mismatched, "AppliedAPIKey")
+	}
+	if got.AppliedBaseURL != baseURL {
+		mismatched = append(mismatched, "AppliedBaseURL")
+	}
+	if len(mismatched) > 0 {
+		t.Fatalf("%s connection mismatched fields: %s", protocol, strings.Join(mismatched, ", "))
 	}
 }
 
@@ -291,10 +303,15 @@ func antigravityFromResolved(t *testing.T, params credential.ResolvedAgentConfig
 
 func assertAntigravityRunEnv(t *testing.T, env, want map[string]string) {
 	t.Helper()
+	var mismatched []string
 	for key, value := range want {
 		if env[key] != value {
-			t.Fatalf("run env %s = %q, want %q (all: %#v)", key, env[key], value, env)
+			mismatched = append(mismatched, key)
 		}
+	}
+	if len(mismatched) > 0 {
+		slices.Sort(mismatched)
+		t.Fatalf("run env mismatched keys: %s", strings.Join(mismatched, ", "))
 	}
 }
 
@@ -398,6 +415,9 @@ func TestAntigravityResolvesProtocolScopedConnectionsForAdapter(t *testing.T) {
 	t.Setenv("NATIVE_COMPATIBLE_GATEWAY_API_KEY", "")
 	t.Setenv("NATIVE_COMPATIBLE_GATEWAY_BASE_URL", "")
 	t.Setenv("NATIVE_COMPATIBLE_GATEWAY_MODEL", "")
+	t.Setenv("COMPATIBLE_GATEWAY_API_KEY", "")
+	t.Setenv("COMPATIBLE_GATEWAY_BASE_URL", "")
+	t.Setenv("COMPATIBLE_GATEWAY_MODEL", "")
 
 	path := filepath.Join(t.TempDir(), "credentials.yaml")
 	if err := os.WriteFile(path, []byte(`
@@ -928,6 +948,46 @@ func TestAntigravityMCPAtomicReplacementHandlesReadOnlyConfig(t *testing.T) {
 	}
 }
 
+func TestAntigravityMCPCancelAfterUploadRemovesStage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt := newAntigravityNoneRuntime(t)
+	canceling := &antigravityCancelAfterMCPUploadRuntime{Runtime: rt, cancel: cancel}
+	ag := NewAntigravityAgent(Config{})
+	if err := ag.InstallMCP(ctx, canceling, runtime.MCPConfig{Servers: []runtime.MCPServerConfig{{
+		Name: "demo", Transport: "stdio", Command: "node",
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ag.ReleaseRuntime(canceling) })
+
+	agentsDir := targetPathJoin(canceling.Shell().GOOS, canceling.Workspace(), ".agents")
+	mcpPath := targetPathJoin(canceling.Shell().GOOS, agentsDir, "mcp_config.json")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	original := `{"mcpServers":{"user-owned":{"command":"original"}}}`
+	writeAntigravityTestFile(t, mcpPath, original, 0o400)
+	canceling.stagePrefix = mcpPath + ".tmp."
+
+	if _, err := writeAntigravityMCPConfig(ctx, canceling, nil); err == nil {
+		t.Fatal("canceled MCP config write was not reported")
+	}
+	entries, err := os.ReadDir(agentsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "mcp_config.json.tmp.") {
+			t.Fatalf("staged MCP config left behind after cancellation: %s", entry.Name())
+		}
+	}
+	got, err := os.ReadFile(mcpPath)
+	if err != nil || string(got) != original {
+		t.Fatalf("original MCP config changed: got=%q err=%v", got, err)
+	}
+}
+
 type antigravityTestRuntime struct {
 	workspace       string
 	commands        []string
@@ -1162,4 +1222,19 @@ func (r *antigravityFailingMCPUploadRuntime) UploadFile(ctx context.Context, sou
 		return errors.New("simulated initial MCP upload failure")
 	}
 	return r.Runtime.UploadFile(ctx, sourcePath, targetPath)
+}
+
+type antigravityCancelAfterMCPUploadRuntime struct {
+	Runtime
+
+	cancel      context.CancelFunc
+	stagePrefix string
+}
+
+func (r *antigravityCancelAfterMCPUploadRuntime) UploadFile(ctx context.Context, sourcePath, targetPath string) error {
+	err := r.Runtime.UploadFile(ctx, sourcePath, targetPath)
+	if err == nil && strings.HasPrefix(targetPath, r.stagePrefix) {
+		r.cancel()
+	}
+	return err
 }

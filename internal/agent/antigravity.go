@@ -703,10 +703,12 @@ func createAntigravityMCPStage(ctx context.Context, rt Runtime, filePath string)
 }
 
 func removeAntigravityMCPStage(ctx context.Context, rt Runtime, dir, stagePath string, cause error) error {
-	if err := checkAntigravityMCPPathSymlinks(ctx, rt, dir, stagePath); err != nil {
+	cleanupCtx, cancel := sessionCleanupContext(ctx)
+	defer cancel()
+	if err := checkAntigravityMCPPathSymlinks(cleanupCtx, rt, dir, stagePath); err != nil {
 		return fmt.Errorf("%w; refusing to remove temporary MCP config %s: %w", cause, stagePath, err)
 	}
-	removeResult, removeErr := rt.Exec(ctx, "rm -f -- "+shellQuote(stagePath), ExecOptions{})
+	removeResult, removeErr := rt.Exec(cleanupCtx, "rm -f -- "+shellQuote(stagePath), ExecOptions{})
 	if removeErr != nil {
 		return fmt.Errorf("%w; remove temporary antigravity MCP config: %w", cause, removeErr)
 	}
