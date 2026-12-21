@@ -146,7 +146,7 @@ my-skill/
 Inside your Skill directory, create `evals/eval.yaml`:
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   type: none                    # Plain-text Skills don't need an isolated container

@@ -176,7 +176,7 @@ Agent 评测集不需要 `SKILL.md`，但应显式设置 `skills: []`：省略 `
 
 ```yaml
 # evals/eval.yaml
-schema_version: v1alpha1
+schema_version: v1
 environment:
   type: none
 skills: []

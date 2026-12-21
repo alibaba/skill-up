@@ -88,7 +88,7 @@ live-model run of all four cases.
 | Tool | Config File | Format |
 |------|-------------|--------|
 | skill-creator | `evals/evals.json` | JSON with `skill_name`, `evals[]` array |
-| skill-up | `evals/eval.yaml` + `cases/*.yaml` | YAML with schema v1alpha1 |
+| skill-up | `evals/eval.yaml` + `cases/*.yaml` | YAML with schema v1 |
 
 For `skill-up`, case file paths, `repo_fixture`, and `script_path` are relative to the Skill root (the directory containing `SKILL.md`). Use `evals/cases/...` and `evals/fixtures/...` as in this example.
 

@@ -5,7 +5,7 @@
 ## Full configuration example
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   type: none                      # none | opensandbox | docker
