@@ -2255,7 +2255,7 @@ func TestValidator_CollectArtifacts(t *testing.T) {
 
 	// Before this rule, the first alternative alone could match out/report.md.
 	// The grammar is strict on purpose: one ".." segment rejects the pattern.
-	t.Run("brace alternative outside the workspace", func(t *testing.T) {
+	t.Run("brace alternative containing a parent segment", func(t *testing.T) {
 		t.Parallel()
 		const p = "{out,tmp/../out}/*.md"
 		if ok, err := doublestar.Match(p, "out/report.md"); err != nil || !ok {

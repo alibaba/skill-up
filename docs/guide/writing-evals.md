@@ -249,7 +249,7 @@ skill-up run evals/eval.yaml --engine-kwarg bypass_sandbox=true
 The matched file's path **relative to the workspace root is preserved**, so `report/run-1/summary.json` lands at `outputs/workspace/report/run-1/summary.json`.
 
 - **Glob syntax** uses [doublestar](https://github.com/bmatcuk/doublestar): `*` matches within a single path segment, `**` matches across directories. Examples: `*.md`, `src/**/*.go`, `report/**`, `**/*.json`.
-- **Patterns are relative to the workspace root.** A leading `./` is ignored, so `./out/*.md` matches the same files as `out/*.md`. `skill-up validate` rejects a pattern that starts with `/` or has a `..` segment between slashes. The check reads the pattern as written, so `{out,tmp/../out}/*.md` is rejected although its first alternative alone would match: write `out/*.md`.
+- **Patterns are relative to the workspace root.** A leading `./` is ignored, so `./out/*.md` matches the same files as `out/*.md`. `skill-up validate` rejects a pattern that starts with `/` or, when split on `/`, has a segment equal to `..`. The check reads the pattern as written, so `{out,tmp/../out}/*.md` is rejected although its first alternative alone would match: write `out/*.md`.
 - **Two layers, merged as a union.** `cases.defaults.collect_artifacts` applies to every case; a case may add its own:
 
   ```yaml
