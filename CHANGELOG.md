@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Omit potentially sensitive agent error text from `agent_judge` recovery
   warnings while retaining the recovery reason and timeout details.
 
+- Keep prompt files and the other files skill-up uploads to the workspace's
+  `.skill-up/` directory inside the workspace with the `none` runtime. A link
+  left there by an earlier agent turn could redirect the next upload and
+  overwrite a host file. A linked file is now replaced, and a linked directory
+  that leads out of the workspace fails the upload.
+
 ### Added
 
 - Support `schema_version: v1` as the current evaluation configuration schema

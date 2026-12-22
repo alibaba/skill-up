@@ -822,6 +822,65 @@ func TestNoneRuntime_UploadFile_NestedPath(t *testing.T) {
 	}
 }
 
+func TestNoneRuntime_UploadFile_LinkedTargets(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, link, linkTo, target string
+		makeLink                   func(target, link string) error
+		wantErr                    bool
+		wantHost                   string
+	}{
+		{name: "state file symlink", link: ".skill-up/judge/a.json", linkTo: "a.json", target: ".skill-up/judge/a.json", makeLink: os.Symlink, wantHost: "host"},
+		{name: "state file hard link", link: ".skill-up/judge/a.json", linkTo: "a.json", target: ".skill-up/judge/a.json", makeLink: os.Link, wantHost: "host"},
+		{name: "state directory symlink", link: ".skill-up/judge", linkTo: ".", target: ".skill-up/judge/a.json", makeLink: os.Symlink, wantErr: true, wantHost: "host"},
+		{name: "symlink outside the state directory", link: ".claude", linkTo: ".", target: ".claude/a.json", makeLink: os.Symlink, wantHost: "upload"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := &NoneRuntime{cfg: Config{WorkspaceDir: t.TempDir()}}
+			if err := rt.Create(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			hostFile := filepath.Join(outside, "a.json")
+			source := filepath.Join(t.TempDir(), "source")
+			for path, content := range map[string]string{hostFile: "host", source: "upload"} {
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(rt.Workspace(), filepath.FromSlash(tc.link))
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.makeLink(filepath.Join(outside, tc.linkTo), link); err != nil {
+				t.Skipf("links unavailable: %v", err)
+			}
+
+			// Callers pass both spellings of a workspace path.
+			uploaded := filepath.Join(rt.Workspace(), filepath.FromSlash(tc.target))
+			for _, target := range []string{filepath.FromSlash(tc.target), uploaded} {
+				err := rt.UploadFile(t.Context(), source, target)
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("UploadFile(%s) error = %v, want error %t", target, err, tc.wantErr)
+				}
+				assertFileContent(t, hostFile, tc.wantHost)
+				if !tc.wantErr {
+					assertFileContent(t, uploaded, "upload")
+				}
+			}
+		})
+	}
+}
+
+func assertFileContent(t *testing.T, path, want string) {
+	t.Helper()
+	if data, err := os.ReadFile(path); err != nil || string(data) != want {
+		t.Fatalf("%s = %q, %v, want %q", path, data, err, want)
+	}
+}
+
 func TestMaskCommand(t *testing.T) {
 	t.Parallel()
 
