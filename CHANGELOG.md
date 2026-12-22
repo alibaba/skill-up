@@ -143,6 +143,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already did. A dry run with the override used to accept it, and the real
   run failed later in the runtime.
 
+- Correct the writing-evals guide (English and Chinese): an omitted
+  `cases.defaults.max_turns` defaults to 10, not 12.
+
 - `skill-up init` now rejects positional arguments. `skill-up init team.yaml`
   used to ignore the file name and write the default template; the source
   file is selected with `--config`.

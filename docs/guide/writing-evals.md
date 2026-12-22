@@ -103,7 +103,7 @@ cases:
     - evals/cases/edge-case.yaml
   defaults:
     timeout_seconds: 300          # Per-case timeout, default 300s
-    max_turns: 12                 # Max conversation turns, default 12
+    max_turns: 12                 # Max conversation turns, default 10
     collect_artifacts:            # Glob patterns selecting workspace files to download (see below)
       - "**/*.json"
       - "report/**"
