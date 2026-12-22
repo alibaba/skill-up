@@ -1145,7 +1145,12 @@ judge:
     generated_files: index                   # index | include | omit
     limits:
       max_bytes: 65536
+      workspace_diff_max_lines: 500          # 保留 diff 的前 500 行
 ```
+
+`workspace_diff_max_lines` 会同时截断内联 diff 和 `workspace.diff` 文件，因此 judge
+无法读取超出限制的行。有内容被截掉时，材料表会告知 judge，`manifest.json` 会记录
+`truncated: true`，并在 `original_bytes` 中保留完整 diff 的大小。
 
 > **成本提示**：`agent_judge` 会消耗额外的 token。建议对关键断言先用 `expect` 或 `rule_based` 做确定性检查，只对需要语义理解的部分使用 `agent_judge`。
 

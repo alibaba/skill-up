@@ -1327,7 +1327,13 @@ judge:
     generated_files: index                   # index | include | omit
     limits:
       max_bytes: 65536
+      workspace_diff_max_lines: 500          # keep the first 500 diff lines
 ```
+
+`workspace_diff_max_lines` cuts both the inline diff and the `workspace.diff`
+file, so the judge cannot read the lines after the limit. When lines are
+dropped, the materials table tells the judge, and `manifest.json` records
+`truncated: true` with the full diff size in `original_bytes`.
 
 > **Cost note:** `agent_judge` consumes additional tokens. Prefer `expect` or `rule_based` for deterministic checks and reserve `agent_judge` for assertions that genuinely require semantic understanding.
 

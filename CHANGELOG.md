@@ -147,6 +147,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to ignore the file name and write the default template; the source
   file is selected with `--config`.
 
+- `agent_judge` is now told when `judge.context.limits.workspace_diff_max_lines`
+  drops lines from the workspace diff, and the context manifest records
+  `truncated: true` with the full diff size in `original_bytes`. The cut diff
+  used to be presented as complete. The lines that are kept are unchanged.
+
 - A truncated judge context excerpt no longer ends in the middle of a UTF-8
   character. With a byte limit that fell inside a multibyte character, the
   judge prompt carried an invalid byte sequence that showed up as `�`.
