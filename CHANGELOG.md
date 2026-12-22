@@ -135,6 +135,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inline code such as `` `make 2>&1` `` shows its characters as written, and
   existing Markdown escapes such as `\*` keep working.
 
+- `benchmark.json` now records `errors: 1` for a run that ended in ERROR, such
+  as an agent crash or a judge error. The field was always 0, so the file did
+  not say that a run had errored. Pass rates and deltas are unchanged.
+
 - Show `prompt changed` in text comparisons when a shared case's recorded
   prompts differ, even if its pass/fail status stayed the same.
 

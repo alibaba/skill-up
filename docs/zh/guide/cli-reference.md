@@ -457,3 +457,5 @@ API key 等凭据值
   }
 }
 ```
+
+该文件还在 `runs` 中列出每次运行。运行以 ERROR 结束时（例如 Agent 崩溃或 judge 执行出错），`runs[].result.errors` 为 1，否则为 0。

@@ -653,8 +653,12 @@ func (r *Runner) writeCaseArtifacts(ws *report.IterationWorkspace, res *evaluato
 
 func resultToBenchmarkRun(res *evaluator.EvalResult, runNumber int) report.BenchmarkRun {
 	var passRate float64
-	var passed, failed, total int
+	var passed, failed, total, runErrors int
 	var expectations []report.AnthropicExpectation
+
+	if res.Status == judge.StatusError {
+		runErrors = 1
+	}
 
 	if res.Grading != nil {
 		passRate = res.Grading.Summary.PassRate
@@ -683,6 +687,7 @@ func resultToBenchmarkRun(res *evaluator.EvalResult, runNumber int) report.Bench
 			Total:       total,
 			TimeSeconds: float64(res.DurationMs) / 1000.0,
 			Tokens:      res.InputTokens + res.OutputTokens,
+			Errors:      runErrors,
 		},
 		Expectations: expectations,
 	}

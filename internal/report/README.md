@@ -225,7 +225,7 @@ Provides two layers of data structures:
 
 **Anthropic full format** (`benchmark_anthropic.go` — `AnthropicBenchmark`):
 - `BenchmarkMetadata`: skill name, path, timestamp, eval ID list
-- `BenchmarkRun`: per-run details (pass_rate / passed / failed / total / time_seconds / tokens)
+- `BenchmarkRun`: per-run details (pass_rate / passed / failed / total / time_seconds / tokens / errors); `errors` is 1 when the run ended in ERROR, otherwise 0
 - `AnthropicRunSummary`: per-configuration statistics summary with mean / stddev / min / max
 - `AnthropicDelta`: deltas formatted as strings
 

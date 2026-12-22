@@ -152,4 +152,4 @@ The workspace's `grading.json` usually contains only `expectations` and `summary
 
 ### benchmark.json
 
-Baseline comparisons add fields such as `without_skill` and `delta`.
+Baseline comparisons add fields such as `without_skill` and `delta`. `runs[].result.errors` is 1 when a run ended in ERROR and 0 otherwise.
