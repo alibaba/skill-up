@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bmatcuk/doublestar/v4"
 	"gopkg.in/yaml.v3"
 
 	"github.com/alibaba/skill-up/internal/logging"
@@ -2249,6 +2250,25 @@ func TestValidator_CollectArtifacts(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "collect_artifacts[0]") || !strings.Contains(err.Error(), "must be relative to the workspace root") {
 				t.Errorf("ValidateCaseConfig(%q) error = %v, want workspace-root error", p, err)
 			}
+		}
+	})
+
+	// Before this rule, the first alternative alone could match out/report.md.
+	// The grammar is strict on purpose: one ".." segment rejects the pattern.
+	t.Run("brace alternative outside the workspace", func(t *testing.T) {
+		t.Parallel()
+		const p = "{out,tmp/../out}/*.md"
+		if !doublestar.ValidatePattern(p) {
+			t.Fatalf("%q should be a valid doublestar pattern", p)
+		}
+		cfg := &CaseConfig{ID: "c1", Input: Input{Prompt: "hi"}, CollectArtifacts: []string{p}}
+		err := validator.ValidateCaseConfig(cfg)
+		if err == nil || !strings.Contains(err.Error(), "collect_artifacts[0]") || !strings.Contains(err.Error(), "must be relative to the workspace root") {
+			t.Fatalf("ValidateCaseConfig(%q) error = %v, want workspace-root error", p, err)
+		}
+		cfg.CollectArtifacts = []string{"{out,tmp}/*.md"}
+		if err := validator.ValidateCaseConfig(cfg); err != nil {
+			t.Fatalf("in-workspace brace alternatives should validate: %v", err)
 		}
 	})
 

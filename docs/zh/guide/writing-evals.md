@@ -202,7 +202,7 @@ resume 参数顺序：临时恢复旧实现，要求同一测试在第二轮报�
 文件相对 workspace 根目录的**路径结构会被保留**，例如 `report/run-1/summary.json` 会落到 `outputs/workspace/report/run-1/summary.json`。
 
 - **Glob 语法** 采用 [doublestar](https://github.com/bmatcuk/doublestar)：`*` 仅匹配单层路径段，`**` 跨目录递归匹配。示例：`*.md`、`src/**/*.go`、`report/**`、`**/*.json`。
-- **模式相对 workspace 根目录。** 开头的 `./` 会被忽略，`./out/*.md` 与 `out/*.md` 命中相同的文件。以 `/` 开头或包含 `..` 段的模式不可能命中任何 workspace 文件，`skill-up validate` 会直接报错。
+- **模式相对 workspace 根目录。** 开头的 `./` 会被忽略，`./out/*.md` 与 `out/*.md` 命中相同的文件。以 `/` 开头或在任意位置（包括花括号的某个备选项内）包含 `..` 段的模式，`skill-up validate` 会直接报错：请写 `out/*.md`，不要写 `{out,tmp/../out}/*.md`。
 - **两层配置，按并集合并。** `cases.defaults.collect_artifacts` 对所有用例生效；单个用例可在 `case.yaml` 中追加：
 
   ```yaml
