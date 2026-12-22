@@ -571,6 +571,9 @@ func (r *Runner) writeGroupedCaseArtifacts(ws *report.IterationWorkspace, groupe
 			}
 			withoutSkillRuns = append(withoutSkillRuns, resultToBenchmarkRun(cr.withoutSkill, runNumber))
 		}
+		if writeErr := ws.WriteEvalMeta(caseID, caseEvalMetadata(cr)); writeErr != nil {
+			return nil, nil, fmt.Errorf("failed to write eval metadata for %s: %w", caseID, writeErr)
+		}
 	}
 	return withSkillRuns, withoutSkillRuns, nil
 }
@@ -637,18 +640,34 @@ func (r *Runner) writeCaseArtifacts(ws *report.IterationWorkspace, res *evaluato
 		}
 	}
 
+	return nil
+}
+
+// caseEvalMetadata returns the metadata for a case's shared eval_metadata.json.
+// A run that errors before grading has no assertions, so the baseline must not
+// replace the ones the with_skill run recorded.
+func caseEvalMetadata(cr *caseResults) *report.EvalMetadata {
+	if cr.withoutSkill != nil {
+		meta := resultEvalMetadata(cr.withoutSkill)
+		if len(meta.Assertions) > 0 || cr.withSkill == nil {
+			return meta
+		}
+	}
+	return resultEvalMetadata(cr.withSkill)
+}
+
+func resultEvalMetadata(res *evaluator.EvalResult) *report.EvalMetadata {
 	var assertions []string
 	if res.Grading != nil {
 		for _, a := range res.Grading.AssertionResults {
 			assertions = append(assertions, a.Text)
 		}
 	}
-	meta := &report.EvalMetadata{
+	return &report.EvalMetadata{
 		EvalName:   res.CaseName,
 		Prompt:     res.Prompt,
 		Assertions: assertions,
 	}
-	return ws.WriteEvalMeta(res.CaseID, meta)
 }
 
 func resultToBenchmarkRun(res *evaluator.EvalResult, runNumber int) report.BenchmarkRun {

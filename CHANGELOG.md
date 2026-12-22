@@ -82,6 +82,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earlier turn's reply could be judged instead, so a case could pass or fail
   on the wrong reply.
 
+- A case's `eval_metadata.json` keeps its assertions when the `without_skill`
+  run of a benchmark ends in an error before grading. It used to record
+  `"assertions": null` even though the `with_skill` run had been graded.
+
 - The Codex plugin now appends a case on its own line when `eval.yaml`
   ends with a case path and has no final newline.
 
