@@ -1076,9 +1076,15 @@ type antigravityStepUpdate struct {
 }
 
 type antigravityToolInfo struct {
-	Name       string          `json:"name"`
-	Parameters json.RawMessage `json:"parameters"`
-	Output     json.RawMessage `json:"output"`
+	Name       string                `json:"name"`
+	Parameters json.RawMessage       `json:"parameters"`
+	Output     json.RawMessage       `json:"output"`
+	Error      *antigravityToolError `json:"error"`
+}
+
+type antigravityToolError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
 }
 
 type antigravityResult struct {
@@ -1099,15 +1105,20 @@ type antigravityDeniedAction struct {
 }
 
 type antigravityParseState struct {
-	res       *SessionResult
-	streamed  strings.Builder
-	final     *antigravityResult
-	seenTools map[int]bool
+	res        *SessionResult
+	streamed   strings.Builder
+	final      *antigravityResult
+	toolStates map[int]*antigravityToolState
+}
+
+type antigravityToolState struct {
+	callID   string
+	recorded bool
 }
 
 func parseAntigravityEvents(output, instruction string, res *SessionResult, expectedSessionID string) (antigravityUsage, error) {
 	res.Transcript = transcript.Transcript{{Role: transcript.RoleUser, Content: instruction, Turn: 1}}
-	state := &antigravityParseState{res: res, seenTools: make(map[int]bool)}
+	state := &antigravityParseState{res: res, toolStates: make(map[int]*antigravityToolState)}
 	for line := range strings.SplitSeq(output, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -1156,7 +1167,7 @@ func (s *antigravityParseState) apply(event antigravityEvent) error {
 		if err := recordAntigravitySession(s.res, event.StepUpdate.ConversationID); err != nil {
 			return err
 		}
-		applyAntigravityStep(s.res, event.StepUpdate, &s.streamed, s.seenTools)
+		applyAntigravityStep(s.res, event.StepUpdate, &s.streamed, s.toolStates)
 	case antigravityEventResult:
 		if event.Result == nil {
 			return nil
@@ -1231,37 +1242,73 @@ func recordAntigravitySession(res *SessionResult, sessionID string) error {
 	return nil
 }
 
-func applyAntigravityStep(res *SessionResult, step *antigravityStepUpdate, streamed *strings.Builder, seenTools map[int]bool) {
+func applyAntigravityStep(res *SessionResult, step *antigravityStepUpdate, streamed *strings.Builder, toolStates map[int]*antigravityToolState) {
 	switch step.StepType {
 	case "agent_response":
 		streamed.WriteString(step.TextDelta)
 	case "tool":
-		if step.ToolInfo == nil || seenTools[step.StepIndex] {
+		toolState := toolStates[step.StepIndex]
+		if toolState == nil {
+			callID := fmt.Sprintf("agy-step-%d", step.StepIndex)
+			var name string
+			var parameters json.RawMessage
+			if step.ToolInfo != nil {
+				name = strings.TrimSpace(step.ToolInfo.Name)
+				parameters = step.ToolInfo.Parameters
+			}
+			if name == "" {
+				name = strings.TrimSpace(step.ToolName)
+			}
+			res.Transcript = append(res.Transcript, transcript.Message{
+				Role: transcript.RoleToolCall, Turn: 1,
+				ToolCall: &transcript.ToolCallInfo{
+					ID:        callID,
+					Name:      name,
+					Arguments: antigravityToolArguments(parameters),
+				},
+			})
+			toolState = &antigravityToolState{callID: callID}
+			toolStates[step.StepIndex] = toolState
+		}
+		if toolState.recorded {
 			return
 		}
-		seenTools[step.StepIndex] = true
-		callID := fmt.Sprintf("agy-step-%d", step.StepIndex)
-		name := strings.TrimSpace(step.ToolInfo.Name)
-		if name == "" {
-			name = strings.TrimSpace(step.ToolName)
+		status, content, ok := antigravityToolResult(step)
+		if !ok {
+			return
 		}
-		call := &transcript.ToolCallInfo{
-			ID:        callID,
-			Name:      name,
-			Arguments: antigravityToolArguments(step.ToolInfo.Parameters),
-		}
-		res.Transcript = append(res.Transcript, transcript.Message{
-			Role: transcript.RoleToolCall, Turn: 1, ToolCall: call,
-		})
 		res.Transcript = append(res.Transcript, transcript.Message{
 			Role: transcript.RoleToolResult, Turn: 1,
 			ToolResult: &transcript.ToolResultInfo{
-				CallID:  callID,
-				Status:  toolStatusSuccess,
-				Content: antigravityToolOutput(step.ToolInfo.Output),
+				CallID:  toolState.callID,
+				Status:  status,
+				Content: content,
 			},
 		})
+		toolState.recorded = true
 	}
+}
+
+func antigravityToolResult(step *antigravityStepUpdate) (status, content string, ok bool) {
+	state := strings.TrimSpace(step.State)
+	done := strings.EqualFold(state, "DONE")
+	failed := strings.EqualFold(state, "ERROR")
+	hasOutput := step.ToolInfo != nil && len(step.ToolInfo.Output) > 0 && strings.TrimSpace(string(step.ToolInfo.Output)) != "null"
+	hasError := step.ToolInfo != nil && step.ToolInfo.Error != nil
+	if !done && !failed && !hasOutput && !hasError {
+		return "", "", false
+	}
+	if failed || hasError {
+		var err *antigravityToolError
+		if step.ToolInfo != nil {
+			err = step.ToolInfo.Error
+		}
+		return toolStatusError, antigravityToolErrorText(err), true
+	}
+	if step.ToolInfo != nil {
+		content = antigravityToolOutput(step.ToolInfo.Output)
+	}
+	return toolStatusSuccess, content, true
 }
 
 func antigravityToolArguments(raw json.RawMessage) map[string]any {
@@ -1288,6 +1335,16 @@ func antigravityToolOutput(raw json.RawMessage) string {
 		return text
 	}
 	return strings.TrimSpace(string(raw))
+}
+
+func antigravityToolErrorText(err *antigravityToolError) string {
+	if err == nil {
+		return ""
+	}
+	if message := strings.TrimSpace(err.Message); message != "" {
+		return message
+	}
+	return strings.TrimSpace(err.Type)
 }
 
 var (

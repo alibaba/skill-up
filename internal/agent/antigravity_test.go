@@ -228,6 +228,74 @@ func TestParseAntigravityDeniedActionsWarning(t *testing.T) {
 	}
 }
 
+func TestParseAntigravityToolResultAfterDone(t *testing.T) {
+	t.Parallel()
+	const (
+		activeEvent = `{"event":"step_update","step_update":{"conversation_id":"conv-408","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/tmp/demo.txt"}}}}`
+		doneEvent   = `{"event":"step_update","step_update":{"conversation_id":"conv-408","step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/tmp/demo.txt"},"output":"5 lines, 103 bytes"}}}`
+	)
+	assertAntigravityTerminalToolResult(t, activeEvent, doneEvent, "Path", "/tmp/demo.txt", toolStatusSuccess, "5 lines, 103 bytes")
+}
+
+func TestParseAntigravityToolResultAfterError(t *testing.T) {
+	t.Parallel()
+	const (
+		activeEvent = `{"event":"step_update","step_update":{"conversation_id":"conv-408","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"AbsolutePath":"/tmp/demo.txt"}}}}`
+		errorEvent  = `{"event":"step_update","step_update":{"conversation_id":"conv-408","step_index":2,"state":"ERROR","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"AbsolutePath":"/tmp/demo.txt"},"error":{"type":"TOOL_ERROR","message":"invalid arguments:\n- missing property 'Path'\n- additional properties 'AbsolutePath' not allowed"}}}}`
+	)
+	assertAntigravityTerminalToolResult(t, activeEvent, errorEvent, "AbsolutePath", "/tmp/demo.txt", toolStatusError,
+		"invalid arguments:\n- missing property 'Path'\n- additional properties 'AbsolutePath' not allowed")
+}
+
+func assertAntigravityTerminalToolResult(t *testing.T, activeEvent, terminalEvent, argument, value, wantStatus, wantContent string) {
+	t.Helper()
+	const (
+		initEvent   = `{"event":"init","conversation_id":"conv-408"}`
+		resultEvent = `{"event":"result","result":{"conversation_id":"conv-408","status":"SUCCESS","response":"done"}}`
+	)
+	activeOnly := &SessionResult{}
+	if _, err := parseAntigravityEvents(strings.Join([]string{initEvent, activeEvent, resultEvent}, "\n"), "read a file", activeOnly, ""); err != nil {
+		t.Fatal(err)
+	}
+	calls, results := antigravityToolTranscript(activeOnly)
+	if len(calls) != 1 || len(results) != 0 {
+		t.Fatalf("after ACTIVE: calls=%d results=%d, transcript=%+v", len(calls), len(results), activeOnly.Transcript)
+	}
+
+	res := &SessionResult{}
+	if _, err := parseAntigravityEvents(strings.Join([]string{initEvent, activeEvent, terminalEvent, resultEvent}, "\n"), "read a file", res, ""); err != nil {
+		t.Fatal(err)
+	}
+	calls, results = antigravityToolTranscript(res)
+	if len(calls) != 1 || len(results) != 1 {
+		t.Fatalf("tools = %d calls, %d results; transcript=%+v", len(calls), len(results), res.Transcript)
+	}
+	if calls[0].ID != "agy-step-2" || calls[0].Name != "read_file" || calls[0].Arguments[argument] != value {
+		t.Fatalf("tool call = %+v", calls[0])
+	}
+	if got := results[0]; got.CallID != "agy-step-2" || got.Status != wantStatus || got.Content != wantContent {
+		t.Fatalf("tool result = %+v", got)
+	}
+}
+
+func antigravityToolTranscript(res *SessionResult) ([]*transcript.ToolCallInfo, []*transcript.ToolResultInfo) {
+	var calls []*transcript.ToolCallInfo
+	var results []*transcript.ToolResultInfo
+	for _, msg := range res.Transcript {
+		switch msg.Role {
+		case transcript.RoleToolCall:
+			if msg.ToolCall != nil {
+				calls = append(calls, msg.ToolCall)
+			}
+		case transcript.RoleToolResult:
+			if msg.ToolResult != nil {
+				results = append(results, msg.ToolResult)
+			}
+		}
+	}
+	return calls, results
+}
+
 func assertAntigravityTranscript(t *testing.T, res *SessionResult) {
 	t.Helper()
 	if res.SessionID != antigravityConvID || res.Model != antigravityMockModel || res.FinalMessage != antigravityFinalText {
