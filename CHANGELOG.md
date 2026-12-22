@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Security
+
+- Omit potentially sensitive agent error text from `agent_judge` recovery
+  warnings while retaining the recovery reason and timeout details.
 
 ### Added
 
@@ -21,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `trust_tools` engine kwarg to approve selected tools in headless mode.
   Existing custom wrappers named `kiro` or `kiro-cli` must use a different name.
 
+- Run skills with an installed GitHub Copilot CLI using `--engine copilot`
+  (alias `copilot-cli`), including multi-turn session resume, workspace skills
+  under `.github/skills/`, per-run MCP configuration, BYOK through
+  `COPILOT_PROVIDER_*` environment variables, and token totals from
+  `--usage-output-file`. Existing custom wrappers named `copilot` or
+  `copilot-cli` must use a different name. Prompts over 120 KiB are rejected
+  because the CLI only accepts a prompt as one `-p` argument, including when it
+  is read from a file.
 - Mocked MCP tool responses accept a `| json` filter on a `params` placeholder:
   `{{params.tags | json}}` inserts the argument as JSON text, such as
   `["bug","p1"]`, where the plain placeholder inserts `bug,p1` and shows an
@@ -54,8 +66,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read `<skill dir>/evals/eval.yaml`, as `skill-up run <skill dir>` already
   does, instead of failing with "is a directory".
 
+- `skill-up validate` now rejects a real MCP server with an unknown
+  `transport` (such as `htpp`), or with no `endpoint` for HTTP or no `command`
+  for stdio, which `run` rejected in every case that installs it. Values a
+  `config_ref` file or an environment variable supplies are still checked only
+  at run time, and a real server that every case replaces is not checked.
+
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
+
+- A multi-turn case is now judged on the reply of the last turn that ran,
+  whatever the engine returned: the turn that failed its `post_condition`
+  under `on_fail: skip_remaining`, or the final turn when every turn
+  completed. When that turn's reply was missing from the transcript, an
+  earlier turn's reply could be judged instead, so a case could pass or fail
+  on the wrong reply.
 
 - The Codex plugin now appends a case on its own line when `eval.yaml`
   ends with a case path and has no final newline.
@@ -69,6 +94,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Codex default, are now read. A longer line stops parsing with a warning that
   names the file and the line number.
 
+- `skill-up run --auto <skill>/evals/evals.json` now runs that `evals.json`
+  when `evals/eval.yaml` also exists, as it does after `skill-up import`. It
+  used to run `eval.yaml` instead. A path to `evals.json` or `eval.yaml` given
+  to `--auto` now runs that file; `eval.yaml` is still preferred when the
+  argument is a skill directory or is omitted.
+
 - The HTML report no longer says feedback was saved when the server rejects
   it. Opened from a plain static file server, both the autosave and the
   final submit got an HTTP error, yet the page showed "Saved" and downloaded
@@ -78,6 +109,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   downloads feedback, names its download instead of saying it was saved.
 
 - Show the recorded reason for a skipped case in the HTML report's grading details.
+
+- The Markdown report from `skill-up report --format markdown` now names the
+  configuration after the case ID in each case heading when the results hold
+  more than one, such as `### c1 (with_skill)` and `### c1 (without_skill)`
+  for a benchmark run, where both runs of a case had the same heading. A
+  report with a single configuration is unchanged.
 
 - `skill-up compare` no longer reports identical start and end times as
   changed. Timestamps whose UTC offset is not a whole number of hours, such

@@ -39,7 +39,7 @@ my-skill/
 ### 最小配置
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   type: none
@@ -60,7 +60,7 @@ cases:
 
 ```yaml
 # ========== 1. 版本声明 ==========
-schema_version: v1alpha1          # 固定值，不可省略
+schema_version: v1                # 当前 schema 版本（兼容历史 v1alpha1 并输出废弃警告）
 
 # ========== 2. 运行环境 ==========
 environment:
@@ -88,7 +88,7 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / kiro / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / copilot / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # 可选的 CLI 具体版本；语义见下文
   # kwargs:
   #   trust_tools: fs_read         # kiro 可选：以逗号分隔的工具 ID
@@ -154,7 +154,7 @@ Skill 自身文本使用的名称。声明的名称只包含 ASCII 字母、数�
 读取版本；该过程不会验证登录状态，也不会发起模型请求。使用
 `environment.type: none` 时，skill-up 不会修改宿主机安装，配置的具体
 `engine.version` 必须与现有 CLI 匹配。在隔离 runtime 中，Claude Code、
-Codex 和 Qwen Code 会先安装指定版本再校验。QoderCLI 的实际版本仍会记录到
+Codex、Copilot 和 Qwen Code 会先安装指定版本再校验。QoderCLI 的实际版本仍会记录到
 报告，但其安装器不支持选择 `engine.version`，显式配置会被警告并忽略。
 对支持版本选择的 adapter，只有完整、精确的语义化版本（例如 `2.1.0` 或
 `2.1.0-beta.1`）才会实际应用。为保持向后兼容，`latest`、`^2.1.0` 等 tag
@@ -222,7 +222,7 @@ workspace，因此 `collect_artifacts` 的 glob 不会（也不应）命中它�
 
 ### 自定义 Engine（Custom Engine）
 
-当 `engine.name` 不是内置引擎（`claude_code` / `codex` / `kiro` / `opencode` / `qodercli` / `qwen_code`）时，必须再写一个 `engine.custom` 段来告诉 skill-up 怎么调用你的 Agent。`transport: local`（在 runtime 内执行命令）和 `transport: http`（调用 HTTP agent 服务）均已支持。
+当 `engine.name` 不是内置引擎（`claude_code` / `codex` / `copilot` / `kiro` / `opencode` / `qodercli` / `qwen_code`）时，必须再写一个 `engine.custom` 段来告诉 skill-up 怎么调用你的 Agent。`transport: local`（在 runtime 内执行命令）和 `transport: http`（调用 HTTP agent 服务）均已支持。
 
 ```yaml
 engine:
@@ -317,7 +317,7 @@ SessionInput / SessionResult 的完整 JSON 契约见 `docs/design/custom-engine
 
 ### MCP 配置说明
 
-MCP 支持 `mode: real` 和 `mode: mocked`。`real` 用于把真实 MCP Server 安装到 `claude_code`、`qodercli`、`codex` 或 `qwen_code` 等 Agent；`mocked` 会由 `internal/mcp` 生成本地 stdio Mock Server，并按普通 MCP 配置安装到 Agent。对于 `codex`，mocked Server 改为在每条 `codex exec` 命令上通过 `-c mcp_servers.<name>...` 覆盖项定义，不会写入用户的 Codex 配置（`~/.codex/config.toml`）。其脚本在每次运行时写入临时文件。如果该配置中已有同名 Server，或 mocked Server 名称不能作为 Codex 配置键（只能包含字母、数字、`-` 和 `_`），运行会提前报错。
+MCP 支持 `mode: real` 和 `mode: mocked`。`real` 用于把真实 MCP Server 安装到 `claude_code`、`copilot`、`qodercli`、`codex` 或 `qwen_code` 等 Agent；`mocked` 会由 `internal/mcp` 生成本地 stdio Mock Server，并按普通 MCP 配置安装到 Agent。对于 `codex`，mocked Server 改为在每条 `codex exec` 命令上通过 `-c mcp_servers.<name>...` 覆盖项定义，不会写入用户的 Codex 配置（`~/.codex/config.toml`）。其脚本在每次运行时写入临时文件。如果该配置中已有同名 Server，或 mocked Server 名称不能作为 Codex 配置键（只能包含字母、数字、`-` 和 `_`），运行会提前报错。对于 `copilot`，真实与 Mock Server 会写入每次运行独占的私有配置文件，并通过 `--additional-mcp-config @file` 加载，不会修改用户的 Copilot MCP 配置。
 
 HTTP MCP 可以直接在 `eval.yaml` 中声明，也可以用 `config_ref` 引用 `evals/fixtures/mcp/*.yaml`：
 
@@ -434,7 +434,7 @@ tool_responses:
 基于 fixture 的 Mock Server 行为如下：
 
 - 仅支持 stdio。`mode: mocked` 时，skill-up 会拒绝 `transport: http`、`endpoint`、`command` 和 `args`。
-- skill-up 使用 `node` 启动 Mock Server，因此运行环境的 `PATH` 中必须有 `node`。只有当 skill-up 自行安装 Claude Code、Codex、Qwen Code 或 OpenCode 时才会准备 Node.js；预先安装的引擎 CLI 或 Qoder CLI 不会附带 Node.js。
+- skill-up 使用 `node` 启动 Mock Server，因此运行环境的 `PATH` 中必须有 `node`。只有当 skill-up 自行安装 Claude Code、Codex、Copilot、Qwen Code 或 OpenCode 时才会准备 Node.js；预先安装的引擎 CLI 或 Qoder CLI 不会附带 Node.js。
 - 调用 fixture 中未声明的工具会返回 MCP 协议错误。这与声明了 `is_error: true` 的工具不同，后者返回的是标记为失败的正常结果。
 
 环境变量引用支持 `${VAR}` 和完整值 `$VAR` 两种形式，变量名必须匹配 `[A-Za-z_][A-Za-z0-9_]*`。`required_env` 会把变量注入 Agent 运行环境；`headers` 中完整的环境变量引用会额外记录变量名，供 Agent 安装 MCP 时选择合适的传递方式。
@@ -490,7 +490,7 @@ mcp:
 
 - `inherited`（默认）：保留继承的主目录设置。
 - `temporary`：使用临时运行目录作为独立主目录，每个 case、基线分组和重试各自创建。
-  此模式支持使用 API 凭据的 Claude Code 和 Codex 评测。
+  此模式支持使用 API 凭据的 Claude Code、Codex 和 Copilot 评测。
 
 两种模式采用相同的 workspace 布局，切换模式不会改变 `..` 的含义。
 显式指定的 `--workspace` 在两种模式下均保持原位；`temporary` 会为其创建单独的临时主目录。
@@ -501,8 +501,9 @@ environment:
   agent_home: temporary
 ```
 
-在 `temporary` 模式下，`HOME`、`USERPROFILE` 和 `CODEX_HOME` 指向临时根目录，
-因此 Codex 的 `auth.json` 和 `sessions/` 不会进入 workspace 产物和 diff。
+在 `temporary` 模式下，`HOME`、`USERPROFILE`、`CODEX_HOME`、`COPILOT_HOME` 和
+`COPILOT_CACHE_HOME` 指向临时根目录，因此 Codex 的 `auth.json` 和 `sessions/`
+以及 Copilot 的会话状态和缓存不会进入 workspace 产物和 diff。
 会话记录从 `$CODEX_HOME/sessions` 收集。
 
 `CLAUDE_CONFIG_DIR`、XDG 目录和 Windows 应用数据目录也位于临时主目录下，
@@ -512,14 +513,16 @@ environment:
 或包管理器配置；请通过 setup 命令或 `environment.env` 显式提供所需设置。
 
 首版要求显式 API 凭据：Claude Code 使用 `ANTHROPIC_API_KEY` 或
-`ANTHROPIC_AUTH_TOKEN`，Codex 使用 `OPENAI_API_KEY`，也可通过 skill-up 的常规
-凭据配置提供。Codex 每次调用前通过 stdin 在临时主目录内初始化 API-key 登录。
+`ANTHROPIC_AUTH_TOKEN`，Codex 使用 `OPENAI_API_KEY`，Copilot 使用
+`COPILOT_PROVIDER_BASE_URL` 与 `COPILOT_PROVIDER_API_KEY`（或 skill-up 中对应的
+端点与 API key 配置），也可通过 skill-up 的常规凭据配置提供。Codex 每次调用前
+通过 stdin 在临时主目录内初始化 API-key 登录。
 不复制个人登录文件或系统钥匙串登录；凭据缺失或 run/judge 引擎不受支持时，
 会在 setup 或 agent 执行前报错。
 
 两种模式下，case runtime 关闭时均删除整个临时运行目录。显式指定 `--workspace`
 时保留 workspace，只删除按需创建的临时主目录。`--no-delete` 会保留临时目录树，
-setup 日志会显示临时主目录路径；其中可能保存 Codex API key，
+setup 日志会显示临时主目录路径；其中可能保存 agent 的密钥或会话状态，
 应按敏感文件处理。此选项隔离常规用户配置和状态，并非文件系统安全边界：
 workspace 指令、系统配置及其他继承的环境变量仍然可用。
 进程隔离请使用容器；Docker 和 OpenSandbox 不支持 `agent_home: temporary`。
@@ -741,6 +744,8 @@ input:
         on_fail: fail
 ```
 
+judge 收到的最终回复是最后一个实际执行轮次的回复。如需检查更早轮次的回复，请使用 `turn_response_contains` 等按轮次规则。
+
 ### `post_condition` — 轮间门控
 
 `post_condition` 在每轮结束后检查 Agent 的响应。它是**门控**而非 judge 的替代品，
@@ -753,7 +758,7 @@ input:
 - `must_not_contain`：所列字符串均不能出现。
 - `on_fail`：条件失败时的行为：
   - `fail`（默认）：立即将用例标记为 FAIL。
-  - `skip_remaining`：跳过后续所有轮次；最终结果取决于 judge 评判。
+  - `skip_remaining`：跳过后续所有轮次；最终结果取决于 judge 评判。judge 收到的最终回复是条件失败那一轮的回复，而不是更早轮次的回复。
 
 ### `capture` — 模板变量
 
@@ -786,6 +791,7 @@ input:
 | `claude_code` | 是 | `--resume` 标志 + 会话 ID |
 | `qodercli` | 是 | `-r <session-id>` 标志 |
 | `codex` | 是 | `codex resume <thread-id>` 命令 |
+| `copilot` | 是 | `--resume <session-id>` 标志 |
 | `kiro` | 是 | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | 是 | `opencode run --session <session-id>` |
 | `qwen_code` | 尚不支持 | 回退为批量模式 |
@@ -922,7 +928,7 @@ judge:
 
 如果多个成功条件必须同时成立，请将每个条件写成单独的 `success` 项。只有在任一条件成立都应判定失败时，才把条件拆成多个 `failure` 项。如果两个条件同时成立才算失败，请在一次检查中组合判断，例如使用脚本裁判。
 
-> **MCP 工具名**：`tool_called`、`tool_called_in_turn` 和 `tool_not_called_in_turn` 会把 `name` 与 Agent Engine 记录的工具名做精确匹配。Claude Code、Codex 和 Qoder CLI 记录的 MCP 工具名格式为 `mcp__<server>__<tool>`，其中 `<server>` 是 `mcp.servers` 中的 `name`。
+> **MCP 工具名**：`tool_called`、`tool_called_in_turn` 和 `tool_not_called_in_turn` 会把 `name` 与 Agent Engine 记录的工具名做精确匹配。Claude Code、Codex 和 Qoder CLI 记录的 MCP 工具名格式为 `mcp__<server>__<tool>`，其中 `<server>` 是 `mcp.servers` 中的 `name`。Copilot 记录的格式为 `<server>-<tool>`。
 
 `output_contains` 执行字面 substring 检查。需要正则表达式时使用 `output_matches`；pattern 使用 Go `regexp` 语法，非法 pattern 会在配置校验阶段失败。 matcher 存在但没有任何值时会被配置校验拒绝：空的 `output_contains`、`output_matches`、`turn_response_contains` 或 `turn_response_not_contains` 否则会以零检查被报告为通过。空条目（`""`）同样会被拒绝：空字面量是任何响应的子串，空 pattern 匹配任何响应，因此 `all: [""]` 无法继续制造假通过。空白本身不算空——`["\n"]` 可以断言输出只有一行，`["  "]` 可以拒绝双空格，两者都按原样比较。
 
@@ -1382,6 +1388,75 @@ skill-up run ./evals/eval.yaml --engine kiro
 
 运行环境需要 Bash 和已认证的 Kiro CLI。通用 provider、API 密钥和端点覆盖参数会被忽略。GitHub Action 自带的镜像不包含 Kiro。适配器从 `runFinished` 读取最终回复，若回复被截断则报错。该适配器不安装 MCP 服务器，也不选择 CLI 版本。
 
+### GitHub Copilot CLI
+
+将 `engine.name` 设为 `copilot`（别名 `copilot-cli`），底层使用
+`@github/copilot` CLI。`environment.type: none` 时，skill-up 使用已安装的
+`copilot` 命令；未配置 BYOK 凭据时沿用运行环境内的 GitHub 登录态。在隔离
+runtime 中，skill-up 会引导 Node.js 并安装固定版本的
+`@github/copilot@1.0.126`（带 `--include=optional`）；Linux 上该 CLI 依赖
+系统 OpenSSL。每次运行都会传入 `--no-auto-update`。Copilot 的版本输出带
+结尾句点（`GitHub Copilot CLI 1.0.126.`），适配器在校验 `engine.version` 时
+已处理。已有的自定义包装器如使用 `copilot` 或 `copilot-cli` 名称，请改名
+（例如 `engine.name: local-copilot`）。
+
+要连接自定义 OpenAI 兼容端点或本地 mock，按其他 OpenAI 兼容引擎的方式配置
+模型和凭据：设置 `engine.model.base_url`（或在凭据中配置所选 provider 的端点，
+或设置 `engine.model.provider` 后使用 `<PROVIDER>_BASE_URL`），并通过
+`--api-key`、凭据文件或 provider 作用域的 `<PROVIDER>_API_KEY` 提供密钥。
+skill-up 会把解析后的连接只注入子进程环境，映射为 Copilot 的 BYOK 变量：
+
+| 变量 | 用途 |
+| --- | --- |
+| `COPILOT_PROVIDER_BASE_URL` | OpenAI 兼容端点 base URL |
+| `COPILOT_PROVIDER_API_KEY` | 端点 API key |
+| `COPILOT_PROVIDER_TYPE` | `openai`（配置 BYOK 时由适配器设置） |
+| `COPILOT_MODEL` | 来自 `engine.model.name` / `--model` 的模型 ID |
+
+适配器会加上 `--secret-env-vars COPILOT_PROVIDER_API_KEY`，避免工具和 MCP
+子进程继承密钥，并在采集的输出中脱敏。适配器不会写入 `providers.json`：
+CLI 将 `COPILOT_PROVIDER_*` 标为 *legacy*，而其持久化 `providers.json` 的
+完整 schema 尚未验证。在 `none` runtime 上，进程环境中直接导出的
+`COPILOT_PROVIDER_*` 也会被 CLI 读取；在隔离 runtime 中，请通过 skill-up
+传入凭据，以便注入运行环境。
+
+最小本地 mock 运行示例：
+
+```yaml
+# eval.yaml
+engine:
+  name: copilot
+  model:
+    name: mock-model-1
+    base_url: http://127.0.0.1:8791/v1
+```
+
+```bash
+skill-up run ./evals/eval.yaml --api-key mock-copilot-key
+```
+
+Copilot 从 `.github/skills/` 发现项目 Skill。真实与 Mock MCP Server 会写入
+每次运行独占、权限为 `0600` 的临时目录内配置文件，并通过
+`--additional-mcp-config @file` 加载；运行结束后目录会删除，不会改动用户的
+Copilot MCP 配置。适配器用 `--output-format json` 请求 JSONL，并通过
+`--usage-output-file` 获取汇总 token 用量。工具结果以每个
+`tool.execution_complete` 事件的 `success` / `error` 为准，而不是进程退出码
+——被拒绝的工具调用仍会以 0 退出。恢复会话时可能发出 `session.resume` 而非
+`session.start`，`session.mcp_servers_loaded` 也可能对已连接的 Server 报告
+`pending`。多轮用例使用 `--resume <session-id>` 续接。
+
+> **工具策略与沙箱：** Copilot 无头运行时会传入 `--allow-all-tools`，与其他
+> 内置引擎在隔离 runtime 中的做法一致。这**不是**沙箱边界：Copilot 会不经
+> 允许直接执行被其判定为只读的 shell 命令，被拒绝的工具调用也仍会以 0 退出。
+> 评测不可信 Skill 时请使用 `environment.type: docker` 或 `opensandbox`；
+> 在 `none` 上被允许的工具会以宿主机权限执行。
+
+**限制。** 使用 BYOK 时，依赖 GitHub 服务端的功能不可用：自动模型选择、
+Copilot cloud agent、Copilot code review、远程会话、云沙箱以及内置
+`github-mcp-server`（需要 GitHub 登录）。适配器不使用 `--acp`。完全未设置
+`COPILOT_PROVIDER_API_KEY` 的 BYOK 运行尚未验证，目前只测试过字面量 mock
+密钥。GitHub Action 的 Dockerfile 会安装固定版本的 Copilot CLI。
+
 ### OpenCode 引擎
 
 配置 `engine.name: opencode`。`environment.type: none` 调用本地已安装的
@@ -1468,7 +1543,7 @@ skill-up run ./evals/eval.yaml --engine qwen_code --model qwen3-coder-plus
 
 ```yaml
 # eval.yaml
-schema_version: v1alpha1
+schema_version: v1
 environment:
   type: none
 engine:

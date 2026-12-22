@@ -75,6 +75,8 @@ func CapabilitiesForEngine(engineName string) Capabilities {
 			SupportsVersion: agentkind.SupportsVersion(engineName),
 			SupportedKwargs: slices.Clone(codexKwargs),
 		}
+	case agentkind.Copilot, agentkind.CopilotCLIAlias:
+		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
 	case agentkind.Kiro, agentkind.KiroCLIAlias:
 		return Capabilities{Protocol: ProtocolKiro, ModelPolicy: ModelPolicyPassthrough, SupportedKwargs: []string{KwargTrustTools}}
 	case agentkind.OpenCode:

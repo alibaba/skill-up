@@ -68,6 +68,9 @@ Examples:
 		if err := validateMockedFixtures(loader.SkillDir(), result); err != nil {
 			return fmt.Errorf("validation failed: %w", err)
 		}
+		if err := validateRealServers(result); err != nil {
+			return fmt.Errorf("validation failed: %w", err)
+		}
 
 		fmt.Printf("✓ eval.yaml is valid (loaded %d case(s))\n", len(result.Cases)) //nolint:forbidigo
 
@@ -82,6 +85,22 @@ func validateMockedFixtures(skillDir string, result *config.EvalResult) error {
 	}
 	for _, c := range result.Cases {
 		if err := provisioner.ValidateMockedFixtures(c.MCP); err != nil {
+			return fmt.Errorf("case %s: %w", c.ID, err)
+		}
+	}
+	return nil
+}
+
+// validateRealServers checks the real servers each case provisions at run
+// time. A real server that every case replaces with a mocked one never runs,
+// so it is not checked.
+func validateRealServers(result *config.EvalResult) error {
+	for _, c := range result.Cases {
+		effective, err := config.MergeCaseMCP(result.Eval.MCP, c.MCP)
+		if err != nil {
+			return fmt.Errorf("case %s: %w", c.ID, err)
+		}
+		if err := mcp.ValidateRealServers(effective); err != nil {
 			return fmt.Errorf("case %s: %w", c.ID, err)
 		}
 	}

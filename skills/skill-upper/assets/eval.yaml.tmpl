@@ -1,5 +1,5 @@
 # Evaluation config schema version used by skill-up. Do not change this value.
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   # Runtime environment used for each case; use none when no sandbox is needed.
@@ -31,7 +31,7 @@ skills:
 
 engine:
   # Agent Engine used to execute prompts and produce outputs for grading.
-  # Built-in options: claude_code | codex | opencode | qodercli | qwen_code.
+  # Built-in options: claude_code | codex | copilot | opencode | qodercli | qwen_code.
   name: claude_code
   # Optional model override; omit this block to use the engine default model.
   # For this DashScope model block, set engine.name to opencode.

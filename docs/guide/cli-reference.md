@@ -22,7 +22,7 @@ skill-up run [path] [flags]
 
 | Flag                   | Default                       | Description                                                                                                                                                |
 | :--------------------: | :---------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------: |
-| `--auto`               | `false`                       | Auto-detect the `evals/` directory; can directly consume an Anthropic `evals.json`                                                                          |
+| `--auto`               | `false`                       | Auto-detect the `evals/` directory, preferring `eval.yaml` over `evals.json`; can directly consume an Anthropic `evals.json`. A path to `evals/evals.json` or `evals/eval.yaml` runs that file |
 | `--include-case-name`  | —                             | Run only matching cases (glob; can be repeated)                                                                                                            |
 | `--exclude-case-name`  | —                             | Exclude matching cases (glob; can be repeated)                                                                                                             |
 | `--format`             | —                             | Extra report formats: `junit` / `html` (repeatable). `result.json` is always written; `--format junit` produces `report.xml`, `--format html` produces `report.html`; `--format json` is a no-op |
@@ -159,8 +159,11 @@ ignoring any case-name filters.
 
 It also loads every mocked MCP fixture declared by the eval or its cases and
 applies the same fixture checks as `run`. Missing files, invalid YAML and invalid
-tool definitions fail validation before any server starts. Real-server credentials
-and connectivity are not checked.
+tool definitions fail validation before any server starts. For each real MCP
+server a case installs, it applies the transport checks of `run` to the values in
+`eval.yaml`: an unknown `transport`, or no `endpoint` for HTTP or `command` for
+stdio, fails validation. Values a `config_ref` file supplies, real-server
+credentials and connectivity are not checked.
 
 ```bash
 skill-up validate [path to eval.yaml or skill directory]

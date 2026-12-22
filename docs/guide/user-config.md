@@ -39,7 +39,7 @@ rather than replaced wholesale.
 ## Schema
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 
 telemetry:
@@ -174,7 +174,7 @@ when specified via `SKILL_UP_BASH`; see [Windows Support](./windows.md#running-s
 `~/.config/skill-up/config.yaml`:
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 telemetry:
   service_name: skill-up
@@ -193,7 +193,7 @@ Now every `skill-up run` exports traces without touching env vars.
 `./.skill-up.yaml` next to your eval suite:
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 runtime_kwargs:
   opensandbox:

@@ -14,7 +14,7 @@ skill-up run [path] [flags]
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--auto` | `false` | Detect `evals/` automatically; can read Anthropic `evals.json` directly. |
+| `--auto` | `false` | Detect `evals/` automatically, preferring `eval.yaml` over `evals.json`; can read Anthropic `evals.json` directly. A path to `evals/evals.json` or `evals/eval.yaml` runs that file. |
 | `--include-case-name` | — | Run only matching case names (glob; repeatable). |
 | `--exclude-case-name` | — | Exclude matching case names (glob; repeatable). |
 | `--format` | — | Additional `junit` or `html` report (repeatable). `result.json` is always written; `junit` writes `report.xml` and `html` writes `report.html`. `json` is redundant. |

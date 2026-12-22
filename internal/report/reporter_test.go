@@ -602,6 +602,72 @@ func TestMarkdownReporter_BenchmarkSummary(t *testing.T) {
 	}
 }
 
+func TestMarkdownReporter_CaseHeadingsNameConfigurationInBenchmark(t *testing.T) {
+	t.Parallel()
+	failed := func(configuration string) CaseResult {
+		return CaseResult{
+			CaseID:        "c1",
+			Status:        judge.StatusFail,
+			Configuration: configuration,
+			Grading:       judge.NewResult([]judge.AssertionResult{{Text: "check " + configuration}}, 0, 1),
+			JudgeResults:  []judge.Outcome{{ID: "judge " + configuration, Type: "rule_based", Status: judge.StatusFail}},
+		}
+	}
+	tests := []struct {
+		name    string
+		results []CaseResult
+		want    []string
+		absent  []string
+	}{
+		{
+			name:    "benchmark",
+			results: []CaseResult{failed("with_skill"), failed("without_skill")},
+			want: []string{
+				"### c1 (with_skill): gates and judges\n\n- judge with_skill (rule_based): FAIL\n",
+				"### c1 (without_skill): gates and judges\n\n- judge without_skill (rule_based): FAIL\n",
+				"### c1 (with_skill)\n\n- Failed: check with_skill\n",
+				"### c1 (without_skill)\n\n- Failed: check without_skill\n",
+			},
+			absent: []string{"### c1\n", "### c1: gates and judges\n"},
+		},
+		{
+			name:    "single configuration",
+			results: []CaseResult{failed("with_skill")},
+			want:    []string{"### c1: gates and judges\n", "### c1\n"},
+			absent:  []string{"(with_skill)"},
+		},
+		{
+			name:    "no configuration recorded",
+			results: []CaseResult{failed("")},
+			want:    []string{"### c1: gates and judges\n", "### c1\n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "report.md")
+			input := Input{SkillName: "test", CaseResults: tt.results}
+			if err := (&MarkdownReporter{OutputPath: path}).Write(context.Background(), input); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(string(data), want) {
+					t.Errorf("report missing %q:\n%s", want, data)
+				}
+			}
+			for _, absent := range tt.absent {
+				if strings.Contains(string(data), absent) {
+					t.Errorf("report contains %q:\n%s", absent, data)
+				}
+			}
+		})
+	}
+}
+
 func TestMarkdownReporter_EscapesTableCells(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "report.md")

@@ -33,8 +33,12 @@ func CheckIsolatedHome(ctx context.Context, rt Runtime, ag Agent) error {
 		opts.Env = a.credentialEnvVars(credential.EnvOpenAIAPIKey, credential.EnvOpenAIBaseURL)
 		probe = `test -n "${OPENAI_API_KEY:+present}"`
 		key = "OPENAI_API_KEY"
+	case *CopilotAgent:
+		opts.Env = a.copilotRunEnvVars()
+		probe = `test -n "${COPILOT_PROVIDER_BASE_URL:+present}" && test -n "${COPILOT_PROVIDER_API_KEY:+present}"`
+		key = "COPILOT_PROVIDER_BASE_URL and COPILOT_PROVIDER_API_KEY"
 	default:
-		return fmt.Errorf("environment.agent_home: temporary supports only claude_code and codex; got %s", ag.Name())
+		return fmt.Errorf("environment.agent_home: temporary supports only claude_code, codex, and copilot; got %s", ag.Name())
 	}
 	result, err := rt.Exec(ctx, probe, opts)
 	if err != nil {
