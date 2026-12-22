@@ -664,8 +664,8 @@ func validateCollectArtifacts(field string, patterns []string) []string {
 			continue
 		}
 		// Patterns match workspace-relative file paths, which never start with
-		// "/" or contain "..". The check covers the whole pattern, so a brace
-		// alternative with ".." is rejected even when another one could match.
+		// "/" or contain "..". The check is literal: a slash-delimited ".." segment
+		// rejects the pattern even when another brace alternative could match.
 		if !customengine.WorkspaceRelPathSafe(strings.TrimSpace(p)) {
 			errs = append(errs, fmt.Sprintf("%s[%d] %q must be relative to the workspace root (no leading / or ..)", field, i, p))
 			continue

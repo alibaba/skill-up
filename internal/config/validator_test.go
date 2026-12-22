@@ -2258,8 +2258,8 @@ func TestValidator_CollectArtifacts(t *testing.T) {
 	t.Run("brace alternative outside the workspace", func(t *testing.T) {
 		t.Parallel()
 		const p = "{out,tmp/../out}/*.md"
-		if !doublestar.ValidatePattern(p) {
-			t.Fatalf("%q should be a valid doublestar pattern", p)
+		if ok, err := doublestar.Match(p, "out/report.md"); err != nil || !ok {
+			t.Fatalf("doublestar.Match(%q, out/report.md) = %v, %v; want a match", p, ok, err)
 		}
 		cfg := &CaseConfig{ID: "c1", Input: Input{Prompt: "hi"}, CollectArtifacts: []string{p}}
 		err := validator.ValidateCaseConfig(cfg)
