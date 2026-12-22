@@ -116,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a benchmark run, where both runs of a case had the same heading. A
   report with a single configuration is unchanged.
 
+- The Chinese CLI reference and the `skill-upper` CLI reference now list the
+  `markdown` format of `skill-up report`, as the English page already did.
+
 - `skill-up compare` no longer reports identical start and end times as
   changed. Timestamps whose UTC offset is not a whole number of hours, such
   as `+05:30` or `+05:45`, could be marked `"changed": true` even when a

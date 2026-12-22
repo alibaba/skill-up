@@ -85,7 +85,7 @@ skill-up report <path to result.json> [flags]
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--format` | `json` | `json`, `junit`, or `html` (repeatable). |
+| `--format` | `json` | `json`, `junit`, `html`, or `markdown` (repeatable). `markdown` writes `report.md`; `run --format` does not accept it. |
 | `--output-dir` | Directory containing `result.json` | Output directory. |
 
 ```bash
