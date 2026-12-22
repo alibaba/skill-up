@@ -2253,25 +2253,6 @@ func TestValidator_CollectArtifacts(t *testing.T) {
 		}
 	})
 
-	// Before this rule, the first alternative alone could match out/report.md.
-	// The grammar is strict on purpose: one ".." segment rejects the pattern.
-	t.Run("brace alternative containing a parent segment", func(t *testing.T) {
-		t.Parallel()
-		const p = "{out,tmp/../out}/*.md"
-		if ok, err := doublestar.Match(p, "out/report.md"); err != nil || !ok {
-			t.Fatalf("doublestar.Match(%q, out/report.md) = %v, %v; want a match", p, ok, err)
-		}
-		cfg := &CaseConfig{ID: "c1", Input: Input{Prompt: "hi"}, CollectArtifacts: []string{p}}
-		err := validator.ValidateCaseConfig(cfg)
-		if err == nil || !strings.Contains(err.Error(), "collect_artifacts[0]") || !strings.Contains(err.Error(), "must be relative to the workspace root") {
-			t.Fatalf("ValidateCaseConfig(%q) error = %v, want workspace-root error", p, err)
-		}
-		cfg.CollectArtifacts = []string{"{out,tmp}/*.md"}
-		if err := validator.ValidateCaseConfig(cfg); err != nil {
-			t.Fatalf("in-workspace brace alternatives should validate: %v", err)
-		}
-	})
-
 	t.Run("leading dot slash is accepted", func(t *testing.T) {
 		t.Parallel()
 		cfg := &CaseConfig{ID: "c1", Input: Input{Prompt: "hi"}, CollectArtifacts: []string{"./out/*.md", "./**"}}
@@ -2279,6 +2260,27 @@ func TestValidator_CollectArtifacts(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+// Before the workspace-root rule, the first alternative alone could match
+// out/report.md. The grammar is strict on purpose: one ".." segment rejects
+// the whole pattern.
+func TestValidator_CollectArtifactsBraceParentSegment(t *testing.T) {
+	t.Parallel()
+	validator := NewValidator()
+	const p = "{out,tmp/../out}/*.md"
+	if ok, err := doublestar.Match(p, "out/report.md"); err != nil || !ok {
+		t.Fatalf("doublestar.Match(%q, out/report.md) = %v, %v; want a match", p, ok, err)
+	}
+	cfg := &CaseConfig{ID: "c1", Input: Input{Prompt: "hi"}, CollectArtifacts: []string{p}}
+	err := validator.ValidateCaseConfig(cfg)
+	if err == nil || !strings.Contains(err.Error(), "collect_artifacts[0]") || !strings.Contains(err.Error(), "must be relative to the workspace root") {
+		t.Fatalf("ValidateCaseConfig(%q) error = %v, want workspace-root error", p, err)
+	}
+	cfg.CollectArtifacts = []string{"{out,tmp}/*.md"}
+	if err := validator.ValidateCaseConfig(cfg); err != nil {
+		t.Fatalf("in-workspace brace alternatives should validate: %v", err)
+	}
 }
 
 func TestValidator_Expect(t *testing.T) {
