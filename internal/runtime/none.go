@@ -202,6 +202,10 @@ func (r *NoneRuntime) replaceStateFile(name string, data []byte, mode os.FileMod
 	if err := root.MkdirAll(filepath.Dir(name), noneDirMode); err != nil {
 		return fmt.Errorf("failed to create target directory: %w", err)
 	}
+	// Remove also deletes an empty directory; a directory target stays an error.
+	if info, err := root.Lstat(name); err == nil && info.IsDir() {
+		return fmt.Errorf("failed to replace target file: %s is a directory", name)
+	}
 	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("failed to replace target file: %w", err)
 	}

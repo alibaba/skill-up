@@ -854,13 +854,20 @@ func TestNoneRuntime_UploadFile_LinkedTargets(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := tc.makeLink(filepath.Join(outside, tc.linkTo), link); err != nil {
-				t.Skipf("links unavailable: %v", err)
-			}
 
-			// Callers pass both spellings of a workspace path.
+			// Callers pass both spellings of a workspace path. Each one starts
+			// from a fresh link and an untouched host file.
 			uploaded := filepath.Join(rt.Workspace(), filepath.FromSlash(tc.target))
 			for _, target := range []string{filepath.FromSlash(tc.target), uploaded} {
+				if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(hostFile, []byte("host"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.makeLink(filepath.Join(outside, tc.linkTo), link); err != nil {
+					t.Skipf("links unavailable: %v", err)
+				}
 				err := rt.UploadFile(t.Context(), source, target)
 				if (err != nil) != tc.wantErr {
 					t.Fatalf("UploadFile(%s) error = %v, want error %t", target, err, tc.wantErr)
@@ -871,6 +878,28 @@ func TestNoneRuntime_UploadFile_LinkedTargets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNoneRuntime_UploadFile_StateDirectoryTarget(t *testing.T) {
+	t.Parallel()
+	rt := &NoneRuntime{cfg: Config{WorkspaceDir: t.TempDir()}}
+	if err := rt.Create(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte("upload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(rt.Workspace(), ".skill-up", "judge")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.UploadFile(t.Context(), source, filepath.Join(".skill-up", "judge")); err == nil {
+		t.Fatal("UploadFile onto an existing directory succeeded, want an error")
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("directory target was replaced: %v, %v", info, err)
 	}
 }
 
