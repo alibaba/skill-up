@@ -659,7 +659,7 @@ Common fields:
 | `setup_steps` | Init commands executed inside the workspace after the sandbox starts. |
 | `kwargs.base_url` | OpenSandbox service URL; can also be set via `OPENSANDBOX_BASE_URL`. |
 | `kwargs.extensions` | OpenSandbox extension config as a JSON string. |
-| `kwargs.request_timeout_seconds` | Request timeout for the OpenSandbox SDK. |
+| `kwargs.request_timeout_seconds` | Request timeout for the OpenSandbox SDK, as a whole number of seconds such as `"900"`. Defaults to 30 seconds when omitted or `"0"`. A negative value or one that is not a whole number, such as `"15m"`, logs a warning and uses the default. |
 | `kwargs.file_transfer_parallelism` | Concurrency for directory download. |
 
 #### Docker configuration

@@ -109,7 +109,7 @@ environment:
     file_transfer_parallelism: "8"
 ```
 
-Common `kwargs` include `base_url`, `extensions` (a JSON string), `request_timeout_seconds`, and `file_transfer_parallelism`. Authentication comes from `OPENSANDBOX_API_KEY`.
+Common `kwargs` include `base_url`, `extensions` (a JSON string), `request_timeout_seconds`, and `file_transfer_parallelism`. Write `request_timeout_seconds` as a whole number of seconds: a value such as `"15m"` logs a warning and the 30-second default applies. Authentication comes from `OPENSANDBOX_API_KEY`.
 
 ### Docker example
 

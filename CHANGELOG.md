@@ -138,6 +138,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show `prompt changed` in text comparisons when a shared case's recorded
   prompts differ, even if its pass/fail status stayed the same.
 
+- An OpenSandbox `request_timeout_seconds` that is negative or not a whole
+  number, such as `"15m"`, now logs a warning that names the key, the ignored
+  value and the 30-second default used instead. The default used to apply
+  without a message.
+
 - `skill-up run --runtime docker` or `--runtime opensandbox` now rejects
   `environment.agent_home: temporary`, as the same setting in `eval.yaml`
   already did. A dry run with the override used to accept it, and the real

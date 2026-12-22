@@ -19,6 +19,7 @@ import (
 
 	opensandbox "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
 
+	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/platform"
 )
 
@@ -111,6 +112,68 @@ func TestOpenSandboxCreateUsesSDKOptions(t *testing.T) {
 	}
 	if fake.createdDirs[0] != testWorkspaceMount {
 		t.Fatalf("created workspace = %q, want /work", fake.createdDirs[0])
+	}
+}
+
+func TestOpenSandboxCreateWarnsOnInvalidRequestTimeout(t *testing.T) {
+	origCreate := createOpenSandbox
+	t.Cleanup(func() { createOpenSandbox = origCreate })
+	setOpenSandboxTestAuth(t)
+
+	tests := []struct {
+		name        string
+		value       string
+		wantTimeout time.Duration
+		wantWarning bool
+	}{
+		{name: "duration string", value: "15m", wantTimeout: 30 * time.Second, wantWarning: true},
+		{name: "fraction", value: "1.5", wantTimeout: 30 * time.Second, wantWarning: true},
+		{name: "negative", value: "-5", wantTimeout: 30 * time.Second, wantWarning: true},
+		{name: "whole seconds", value: " 900 ", wantTimeout: 15 * time.Minute},
+		{name: "zero selects the default", value: "0", wantTimeout: 30 * time.Second},
+		{name: "unset", value: "", wantTimeout: 30 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// An invalid inherited value would add its own warning to the log.
+			t.Setenv(openSandboxExtensionsEnv, "")
+			var logs bytes.Buffer
+			t.Cleanup(logging.SetOutputForTest(&logs))
+			var gotCfg opensandbox.ConnectionConfig
+			createOpenSandbox = func(_ context.Context, cfg opensandbox.ConnectionConfig, _ opensandbox.SandboxCreateOptions) (openSandboxClient, error) {
+				gotCfg = cfg
+				return &fakeOpenSandbox{}, nil
+			}
+			rt, err := NewOpenSandboxRuntime(Config{
+				Image: "ubuntu:24.04",
+				Kwargs: map[string]string{
+					"base_url":                "https://sandbox.example.test",
+					"request_timeout_seconds": tt.value,
+				},
+			})
+			if err != nil {
+				t.Fatalf("NewOpenSandboxRuntime returned error: %v", err)
+			}
+			if err := rt.Create(context.Background()); err != nil {
+				t.Fatalf("Create returned error: %v", err)
+			}
+
+			if got := gotCfg.GetRequestTimeout(); got != tt.wantTimeout {
+				t.Errorf("effective request timeout = %s, want %s", got, tt.wantTimeout)
+			}
+			got := logs.String()
+			if !tt.wantWarning {
+				if got != "" {
+					t.Errorf("unexpected log output: %q", got)
+				}
+				return
+			}
+			for _, want := range []string{"level=WARNING", "environment.kwargs.request_timeout_seconds", tt.value, "30s"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("log output = %q, want it to contain %q", got, want)
+				}
+			}
+		})
 	}
 }
 
@@ -399,7 +462,7 @@ func TestOpenSandboxConfigParsingHelpers(t *testing.T) {
 		openSandboxKwargReqTimeout:  "5",
 		openSandboxKwargParallelism: "128",
 	}}}
-	if got := rt.resolveRequestTimeout(); got != 5*time.Second {
+	if got := rt.resolveRequestTimeout(context.Background()); got != 5*time.Second {
 		t.Fatalf("resolveRequestTimeout = %s, want 5s", got)
 	}
 	if got := rt.resolveFileTransferParallelism(); got != 64 {
@@ -408,7 +471,7 @@ func TestOpenSandboxConfigParsingHelpers(t *testing.T) {
 
 	rt.cfg.Kwargs[openSandboxKwargReqTimeout] = "-1"
 	rt.cfg.Kwargs[openSandboxKwargParallelism] = "0"
-	if got := rt.resolveRequestTimeout(); got != 0 {
+	if got := rt.resolveRequestTimeout(context.Background()); got != 0 {
 		t.Fatalf("invalid request timeout = %s, want 0", got)
 	}
 	if got := rt.resolveFileTransferParallelism(); got != openSandboxDefaultFileTransferParallelism {

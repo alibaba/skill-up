@@ -652,7 +652,7 @@ func (r *OpenSandboxRuntime) connectionConfig() opensandbox.ConnectionConfig {
 
 func (r *OpenSandboxRuntime) configure(ctx context.Context) {
 	r.baseURL = r.resolveBaseURL()
-	r.requestTimeout = r.resolveRequestTimeout()
+	r.requestTimeout = r.resolveRequestTimeout(ctx)
 	r.extensions = r.resolveExtensions(ctx)
 	r.fileParallelism = r.resolveFileTransferParallelism()
 }
@@ -668,13 +668,15 @@ func openSandboxAuthKey() string {
 	return os.Getenv(openSandboxAPIKeyEnv)
 }
 
-func (r *OpenSandboxRuntime) resolveRequestTimeout() time.Duration {
+func (r *OpenSandboxRuntime) resolveRequestTimeout(ctx context.Context) time.Duration {
 	raw := strings.TrimSpace(r.cfg.Kwargs[openSandboxKwargReqTimeout])
 	if raw == "" {
 		return 0
 	}
 	seconds, err := strconv.Atoi(raw)
 	if err != nil || seconds < 0 {
+		logging.WarnContextf(ctx, "environment.kwargs.%s must be a non-negative whole number of seconds, ignoring %q and using the default of %s",
+			openSandboxKwargReqTimeout, raw, opensandbox.DefaultRequestTimeout)
 		return 0
 	}
 	return time.Duration(seconds) * time.Second
