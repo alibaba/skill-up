@@ -859,15 +859,9 @@ func TestNoneRuntime_UploadFile_LinkedTargets(t *testing.T) {
 			// from a fresh link and an untouched host file.
 			uploaded := filepath.Join(rt.Workspace(), filepath.FromSlash(tc.target))
 			for _, target := range []string{filepath.FromSlash(tc.target), uploaded} {
-				if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(hostFile, []byte("host"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := tc.makeLink(filepath.Join(outside, tc.linkTo), link); err != nil {
-					t.Skipf("links unavailable: %v", err)
-				}
+				resetLinkedTarget(t, hostFile, link, func() error {
+					return tc.makeLink(filepath.Join(outside, tc.linkTo), link)
+				})
 				err := rt.UploadFile(t.Context(), source, target)
 				if (err != nil) != tc.wantErr {
 					t.Fatalf("UploadFile(%s) error = %v, want error %t", target, err, tc.wantErr)
@@ -878,6 +872,20 @@ func TestNoneRuntime_UploadFile_LinkedTargets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// resetLinkedTarget restores the host file and recreates the link at link.
+func resetLinkedTarget(t *testing.T, hostFile, link string, makeLink func() error) {
+	t.Helper()
+	if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostFile, []byte("host"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeLink(); err != nil {
+		t.Skipf("links unavailable: %v", err)
 	}
 }
 
