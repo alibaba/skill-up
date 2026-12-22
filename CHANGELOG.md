@@ -6,16 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Security
 
-- Omit potentially sensitive agent error text from `agent_judge` recovery
-  warnings while retaining the recovery reason and timeout details.
+### Security
 
 - Keep prompt files and the other files skill-up uploads to the workspace's
   `.skill-up/` directory inside the workspace with the `none` runtime. A link
   left there by an earlier agent turn could redirect the next upload and
   overwrite a host file. A linked file is now replaced, and a linked directory
   that leads out of the workspace fails the upload.
+
+### Fixed
+
+- Use prompt-file delivery for resumed Codex turns when the message exceeds
+  the inline limit or the target is Windows, as the first turn and the other
+  resumable engines already do. Follow-up messages were always inline, so on
+  Windows targets they could be truncated near 8 KiB, and the turn recorded no
+  prompt delivery metadata.
+
+## [1.0.0] - 2026-12-22
+
+### Security
+
+- Omit potentially sensitive agent error text from `agent_judge` recovery
+  warnings while retaining the recovery reason and timeout details.
+- Bump the documentation site's `vite` override to `6.4.6` to address
+  GHSA-p4f5-76q4-ffq7 while retaining VitePress 1.x.
 
 ### Added
 
@@ -54,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
   run already did. It used to print the plan and exit 0.
+- Migrate repository examples, `skills/skill-upper`, `e2e/testdata`, and
+  documentation guides to `schema_version: v1`.
+- Update the OpenAI Go SDK to `3.111.0` and OpenTelemetry packages to `1.48.0`.
 
 ### Removed
 
@@ -164,11 +182,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep previously collected artifacts and download readable matches when the
   workspace file listing is incomplete.
 
-- Use prompt-file delivery for resumed Codex turns when the message exceeds
-  the inline limit or the target is Windows, as the first turn and the other
-  resumable engines already do. Follow-up messages were always inline, so on
-  Windows targets they could be truncated near 8 KiB, and the turn recorded no
-  prompt delivery metadata.
+### Upgrade notes and known limitations
+
+- **Schema version (`v1`):** `schema_version: v1` is now the current evaluation
+  configuration schema and default output for `skill-up init`, `skill-up import`,
+  and embedded defaults. Existing `schema_version: v1alpha1` files remain
+  accepted with a deprecation warning.
+- **Removed legacy YAML fields (breaking):** `engine.entry` and
+  `engine.model.params` (including under `judge.engine`), which were previously
+  accepted as no-ops with migration warnings, are removed and now rejected by
+  strict YAML decoding. Migrate to `engine.custom.local.command` / `args` and
+  `engine.kwargs` / `engine.custom.kwargs`, and run `skill-up validate` on each
+  suite before upgrading.
+- **New built-in engine names:** `kiro` / `kiro-cli` and `copilot` /
+  `copilot-cli` are now reserved built-in engines. Existing custom engine
+  wrappers using those names must be renamed.
+- **Host plugins (`1.0.0` / `v1`):** `codex-skill-up` and
+  `@alibaba/dsh-skill-up` now emit `schema_version: v1` observations while
+  continuing to load legacy `v1alpha1` local observations without data loss.
+- **GitHub Action availability:** the official Action's pinned runner image
+  (`action.yml`) is synchronized in a follow-up PR after the `v1.0.0` CLI
+  release artifacts are published.
 
 ## [0.17.0] - 2026-12-08
 
@@ -1357,7 +1391,8 @@ The `v0.5.0` release tag is available at
   project and delivers the end-to-end capability to declare eval environments,
   run cases and emit structured reports as described in [README.md](README.md).
 
-[Unreleased]: https://github.com/alibaba/skill-up/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/alibaba/skill-up/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/alibaba/skill-up/releases/tag/v1.0.0
 [0.17.0]: https://github.com/alibaba/skill-up/releases/tag/v0.17.0
 [0.16.0]: https://github.com/alibaba/skill-up/releases/tag/v0.16.0
 [0.15.0]: https://github.com/alibaba/skill-up/releases/tag/v0.15.0
