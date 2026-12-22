@@ -11,6 +11,8 @@ import (
 )
 
 // DetectAgent constructs an agent implementation for the given engine name.
+//
+//nolint:cyclop // single dispatch table keeps built-in engine lookup and unsupported-engine semantics in one place.
 func DetectAgent(engineName string, cfg Config) (Agent, error) {
 	if cfg.Name == "" {
 		cfg.Name = engineName
@@ -36,6 +38,8 @@ func DetectAgent(engineName string, cfg Config) (Agent, error) {
 		return NewClaudeCodeAgent(cfg), nil
 	case agentkind.Codex:
 		return NewCodexAgent(cfg), nil
+	case agentkind.Copilot, agentkind.CopilotCLIAlias:
+		return detectCopilotAgent(cfg)
 	case agentkind.Kiro, agentkind.KiroCLIAlias:
 		return detectKiroAgent(cfg)
 	case agentkind.OpenCode:

@@ -18,6 +18,8 @@ const (
 	ClaudeCode      = "claude_code"
 	ClaudeCodeAlias = "claude-code"
 	Codex           = "codex"
+	Copilot         = "copilot"
+	CopilotCLIAlias = "copilot-cli"
 	Kiro            = "kiro"
 	KiroCLIAlias    = "kiro-cli"
 	OpenCode        = "opencode"
@@ -33,6 +35,8 @@ var builtinNames = map[string]struct{}{
 	ClaudeCode:      {},
 	ClaudeCodeAlias: {},
 	Codex:           {},
+	Copilot:         {},
+	CopilotCLIAlias: {},
 	Kiro:            {},
 	KiroCLIAlias:    {},
 	OpenCode:        {},
@@ -63,14 +67,22 @@ func IsKiro(name string) bool {
 	return name == Kiro || name == KiroCLIAlias
 }
 
+// IsCopilot identifies both names reserved by the GitHub Copilot CLI adapter.
+func IsCopilot(name string) bool {
+	return name == Copilot || name == CopilotCLIAlias
+}
+
 // KiroCustomConflict explains how to retain a wrapper that predates Kiro support.
 const KiroCustomConflict = "kiro and kiro-cli are built-in engine names: rename engine.name to keep your custom wrapper or remove engine.custom to use Kiro CLI"
+
+// CopilotCustomConflict explains how to retain a wrapper that predates Copilot support.
+const CopilotCustomConflict = "copilot and copilot-cli are built-in engine names: rename engine.name to keep your custom wrapper or remove engine.custom to use GitHub Copilot CLI"
 
 // SupportsVersion reports whether the built-in adapter can select and enforce
 // an engine version.
 func SupportsVersion(name string) bool {
 	switch name {
-	case ClaudeCode, ClaudeCodeAlias, Codex, OpenCode, QwenCode, QwenCodeAlias, QwenAlias:
+	case ClaudeCode, ClaudeCodeAlias, Codex, Copilot, CopilotCLIAlias, OpenCode, QwenCode, QwenCodeAlias, QwenAlias:
 		return true
 	default:
 		return false

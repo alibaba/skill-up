@@ -176,7 +176,7 @@ Agent 评测集不需要 `SKILL.md`，但应显式设置 `skills: []`：省略 `
 
 ```yaml
 # evals/eval.yaml
-schema_version: v1alpha1
+schema_version: v1
 environment:
   type: none
 skills: []
@@ -250,7 +250,7 @@ constraints:
 | 混合对话 | `input.turns` 中混用 `content` 和 `respond`，并配置 `user_simulator.scenario` | 模拟器根据真实对话历史和当前轮指令生成指定轮次的用户回复 |
 | 固定对话 | `input.turns[].content` | 按顺序发送预先写好的用户消息 |
 
-真实的逐轮交互需要引擎支持会话续接。目前 `claude_code`、`codex`、`kiro`、`qodercli`
+真实的逐轮交互需要引擎支持会话续接。目前 `claude_code`、`codex`、`copilot`、`kiro`、`qodercli`
 和 `opencode` 支持；custom engine 需设置 `engine.custom.conversation_mode: stateful`
 并通过 `session_id` 续接会话。普通固定多轮用例在不支持续接的引擎上退化为批量提示；
 用户模拟用例要求支持续接。自主对话的开场算第 1 轮，`max_turns` 限制总轮数；
@@ -353,6 +353,13 @@ secret。runner 镜像是 public 的,无需额外 registry 鉴权。
 主要入参:`engine`、`model`、`provider`、`api-key`、`base-url`、`skill-target`、
 `parallelism`。action 预先把 skill-up 和三个引擎 CLI 烤进 runner 镜像,跑一次
 就是「拉镜像、评测」。完整入参/产出见 [`action.yml`](action.yml)。
+
+> `action.yml` 里 pin 的 runner 镜像 digest 早于 `copilot` 引擎,尚未安装
+> GitHub Copilot CLI。action 代码是烤进镜像里的,所以通过已发布 action 选
+> `engine: copilot` 会在任何 preflight 之前就被当作未知引擎拒绝,调用者也没
+> 有替换容器 action 镜像的办法。镜像需要由仓库方按 `action/Dockerfile` 重建
+> 并把新 digest pin 进 `action.yml`;在此之前请改用其他引擎,或直接运行
+> `skill-up --engine copilot`。
 
 ### 版本引用
 

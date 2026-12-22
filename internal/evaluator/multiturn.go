@@ -1085,6 +1085,16 @@ func lastCompletedResponse(results []TurnResult) string {
 	return ""
 }
 
+// lastExecutedTurn returns the last turn that was not skipped, or nil.
+func lastExecutedTurn(results []TurnResult) *TurnResult {
+	for i := len(results) - 1; i >= 0; i-- {
+		if results[i].Status != TurnSkipped {
+			return &results[i]
+		}
+	}
+	return nil
+}
+
 // multiTurnStatus determines the overall case status from turn results.
 // turns is the case's configured conversation, used to look up the on_fail
 // policy of a failed turn.
@@ -1214,6 +1224,13 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 
 	// All turns completed (or completed + skipped with on_fail=skip_remaining
 	// that still produced judgeable data) — proceed to judge evaluation.
+	// Grade the last executed turn's reply, empty or not. That is the turn
+	// skip_remaining stopped on, or the final turn when all completed.
+	// Normalization keeps an earlier turn's reply when the last executed turn
+	// left no assistant text in the transcript.
+	if last := lastExecutedTurn(turnResults); last != nil {
+		result.FinalMessage = last.Response
+	}
 	turnsTotal := len(turnResults)
 	return e.evaluateCaseSession(ctx, rt, caseCfg, configName, judgeCfg, turnsTotal, runAgent, aggregateSession, result)
 }
