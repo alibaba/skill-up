@@ -802,7 +802,7 @@ input:
 | `qwen_code` | 尚不支持 | 回退为批量模式 |
 | `custom` | 可选启用 | `conversation_mode: stateful` 配合 `SessionInput.session_id`；否则为批量模式 |
 
-当 Agent 不支持会话恢复时，所有轮次内容会拼接为单条 prompt 发送，并记录警告日志。
+当 Agent 不支持会话恢复时，所有脚本轮次会在一次运行中发送，并记录警告日志。
 
 ### 按轮次 Judge 断言
 

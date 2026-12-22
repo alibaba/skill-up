@@ -941,8 +941,8 @@ Capture semantics:
 | `qwen_code` | Not yet | Falls back to batch mode |
 | `custom` | Opt-in | `conversation_mode: stateful` with `SessionInput.session_id`; otherwise batch mode |
 
-When an agent does not implement session resumption, all turns are concatenated
-and sent as a single prompt. A warning is logged.
+When an agent does not implement session resumption, all scripted turns are sent
+in a single run. A warning is logged.
 
 ### Per-turn judge assertions
 
