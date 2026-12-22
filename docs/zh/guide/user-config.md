@@ -38,7 +38,7 @@ embed (空)
 ## Schema
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 
 telemetry:
@@ -176,7 +176,7 @@ skill-up run .\evals\eval.yaml
 `~/.config/skill-up/config.yaml`：
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 telemetry:
   service_name: skill-up
@@ -195,7 +195,7 @@ telemetry:
 在评测目录旁放一份 `./.skill-up.yaml`：
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 runtime_kwargs:
   opensandbox:

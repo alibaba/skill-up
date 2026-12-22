@@ -71,6 +71,28 @@ func (p Provisioner) ValidateMockedFixtures(mcpCfg config.MCPConfig) error {
 	return nil
 }
 
+// ValidateRealServers checks the transport, endpoint and command of each real
+// server with the same rules as Provision. It reads no config_ref file and no
+// environment variable, so credentials and connectivity stay unchecked.
+func ValidateRealServers(mcpCfg config.MCPConfig) error {
+	for _, server := range mcpCfg.Servers {
+		if server.Mode != modeReal {
+			continue
+		}
+		endpoint := strings.TrimSpace(server.Endpoint)
+		command := strings.TrimSpace(server.Command)
+		if configRef := strings.TrimSpace(server.ConfigRef); configRef != "" {
+			// The config_ref file may supply both, so only a transport set
+			// on the server itself can be judged here.
+			endpoint, command = configRef, configRef
+		}
+		if _, err := resolveTransport(server.Name, server.Transport, "", endpoint, command); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p Provisioner) resolveServer(server config.MCPServer, lookupEnv func(string) (string, bool)) (runtime.MCPServerConfig, error) {
 	if err := validateServerMode(server); err != nil {
 		return runtime.MCPServerConfig{}, err

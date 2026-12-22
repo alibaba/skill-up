@@ -138,7 +138,7 @@ my-skill/
 在你的 Skill 目录下创建 `evals/eval.yaml`：
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   type: none                    # 纯文本 Skill 无需容器隔离

@@ -1067,10 +1067,13 @@ func duplicateCaseIDErrors(cases []*CaseConfig) []string {
 
 // validateEngine checks engine.custom against the Custom Engine contract.
 // A non-built-in engine.name requires an engine.custom block; a built-in
-// engine.name ignores engine.custom except for Kiro's reserved names.
+// engine.name ignores engine.custom except for reserved built-in names.
 func validateEngine(engine EngineConfig) []string {
 	if engine.Name == "" {
 		return nil
+	}
+	if agentkind.IsCopilot(engine.Name) && engine.Custom != nil {
+		return []string{agentkind.CopilotCustomConflict}
 	}
 	if agentkind.IsKiro(engine.Name) && engine.Custom != nil {
 		return []string{agentkind.KiroCustomConflict}

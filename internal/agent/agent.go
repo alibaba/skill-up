@@ -233,12 +233,14 @@ type Agent interface {
 // Compile-time interface satisfaction checks for SessionResumer.
 var (
 	_ SessionResumer = (*ClaudeCodeAgent)(nil)
+	_ SessionResumer = (*CopilotAgent)(nil)
 	_ SessionResumer = (*QoderCLIAgent)(nil)
 	_ SessionResumer = (*CodexAgent)(nil)
 	_ SessionResumer = (*KiroAgent)(nil)
 	_ SessionResumer = (*OpenCodeAgent)(nil)
 
 	_ RuntimeReleaser = (*CodexAgent)(nil)
+	_ RuntimeReleaser = (*CopilotAgent)(nil)
 )
 
 // BaseAgent provides common functionality for agents.
