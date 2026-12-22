@@ -1293,7 +1293,7 @@ func antigravityToolResult(step *antigravityStepUpdate) (status, content string,
 	state := strings.TrimSpace(step.State)
 	done := strings.EqualFold(state, "DONE")
 	failed := strings.EqualFold(state, "ERROR")
-	hasOutput := step.ToolInfo != nil && len(step.ToolInfo.Output) > 0 && strings.TrimSpace(string(step.ToolInfo.Output)) != "null"
+	hasOutput := step.ToolInfo != nil && len(step.ToolInfo.Output) > 0 && strings.TrimSpace(string(step.ToolInfo.Output)) != copilotNullJSON
 	hasError := step.ToolInfo != nil && step.ToolInfo.Error != nil
 	if !done && !failed && !hasOutput && !hasError {
 		return "", "", false
@@ -1312,7 +1312,7 @@ func antigravityToolResult(step *antigravityStepUpdate) (status, content string,
 }
 
 func antigravityToolArguments(raw json.RawMessage) map[string]any {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == copilotNullJSON {
 		return nil
 	}
 	var arguments map[string]any
@@ -1327,7 +1327,7 @@ func antigravityToolArguments(raw json.RawMessage) map[string]any {
 }
 
 func antigravityToolOutput(raw json.RawMessage) string {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == copilotNullJSON {
 		return ""
 	}
 	var text string
