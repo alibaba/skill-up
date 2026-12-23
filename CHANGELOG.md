@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input.turns` or `user_simulator.scenario`, including when the rule comes
   from a judge in `eval.yaml`.
 
+- `collect_artifacts` patterns with a leading `./`, such as `./out/*.md`, now
+  match workspace files; they used to collect nothing. `skill-up validate` now
+  rejects a pattern that starts with `/` or contains a `..` segment. Such a
+  pattern usually collected nothing, but one with brace alternatives, such as
+  `{out,tmp/../out}/*.md`, could still match through its other alternative;
+  it is now rejected as a whole and should be written as `out/*.md`.
+
 ## [1.0.0] - 2026-12-22
 
 ### Security
