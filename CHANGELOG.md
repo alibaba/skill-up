@@ -7,7 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Keep prompt files and the other files skill-up uploads to the workspace's
+  `.skill-up/` directory inside the workspace with the `none` runtime. A link
+  left there by an earlier agent turn could redirect the next upload and
+  overwrite a host file. A linked file is now replaced, and a linked directory
+  that leads out of the workspace fails the upload.
+
 ### Fixed
+
+- Use prompt-file delivery for resumed Codex turns when the message exceeds
+  the inline limit or the target is Windows, as the first turn and the other
+  resumable engines already do. Follow-up messages were always inline, so on
+  Windows targets they could be truncated near 8 KiB, and the turn recorded no
+  prompt delivery metadata.
+
+- `benchmark.json` now records `errors: 1` for a run that ended in ERROR, such
+  as an agent crash or a judge error. The field was always 0, so the file did
+  not say that a run had errored. Pass rates and deltas are unchanged.
 
 - Reject `turn_response_contains`, `turn_response_not_contains`,
   `tool_called_in_turn` and `tool_not_called_in_turn` on a case with only
@@ -16,10 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call passed silently. `validate` and `run` now name the rule and ask for
   `input.turns` or `user_simulator.scenario`, including when the rule comes
   from a judge in `eval.yaml`.
-
-- `benchmark.json` now records `errors: 1` for a run that ended in ERROR, such
-  as an agent crash or a judge error. The field was always 0, so the file did
-  not say that a run had errored. Pass rates and deltas are unchanged.
 
 ## [1.0.0] - 2026-12-22
 
