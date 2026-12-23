@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Chinese CLI reference and the `skill-upper` CLI reference now list the
   `markdown` format of `skill-up report`, as the English page already did.
 
+- Reject `turn_response_contains`, `turn_response_not_contains`,
+  `tool_called_in_turn` and `tool_not_called_in_turn` on a case with only
+  `input.prompt`. Such a case records no turn results, so in `success` the rule
+  always failed and in `failure` it never matched: a forbidden response or tool
+  call passed silently. `validate` and `run` now name the rule and ask for
+  `input.turns` or `user_simulator.scenario`, including when the rule comes
+  from a judge in `eval.yaml`.
+
 ## [1.0.0] - 2026-12-22
 
 ### Security
