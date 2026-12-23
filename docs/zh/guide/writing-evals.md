@@ -598,7 +598,7 @@ environment:
 | `setup_steps` | 沙箱创建后在 runtime 工作区内执行的初始化命令 |
 | `kwargs.base_url` | OpenSandbox 服务地址，也可用 `OPENSANDBOX_BASE_URL` 设置 |
 | `kwargs.extensions` | JSON 字符串形式的 OpenSandbox 扩展配置 |
-| `kwargs.request_timeout_seconds` | OpenSandbox SDK 请求超时时间 |
+| `kwargs.request_timeout_seconds` | OpenSandbox SDK 请求超时时间，取整数秒，例如 `"900"`；未配置或为 `"0"` 时默认 30 秒。负数或非整数值（例如 `"15m"`）会输出警告并使用默认值 |
 | `kwargs.file_transfer_parallelism` | 目录下载并发度 |
 
 #### Docker 配置

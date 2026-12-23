@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An OpenSandbox `request_timeout_seconds` that is negative or not a whole
+  number, such as `"15m"`, now logs a warning that names the key, the ignored
+  value and the 30-second default used instead. The default used to apply
+  without a message.
+
 - Use prompt-file delivery for resumed Codex turns when the message exceeds
   the inline limit or the target is Windows, as the first turn and the other
   resumable engines already do. Follow-up messages were always inline, so on
