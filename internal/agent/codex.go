@@ -530,12 +530,22 @@ func (a *CodexAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, 
 	if a.usesProcessSandbox(rt) {
 		sandboxFlag, approvalFlags = codexProcessSandbox, a.mcpApprovalFlags(rt)
 	}
-	cmd := buildCodexResumeCmdWithLastMessage(sessionID, instruction, a.appliedModelName(ctx), a.runProviderConfig(ctx), lastMessagePath, sandboxFlag, approvalFlags+mcpFlags) +
-		" >" + shellQuote(stdoutPath)
+	resumeCmd, promptDelivery, err := deliverPrompt(ctx, rt, opts, instruction, codexResumePromptBuilder(func(prompt string) string {
+		return buildCodexResumeCmdWithLastMessage(sessionID, prompt, a.appliedModelName(ctx), a.runProviderConfig(ctx), lastMessagePath, sandboxFlag, approvalFlags+mcpFlags)
+	}))
+	if err != nil {
+		cleanupCodexRunArtifacts(ctx, rt, runArtifactDir)
+		return &SessionResult{
+			Engine: a.Name(), SessionID: sessionID, ExitCode: 1,
+			DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
+		}, err
+	}
+	cmd := resumeCmd + " >" + shellQuote(stdoutPath)
 
 	result, err := rt.Exec(ctx, cmd, opts)
 	sessionResult, parseErr := a.buildSessionResult(ctx, rt, opts, instruction, start, result, runArtifactDir, lastMessagePath, stdoutPath)
 	if sessionResult != nil {
+		sessionResult.recordPromptDelivery(promptDelivery)
 		sessionResult.SessionID = sessionID
 	}
 	if err != nil {
@@ -1040,6 +1050,17 @@ func buildCodexResumeCmdWithLastMessage(sessionID, instruction, model string, pr
 	cmd += " " + shellQuote(instruction)
 
 	return cmd
+}
+
+// codexResumePromptBuilder pipes a prompt file into the resume command.
+// The "-" prompt argument makes codex exec resume read the prompt from stdin.
+func codexResumePromptBuilder(build func(prompt string) string) promptCommandBuilder {
+	return promptCommandBuilder{
+		Inline: build,
+		StdinFile: func(path string) string {
+			return "cat " + shellQuote(path) + " | " + build("-")
+		},
+	}
 }
 
 func codexProviderFlags(provider codexProviderConfig) string {

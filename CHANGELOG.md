@@ -7,7 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Keep prompt files and the other files skill-up uploads to the workspace's
+  `.skill-up/` directory inside the workspace with the `none` runtime. A link
+  left there by an earlier agent turn could redirect the next upload and
+  overwrite a host file. A linked file is now replaced, and a linked directory
+  that leads out of the workspace fails the upload.
+
 ### Fixed
+
+- Use prompt-file delivery for resumed Codex turns when the message exceeds
+  the inline limit or the target is Windows, as the first turn and the other
+  resumable engines already do. Follow-up messages were always inline, so on
+  Windows targets they could be truncated near 8 KiB, and the turn recorded no
+  prompt delivery metadata.
 
 - Reject `turn_response_contains`, `turn_response_not_contains`,
   `tool_called_in_turn` and `tool_not_called_in_turn` on a case with only
@@ -21,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   drops lines from the workspace diff, and the context manifest records
   `truncated: true` with the full diff size in `original_bytes`. The cut diff
   used to be presented as complete. The lines that are kept are unchanged.
+
+- `collect_artifacts` patterns with a leading `./`, such as `./out/*.md`, now
+  match workspace files; they used to collect nothing. `skill-up validate` now
+  rejects a pattern that starts with `/` or contains a `..` segment. Such a
+  pattern usually collected nothing, but one with brace alternatives, such as
+  `{out,tmp/../out}/*.md`, could still match through its other alternative;
+  it is now rejected as a whole and should be written as `out/*.md`.
 
 ## [1.0.0] - 2026-12-22
 
