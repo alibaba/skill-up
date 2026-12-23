@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -21,6 +22,9 @@ import (
 const (
 	noneDirMode  = 0o755
 	noneFileMode = 0o600
+	// noneStateDir is the workspace directory that holds the files skill-up
+	// uploads for its own use, such as delivered prompts and judge context.
+	noneStateDir = ".skill-up"
 	// noneExecWaitDelay bounds how long Exec waits after ctx-cancel before
 	// forcibly closing the child's stdio pipes. On POSIX,
 	// configureProcessGroup kills the whole tree on cancellation so a short
@@ -151,6 +155,10 @@ func (r *NoneRuntime) Stop(ctx context.Context) error {
 // time, so a fixed mode here would strip the executable bit and break any skill
 // that ships runnable scripts. This matches UploadDir and the opensandbox
 // runtime, both of which already carry the source mode across.
+//
+// A target below the workspace's .skill-up directory is replaced rather than
+// written through, and is refused when a parent directory leads out of the
+// workspace. Elsewhere, symbolic links are followed.
 func (r *NoneRuntime) UploadFile(ctx context.Context, sourcePath, targetPath string) error {
 	info, err := os.Stat(sourcePath)
 	if err != nil {
@@ -161,11 +169,14 @@ func (r *NoneRuntime) UploadFile(ctx context.Context, sourcePath, targetPath str
 		return fmt.Errorf("failed to read source file %s: %w", sourcePath, err)
 	}
 	target := r.pathInWorkspaceOrAbs(targetPath)
+	mode := info.Mode().Perm()
+	if name, err := filepath.Rel(r.workspace, target); err == nil && strings.HasPrefix(name, noneStateDir+string(filepath.Separator)) {
+		return r.replaceStateFile(name, data, mode)
+	}
 	if err := os.MkdirAll(filepath.Dir(target), noneDirMode); err != nil {
 		return fmt.Errorf("failed to create target directory: %w", err)
 	}
 
-	mode := info.Mode().Perm()
 	//nolint:gosec // target is joined with workspace; info.Mode() preserves source permissions
 	if err := os.WriteFile(target, data, mode); err != nil {
 		return err
@@ -175,6 +186,40 @@ func (r *NoneRuntime) UploadFile(ctx context.Context, sourcePath, targetPath str
 	// re-installing over an existing file or under a restrictive umask.
 	//nolint:gosec // target is joined with workspace
 	return os.Chmod(target, mode)
+}
+
+// replaceStateFile writes name, a path relative to the workspace, as a new file.
+// An earlier agent turn could write to the workspace, so any component of name
+// may now be a link to a host file. os.Root refuses a parent that leaves the
+// workspace. Removing the old entry first keeps the write from following a
+// symbolic link, or a hard link, which os.Root cannot detect.
+func (r *NoneRuntime) replaceStateFile(name string, data []byte, mode os.FileMode) error {
+	root, err := os.OpenRoot(r.workspace)
+	if err != nil {
+		return fmt.Errorf("failed to open workspace: %w", err)
+	}
+	defer root.Close() //nolint:errcheck
+	if err := root.MkdirAll(filepath.Dir(name), noneDirMode); err != nil {
+		return fmt.Errorf("failed to create target directory: %w", err)
+	}
+	// Remove also deletes an empty directory; a directory target stays an error.
+	info, err := root.Lstat(name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("failed to replace target file: %w", err)
+	}
+	if err == nil && info.IsDir() {
+		return fmt.Errorf("failed to replace target file: %s is a directory", name)
+	}
+	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("failed to replace target file: %w", err)
+	}
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return fmt.Errorf("failed to create target file: %w", err)
+	}
+	_, writeErr := file.Write(data)
+	// The create mode is subject to the process umask.
+	return errors.Join(writeErr, file.Chmod(mode), file.Close())
 }
 
 // UploadDir recursively copies a directory into the runtime workspace.
