@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overwrite a host file. A linked file is now replaced, and a linked directory
   that leads out of the workspace fails the upload.
 
+### Documentation
+
+- The Chinese CLI reference and the `skill-upper` CLI reference now list the
+  `markdown` format of `skill-up report`, as the English page already did.
+
 ### Fixed
 
 - An OpenSandbox `request_timeout_seconds` that is negative or not a whole

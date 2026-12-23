@@ -267,7 +267,7 @@ skill-up report <path to result.json> [flags]
 
 | Flag           | 默认值                  | 说明                                                |
 | :------------: | :---------------------: | :-------------------------------------------------: |
-| `--format`     | `json`                  | 报告格式：`json` / `junit` / `html`（可多次指定）    |
+| `--format`     | `json`                  | 报告格式：`json` / `junit` / `html` / `markdown`（可多次指定） |
 | `--output-dir` | report.json 同级目录    | 报告输出目录（不存在时自动创建）                     |
 
 ### 示例
@@ -277,7 +277,10 @@ skill-up report <path to result.json> [flags]
 skill-up report result.json --format html
 
 # 同时生成多种格式
-skill-up report result.json --format json --format junit --format html
+skill-up report result.json --format json --format junit --format html --format markdown
+
+# 生成用于 CI 或 PR 评论的 Markdown 摘要
+skill-up report result.json --format markdown
 
 # 指定输出目录
 skill-up report result.json --format html --output-dir ./reports
@@ -290,6 +293,9 @@ skill-up report result.json --format html --output-dir ./reports
 | `json`  | `report.json` | 机器可读的结构化数据，可被其他工具消费                                |
 | `junit` | `report.xml`  | JUnit XML 格式，可被 CI 系统（Jenkins、GitHub Actions 等）解析        |
 | `html`  | `report.html` | 人类可读的可视化报告，用浏览器打开查看                                |
+| `markdown` | `report.md` | 简洁的 Markdown 摘要，适用于 CI 日志和 GitHub PR 评论                |
+
+对于单次运行的报告，`markdown` 仅可用于 `skill-up report`，即对已有的 `result.json` 做离线格式转换。`skill-up run --format`、`skill-up debug report --format`、`skill-up debug judge --report` 以及 `eval.yaml` 的 `report.formats` 目前均不接受该格式。
 
 ---
 
