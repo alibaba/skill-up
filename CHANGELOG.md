@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject `turn_response_contains`, `turn_response_not_contains`,
+  `tool_called_in_turn` and `tool_not_called_in_turn` on a case with only
+  `input.prompt`. Such a case records no turn results, so in `success` the rule
+  always failed and in `failure` it never matched: a forbidden response or tool
+  call passed silently. `validate` and `run` now name the rule and ask for
+  `input.turns` or `user_simulator.scenario`, including when the rule comes
+  from a judge in `eval.yaml`.
+
 - A case's `eval_metadata.json` keeps its assertions when the `without_skill`
   run of a benchmark ends in an error before grading. It used to record
   `"assertions": null` even though the `with_skill` run had been graded.
