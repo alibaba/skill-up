@@ -69,6 +69,9 @@ type ContextMaterial struct {
 
 	InlineContent string `json:"-"`
 	RuntimePath   string `json:"-"`
+	// FileLineLimit is the number of lines kept when the file at RuntimePath
+	// was itself cut, and 0 when that file is complete.
+	FileLineLimit int `json:"-"`
 }
 
 type effectiveJudgeContext struct {
@@ -121,8 +124,7 @@ func MaterializeJudgeContext(ctx context.Context, rt runtime.Runtime, cfg *confi
 	if err := materializeText(ctx, rt, mc, "transcript", "transcript.json", transcriptJSON, effective.transcriptMode, effective.maxBytes); err != nil {
 		return nil, err
 	}
-	diff := limitLines(in.WorkspaceDiff, effective.workspaceDiffMaxLines)
-	if err := materializeText(ctx, rt, mc, "workspace_diff", "workspace.diff", diff, effective.workspaceDiffMode, effective.maxBytes); err != nil {
+	if err := materializeWorkspaceDiff(ctx, rt, mc, in.WorkspaceDiff, effective); err != nil {
 		return nil, err
 	}
 	if err := materializeGeneratedFiles(ctx, rt, mc, in.GeneratedFiles, effective.generatedFilesMode, effective.maxBytes); err != nil {
@@ -271,6 +273,23 @@ func materializeText(ctx context.Context, rt runtime.Runtime, mc *MaterializedCo
 	}
 	mc.Manifest.Materials = append(mc.Manifest.Materials, material.ContextMaterialManifest)
 	mc.Materials = append(mc.Materials, material)
+	return nil
+}
+
+func materializeWorkspaceDiff(ctx context.Context, rt runtime.Runtime, mc *MaterializedContext, diff string, effective effectiveJudgeContext) error {
+	limited := limitLines(diff, effective.workspaceDiffMaxLines)
+	if err := materializeText(ctx, rt, mc, "workspace_diff", "workspace.diff", limited, effective.workspaceDiffMode, effective.maxBytes); err != nil {
+		return err
+	}
+	manifest := &mc.Manifest.Materials[len(mc.Manifest.Materials)-1]
+	if len(limited) == len(diff) || manifest.Mode == judgeContextModeOmit {
+		return nil
+	}
+	manifest.OriginalBytes = len(diff)
+	manifest.Truncated = true
+	material := &mc.Materials[len(mc.Materials)-1]
+	material.ContextMaterialManifest = *manifest
+	material.FileLineLimit = effective.workspaceDiffMaxLines
 	return nil
 }
 

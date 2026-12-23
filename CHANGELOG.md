@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input.turns` or `user_simulator.scenario`, including when the rule comes
   from a judge in `eval.yaml`.
 
+- `agent_judge` is now told when `judge.context.limits.workspace_diff_max_lines`
+  drops lines from the workspace diff, and the context manifest records
+  `truncated: true` with the full diff size in `original_bytes`. The cut diff
+  used to be presented as complete. The lines that are kept are unchanged.
+
 - `collect_artifacts` patterns with a leading `./`, such as `./out/*.md`, now
   match workspace files; they used to collect nothing. `skill-up validate` now
   rejects a pattern that starts with `/` or contains a `..` segment. Such a

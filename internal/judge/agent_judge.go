@@ -1005,7 +1005,10 @@ func appendReviewMaterials(sb *strings.Builder, materialized *MaterializedContex
 	sb.WriteString("| --- | --- | --- | ---: | --- |\n")
 	for _, m := range materialized.Materials {
 		notes := ""
-		if m.Truncated {
+		switch {
+		case m.FileLineLimit > 0:
+			notes = fmt.Sprintf("truncated to the first %d lines, in the file at path too; later lines are not available", m.FileLineLimit)
+		case m.Truncated:
 			notes = "inline excerpt truncated; full text is at path"
 		}
 		fmt.Fprintf(sb, "| %s | %s | %s | %d | %s |\n", materialLabel(m), m.Mode, materialPromptPath(m), m.OriginalBytes, notes)
@@ -1015,7 +1018,10 @@ func appendReviewMaterials(sb *strings.Builder, materialized *MaterializedContex
 			continue
 		}
 		fmt.Fprintf(sb, "\n### Inline Material: %s\n", materialLabel(m))
-		if m.Truncated {
+		switch {
+		case m.FileLineLimit > 0:
+			fmt.Fprintf(sb, "The text below is truncated. The file at the path above holds only the first %d lines; later lines are not available.\n", m.FileLineLimit)
+		case m.Truncated:
 			sb.WriteString("The excerpt below is truncated; read the full file at the path above if needed.\n")
 		}
 		fence := materialFence(m.InlineContent)
