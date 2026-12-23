@@ -79,6 +79,40 @@ func TestDeliverPrompt_FileAboveThreshold(t *testing.T) {
 	}
 }
 
+func TestDeliverPrompt_InlineSizeHook(t *testing.T) {
+	t.Setenv(envPromptInlineMaxBytes, "64")
+	rt := &promptDeliveryTestRuntime{workspace: t.TempDir()}
+	inline := func(prompt string) string { return "run " + shellQuote(prompt) }
+	builder := promptCommandBuilder{
+		Inline:     inline,
+		InlineSize: func(prompt string) int { return len([]byte(inline(prompt))) },
+		StdinFile:  func(path string) string { return "cat " + shellQuote(path) + " | run" },
+	}
+
+	quoteHeavy := strings.Repeat("'", 32)
+	cmd, meta, err := deliverPrompt(context.Background(), rt, ExecOptions{}, quoteHeavy, builder)
+	if err != nil {
+		t.Fatalf("deliverPrompt returned error: %v", err)
+	}
+	if meta.Mode != promptDeliveryModeFile {
+		t.Fatalf("mode = %q, want file when quoted inline size exceeds threshold", meta.Mode)
+	}
+	if strings.Contains(cmd, quoteHeavy) || !strings.Contains(cmd, "cat ") {
+		t.Fatalf("quote-heavy prompt should use file delivery: %q", cmd)
+	}
+	if rt.uploadedContent != quoteHeavy {
+		t.Fatalf("uploaded prompt mismatch")
+	}
+
+	cmd, meta, err = deliverPrompt(context.Background(), rt, ExecOptions{}, "short", builder)
+	if err != nil {
+		t.Fatalf("deliverPrompt returned error: %v", err)
+	}
+	if meta.Mode != promptDeliveryModeInline || cmd != "run 'short'" {
+		t.Fatalf("small prompt should stay inline: mode=%q cmd=%q", meta.Mode, cmd)
+	}
+}
+
 func TestDeliverPrompt_RequiresInlineBuilder(t *testing.T) {
 	t.Setenv(envPromptInlineMaxBytes, "16")
 	rt := &promptDeliveryTestRuntime{workspace: t.TempDir()}

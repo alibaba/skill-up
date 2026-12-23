@@ -88,7 +88,7 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / copilot / kiro / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / copilot / antigravity (agy) / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # 可选的 CLI 具体版本；语义见下文
   # kwargs:
   #   trust_tools: fs_read         # kiro 可选：以逗号分隔的工具 ID
@@ -223,7 +223,7 @@ workspace，因此 `collect_artifacts` 的 glob 不会（也不应）命中它�
 
 ### 自定义 Engine（Custom Engine）
 
-当 `engine.name` 不是内置引擎（`claude_code` / `codex` / `copilot` / `kiro` / `opencode` / `qodercli` / `qwen_code`）时，必须再写一个 `engine.custom` 段来告诉 skill-up 怎么调用你的 Agent。`transport: local`（在 runtime 内执行命令）和 `transport: http`（调用 HTTP agent 服务）均已支持。
+当 `engine.name` 不是内置引擎（`claude_code` / `codex` / `copilot` / `antigravity (agy)` / `kiro` / `opencode` / `qodercli` / `qwen_code`）时，必须再写一个 `engine.custom` 段来告诉 skill-up 怎么调用你的 Agent。`transport: local`（在 runtime 内执行命令）和 `transport: http`（调用 HTTP agent 服务）均已支持。
 
 ```yaml
 engine:
@@ -1471,6 +1471,68 @@ Copilot cloud agent、Copilot code review、远程会话、云沙箱以及内置
 `github-mcp-server`（需要 GitHub 登录）。适配器不使用 `--acp`。完全未设置
 `COPILOT_PROVIDER_API_KEY` 的 BYOK 运行尚未验证，目前只测试过字面量 mock
 密钥。GitHub Action 的 Dockerfile 会安装固定版本的 Copilot CLI。
+
+### Antigravity CLI
+
+将 `engine.name` 设为 `antigravity`（别名 `antigravity-cli`、`agy`），底层使用
+`agy` CLI。`environment.type: none` 时，skill-up 使用已安装的 `agy` 命令；已有的
+`antigravity`、`antigravity-cli` 或 `agy` 自定义包装器必须改名（例如
+`engine.name: local-antigravity`）。在隔离 runtime 中，skill-up 从版本化 GCS
+tarball 安装固定的 1.6.0 构建（`1.6.0-6289397793030144`），并校验公布的 SHA512
+摘要；仅支持 Darwin/Linux 的六个平台（`linux_amd64`、`linux_arm64`、
+`linux_amd64_musl`、`linux_arm64_musl`、`darwin_amd64`、`darwin_arm64`），
+不支持 Windows。适配器不使用 `install.sh`，并在安装和每次运行中传入
+`AGY_CLI_DISABLE_AUTO_UPDATE=true`。只有 1.6.0 有固定产物，其他
+`engine.version` 会报错。
+
+要连接 OpenAI 兼容端点或本地 mock，skill-up 将解析后的连接注入子进程环境。
+`AGY_LLM_GATEWAY_*` 变量来自 1.6.0 二进制实测，不在公开文档中，按 1.6.0 固定：
+
+| 变量 | 用途 |
+| --- | --- |
+| `AGY_LLM_GATEWAY_URL` | OpenAI 兼容端点 base URL |
+| `AGY_LLM_GATEWAY_API_KEY` | 端点 API key |
+| `AGY_LLM_GATEWAY_MODELS` | 来自 `engine.model.name` / `--model` 的模型 ID |
+| `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | `openai`（网关默认 wire 协议） |
+
+未配置凭据时沿用运行环境内的 Antigravity 登录态。使用 `gemini` provider 时，
+改为使用 `GOOGLE_GEMINI_BASE_URL` 和 `GEMINI_API_KEY`，并传入
+`--settings '{"modelProvider":"gemini"}'`。`--model` 会原样传给 CLI，由 CLI
+校验 slug；未知 slug 会被 `agy` 拒绝并返回非零退出码。
+
+最小本地 mock 运行示例：
+
+```yaml
+# eval.yaml
+engine:
+  name: antigravity
+  model:
+    name: mock-model-1
+    base_url: http://127.0.0.1:8791/v1
+```
+
+```bash
+skill-up run ./evals/eval.yaml --api-key mock-antigravity-key
+```
+
+Antigravity 从 `.agents/skills/<name>/SKILL.md` 发现项目 Skill。MCP 配置按
+runtime 隔离：运行前写入工作区 `<workspace>/.agents/mcp_config.json`（文件
+`0600`、目录 `0700`），写前备份，运行后还原或删除；不会碰全局
+`~/.gemini/config/mcp_config.json`。若 MCP 配置包含已解析的模型凭据则拒绝运行。
+还原失败时，skill-up 会尽力删除含密钥文件并在 SessionResult 中加一条 warning。
+多轮用例通过 `--conversation <conversation_id>` 恢复；usage 为累计值，适配器会
+换算为每轮 delta。
+
+> **工具策略与沙箱：** 每次 headless 运行都会传入
+> `--dangerously-skip-permissions`，自动批准全部工具。这**不是**沙箱边界。
+> 评测不可信 Skill 时请使用 `environment.type: docker` 或 `opensandbox`；
+> 在 `none` 上工具会以宿主机权限执行。skill-up 不写 `permissions.allow`，也不
+> 覆盖用户的 settings。
+
+**限制。** Antigravity 暂不支持 `environment.agent_home: temporary`
+（`isolated_home.go` 只支持 `claude_code`、`codex` 和 `copilot`）。GitHub
+Action 的 `action/main.py` 中 `ENGINE_PROTOCOL` 不包含 Antigravity，选择它会
+抛出 `ValueError`。Windows 不支持。
 
 ### OpenCode 引擎
 

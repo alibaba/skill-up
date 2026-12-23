@@ -22,6 +22,8 @@ const (
 	ProtocolAnthropic = credential.ProtocolAnthropic
 	// ProtocolOpenAI is the OpenAI-compatible protocol used by Codex and Qwen Code.
 	ProtocolOpenAI = credential.ProtocolOpenAI
+	// ProtocolGemini is Antigravity's native Gemini API protocol.
+	ProtocolGemini Protocol = "gemini"
 	// ProtocolQoder is Qoder CLI's managed local protocol and authentication flow.
 	ProtocolQoder = credential.ProtocolQoder
 	// ProtocolKiro uses Kiro CLI's native connection.
@@ -77,6 +79,8 @@ func CapabilitiesForEngine(engineName string) Capabilities {
 		}
 	case agentkind.Copilot, agentkind.CopilotCLIAlias:
 		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
+	case agentkind.Antigravity, agentkind.AntigravityCLIAlias, agentkind.AgyAlias:
+		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
 	case agentkind.Kiro, agentkind.KiroCLIAlias:
 		return Capabilities{Protocol: ProtocolKiro, ModelPolicy: ModelPolicyPassthrough, SupportedKwargs: []string{KwargTrustTools}}
 	case agentkind.OpenCode:
@@ -113,6 +117,9 @@ func ResolveAdapterConfig(params credential.ResolvedAgentConfig, resolver *crede
 	capabilities := CapabilitiesForEngine(params.Engine)
 	if params.Engine == agentkind.OpenCode && params.Provider == agentProviderAnthropic {
 		capabilities.Protocol = ProtocolAnthropic
+	}
+	if agentkind.IsAntigravity(params.Engine) && strings.EqualFold(strings.TrimSpace(params.Provider), "gemini") {
+		capabilities.Protocol = ProtocolGemini
 	}
 	params.Protocol = string(capabilities.Protocol)
 	connection := resolveModelConnection(params, resolver, capabilities.Protocol)
