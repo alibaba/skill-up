@@ -43,6 +43,10 @@ func Register(secrets ...string) {
 			continue
 		}
 		values[secret] = struct{}{}
+		trimmed := strings.TrimSpace(secret)
+		if len(trimmed) >= 8 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid([]byte(trimmed)) {
+			values[trimmed] = struct{}{}
+		}
 		if encoded, err := json.Marshal(secret); err == nil {
 			values[string(encoded[1:len(encoded)-1])] = struct{}{}
 		}

@@ -83,19 +83,20 @@ func redactJSONAssignment(line []byte, current *strings.Replacer) ([]byte, bool)
 	return bytes.Join([][]byte{[]byte(redactText(string(line[:start]), current)), safe, []byte(redactText(string(line[end:]), current))}, nil), true
 }
 
-// redactJSON scans complete JSON values with Decoder.Token. It only rewrites
-// individual string tokens (or explicit numeric credential fields), leaving
-// other numeric tokens and the surrounding formatting byte-for-byte intact.
+// redactJSON scans complete JSON values with Decoder.Token. It rewrites
+// individual string tokens, explicit numeric credential fields, or complete
+// registered credential containers. Other numeric tokens and formatting remain intact.
 func redactJSON(data []byte, current *strings.Replacer) ([]byte, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var result bytes.Buffer
 	var field string
-	previous, written, depth := 0, 0, 0
+	previous, written := 0, 0
+	var containers []jsonContainer
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
-			if previous == 0 || depth != 0 {
+			if previous == 0 || len(containers) != 0 {
 				return nil, false
 			}
 			if written == 0 {
@@ -112,9 +113,13 @@ func redactJSON(data []byte, current *strings.Replacer) ([]byte, bool) {
 		previous = end
 		if delim, ok := token.(json.Delim); ok {
 			if delim == '{' || delim == '[' {
-				depth++
+				containers = append(containers, jsonContainer{start: start, written: written, bufferLen: result.Len()})
 			} else {
-				depth--
+				last := containers[len(containers)-1]
+				containers = containers[:len(containers)-1]
+				if redactRegisteredContainer(data, &result, last, end, delim) {
+					written = end
+				}
 			}
 		}
 		valueField := field
@@ -130,6 +135,33 @@ func redactJSON(data []byte, current *strings.Replacer) ([]byte, bool) {
 		result.Write(replacement)
 		written = end
 	}
+}
+
+type jsonContainer struct {
+	start, written, bufferLen int
+}
+
+// redactRegisteredContainer removes a complete registered document while
+// retaining its JSON container type and discarding partial token replacements.
+func redactRegisteredContainer(data []byte, result *bytes.Buffer, container jsonContainer, end int, delim json.Delim) bool {
+	if !registeredCredentialDocument(data[container.start:end]) {
+		return false
+	}
+	result.Truncate(container.bufferLen)
+	result.Write(data[container.written:container.start])
+	if delim == '}' {
+		result.WriteString("{}")
+	} else {
+		result.WriteString("[]")
+	}
+	return true
+}
+
+func registeredCredentialDocument(data []byte) bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	_, registered := values[string(data)]
+	return registered
 }
 
 func skipSeparators(data []byte, start int) int {

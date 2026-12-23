@@ -58,3 +58,28 @@ func TestJSONRedactionMasksRegisteredJSONShapedString(t *testing.T) {
 		t.Fatal("JSON-shaped string credential was not redacted")
 	}
 }
+
+func TestJSONRedactionMasksWholeRegisteredDocument(t *testing.T) {
+	const document = `{"id":"synthetic-entire-document","note":"example document credential","secret":"opaque-synthetic-value-for-testing"}`
+	const array = `["synthetic-registered-document-array",42]`
+	Register(" \n" + document + "\n", array)
+	for _, tc := range []struct{ name, input, want string }{
+		{"object", document, "{}"},
+		{"array", array, "[]"},
+		{"whitespace", " \n" + document + "\n", " \n{}\n"},
+		{"jsonl", document + "\n" + `{"duration_ms":42}` + "\n", "{}\n" + `{"duration_ms":42}` + "\n"},
+		{"nested", `{"duration_ms":42,"credential":` + document + "}", `{"duration_ms":42,"credential":{}}`},
+		{"concatenated", document + array, "{}[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Bytes([]byte(tc.input))
+			if string(got) != tc.want || !bytes.Equal(Bytes(got), got) {
+				t.Fatal("registered JSON document was not safely redacted")
+			}
+			safe, err := Artifact([]byte(tc.input))
+			if err != nil || !bytes.Equal(safe, got) {
+				t.Fatal("registered JSON document escaped artifact sanitization")
+			}
+		})
+	}
+}
