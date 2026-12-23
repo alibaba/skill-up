@@ -941,8 +941,8 @@ Capture semantics:
 | `qwen_code` | Not yet | Falls back to batch mode |
 | `custom` | Opt-in | `conversation_mode: stateful` with `SessionInput.session_id`; otherwise batch mode |
 
-When an agent does not implement session resumption, all turns are concatenated
-and sent as a single prompt. A warning is logged.
+When an agent does not implement session resumption, all scripted turns are sent
+in a single run. A warning is logged.
 
 ### Per-turn judge assertions
 
@@ -967,6 +967,19 @@ judge:
         turn: 2
         name: delete_file
 ```
+
+These rules read turn results, which only a case with `input.turns` or
+`user_simulator.scenario` records. Validation rejects them on a case that has
+only `input.prompt`, whether the rule sits in the case's own judge or in a judge
+the case inherits from `eval.yaml`.
+
+The engine must also support session resumption (see the Agent support matrix
+above). An engine that falls back to batch mode, such as `qwen_code`, gets all
+scripted turns in a single run and records no turn results. Validation accepts
+the case, but every per-turn rule then counts as not met: a `success` rule
+fails, and a `failure` rule never fires, so `tool_called_in_turn` under
+`failure` can miss a tool call. For batch-mode runs, use the run-wide rules such
+as `tool_called`.
 
 Failure behavior:
 
