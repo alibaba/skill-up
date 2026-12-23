@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Correct the writing-evals guide (English and Chinese): an omitted
+  `cases.defaults.max_turns` defaults to 10, not 12.
+
 ### Security
 
 - Keep prompt files and the other files skill-up uploads to the workspace's

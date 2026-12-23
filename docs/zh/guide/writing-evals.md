@@ -105,7 +105,7 @@ cases:
     - evals/cases/edge-case.yaml
   defaults:                       # 用例默认值
     timeout_seconds: 300          # 超时时间（秒），默认 300
-    max_turns: 12                 # 最大交互轮数，默认 12
+    max_turns: 12                 # 最大交互轮数，默认 10
     collect_artifacts:            # 用 glob 指定要下载的 workspace 产物文件（见下文）
       - "**/*.json"
       - "report/**"
