@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -423,6 +424,66 @@ func TestRunner_WriteResults_UsesStderrWhenFinalMessageEmpty(t *testing.T) {
 	}
 	if reportResult.CaseResults[0].Response != "agent failed: boom" {
 		t.Fatalf("unexpected report response: %q", reportResult.CaseResults[0].Response)
+	}
+}
+
+func TestRunner_WriteResults_EvalMetadataKeepsAssertionsWhenOneConfigurationErrors(t *testing.T) {
+	graded := func(configuration string) evaluator.EvalResult {
+		return evaluator.EvalResult{
+			CaseID:        "case-1",
+			CaseName:      "Test Case",
+			Prompt:        "Do something",
+			Status:        judge.StatusPass,
+			SessionResult: &agent.SessionResult{FinalMessage: "Done"},
+			Configuration: configuration,
+			Grading: &judge.Result{
+				Status:           judge.StatusPass,
+				AssertionResults: []judge.AssertionResult{{Text: "output correct", Passed: true, Evidence: "matched"}},
+				Summary:          judge.ResultSummary{Passed: 1, Total: 1, PassRate: 1.0},
+			},
+		}
+	}
+	errored := func(configuration string) evaluator.EvalResult {
+		return evaluator.EvalResult{
+			CaseID:        "case-1",
+			CaseName:      "Test Case",
+			Prompt:        "Do something",
+			Status:        judge.StatusError,
+			SessionResult: &agent.SessionResult{Stderr: "agent failed"},
+			Configuration: configuration,
+			Error:         errors.New("agent failed"),
+		}
+	}
+	tests := []struct {
+		name    string
+		results []evaluator.EvalResult
+	}{
+		{name: "baseline errors", results: []evaluator.EvalResult{graded("with_skill"), errored("without_skill")}},
+		{name: "with_skill errors", results: []evaluator.EvalResult{errored("with_skill"), graded("without_skill")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewRunner(&config.EvalConfig{Benchmark: config.BenchmarkConfig{Enabled: true}}, nil, nil, credential.ResolvedAgentConfig{})
+			if err := r.InitWorkspace(t.TempDir(), "test-skill", 1); err != nil {
+				t.Fatalf("InitWorkspace failed: %v", err)
+			}
+			if err := r.WriteResults(context.Background(), tt.results, "test-skill", "/path/to/skill", 1, nil, time.Time{}, time.Time{}); err != nil {
+				t.Fatalf("WriteResults failed: %v", err)
+			}
+
+			data, err := os.ReadFile(filepath.Join(r.workspace.CaseDir("case-1"), "eval_metadata.json"))
+			if err != nil {
+				t.Fatalf("read eval_metadata.json: %v", err)
+			}
+			var got report.EvalMetadata
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatalf("unmarshal eval_metadata.json: %v", err)
+			}
+			want := report.EvalMetadata{EvalName: "Test Case", Prompt: "Do something", Assertions: []string{"output correct"}}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("eval_metadata.json = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

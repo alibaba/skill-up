@@ -206,7 +206,7 @@ end note
 
 - `AnthropicGrading`: contains `expectations` (per-assertion text / passed / evidence) and `summary` (passed / failed / total / pass_rate)
 - `ConvertToAnthropicGrading()`: converts the internal `judge.Result` into the Anthropic format
-- `EvalMetadata`: corresponds to per-case `eval_metadata.json` (eval_id / eval_name / prompt / assertions)
+- `EvalMetadata`: corresponds to per-case `eval_metadata.json` (eval_id / eval_name / prompt / assertions). Both configurations of a benchmark case share the file; when only one of them was graded, it records that run's assertions
 
 ### benchmark.json (`benchmark.go` + `benchmark_anthropic.go`)
 

@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{out,tmp/../out}/*.md`, could still match through its other alternative;
   it is now rejected as a whole and should be written as `out/*.md`.
 
+- A case's `eval_metadata.json` keeps its assertions when the `without_skill`
+  run of a benchmark ends in an error before grading. It used to record
+  `"assertions": null` even though the `with_skill` run had been graded.
+
 ## [1.0.0] - 2026-12-22
 
 ### Security
