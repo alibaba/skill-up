@@ -13,6 +13,7 @@ import (
 	"github.com/yuin/goldmark/text"
 
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
@@ -394,6 +395,7 @@ func markdownTableCell(s string) string {
 // span, the table's own escape is enough because the renderer removes it
 // before the span is read. GitHub and goldmark render both forms the same way.
 func markdownBenchmarkCell(s string) string {
+	s = redact.Text(s)
 	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
 	inCode := markdownCodeSpanBytes(s)
 	var b strings.Builder
@@ -449,6 +451,7 @@ func markdownCodeSpanBytes(s string) []bool {
 }
 
 func markdownText(s string) string {
+	s = redact.Text(s)
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	return html.EscapeString(strings.TrimSpace(s))

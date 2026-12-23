@@ -53,8 +53,13 @@ jobs:
         env:
           SKILL_UP_E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts
 
+      - name: Sanitize e2e workspace artifacts
+        id: sanitize
+        if: always()
+        run: go run ./internal/redact/cmd e2e-artifacts
+
       - name: Upload e2e workspace artifacts
-        if: always() && hashFiles('e2e-artifacts/**') != ''
+        if: always() && steps.sanitize.outcome == 'success' && hashFiles('e2e-artifacts/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-windows-workspaces

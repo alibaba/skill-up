@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 // Output is the writer used by all ui functions. Override it in tests
@@ -94,6 +96,6 @@ var mu sync.Mutex
 
 func mustPrintf(format string, args ...any) {
 	mu.Lock()
-	_, _ = fmt.Fprintf(Output, format, args...)
+	_, _ = fmt.Fprint(Output, redact.Text(fmt.Sprintf(format, args...)))
 	mu.Unlock()
 }

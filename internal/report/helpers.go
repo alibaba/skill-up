@@ -3,10 +3,13 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 // writeJSONFile marshals v as indented JSON and writes it to path.
@@ -18,7 +21,7 @@ func writeJSONFile(path string, v any, desc string) error {
 	}
 	data = append(data, '\n')
 
-	if err := os.WriteFile(path, data, filePerm); err != nil {
+	if err := os.WriteFile(path, redact.Bytes(data), filePerm); err != nil {
 		return fmt.Errorf("write %s %s: %w", desc, path, err)
 	}
 	return nil
@@ -26,8 +29,14 @@ func writeJSONFile(path string, v any, desc string) error {
 
 // writeToOutput opens path for writing or falls back to stdout when path is empty.
 func writeToOutput(path, desc string, fn func(w io.Writer) error) (err error) {
+	var buffer bytes.Buffer
+	if err := fn(&buffer); err != nil {
+		return err
+	}
+	data := redact.Bytes(buffer.Bytes())
 	if path == "" {
-		return fn(os.Stdout)
+		_, err := os.Stdout.Write(data)
+		return err
 	}
 
 	f, ferr := os.Create(path)
@@ -40,5 +49,6 @@ func writeToOutput(path, desc string, fn func(w io.Writer) error) (err error) {
 		}
 	}()
 
-	return fn(f)
+	_, err = f.Write(data)
+	return err
 }

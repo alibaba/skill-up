@@ -581,3 +581,17 @@ test('redaction covers credential assignments', () => {
   assert.equal(result.text, '[REDACTED] [REDACTED] [REDACTED]')
   assert.deepEqual(result.categories, ['secret_assignment'])
 })
+
+test('redaction covers a bare configured credential', () => {
+  const value = 'synthetic-dsh-credential-12345'
+  const previous = process.env.DASHSCOPE_API_KEY
+  try {
+    process.env.DASHSCOPE_API_KEY = value
+    const result = redact(`provider says ${value}`)
+    assert.equal(result.text, 'provider says [REDACTED]')
+    assert.ok(result.categories.includes('credential_value'))
+  } finally {
+    if (previous === undefined) delete process.env.DASHSCOPE_API_KEY
+    else process.env.DASHSCOPE_API_KEY = previous
+  }
+})

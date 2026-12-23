@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/alibaba/skill-up/internal/agent"
@@ -58,6 +59,25 @@ func TestDownloadArtifactsIntoDirRejectsOutsideTarget(t *testing.T) {
 	e.downloadArtifactsIntoDir(context.Background(), nil, "agent/run", target, nil)
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("downloadArtifactsIntoDir created outside target %s, stat err=%v", target, err)
+	}
+}
+
+func TestDownloadArtifactRedactsBeforePublishing(t *testing.T) {
+	value := "synthetic-collected-artifact-key-12345"
+	t.Setenv("DASHSCOPE_API_KEY", value)
+	rt := newNoneRuntimeWithFiles(t, map[string]string{"report.txt": "provider output " + value})
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if err := downloadIntoRoot(context.Background(), rt, root, "report.txt", "output.txt"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := root.ReadFile("output.txt")
+	if err != nil || strings.Contains(string(data), value) || !strings.Contains(string(data), "REDACTED") {
+		t.Fatal("collected artifact exposed credential")
 	}
 }
 

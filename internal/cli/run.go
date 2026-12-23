@@ -26,6 +26,7 @@ import (
 	"github.com/alibaba/skill-up/internal/judge"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runner"
 	"github.com/alibaba/skill-up/internal/ui"
 	"github.com/alibaba/skill-up/internal/userconfig"
@@ -462,7 +463,7 @@ func printCaseErrors(stderr io.Writer, results []evaluator.EvalResult) {
 			errMsg = result.Error.Error()
 		}
 
-		_, _ = fmt.Fprintf(stderr, "[ERROR] case %s: %s\n", caseID, errMsg) //nolint:forbidigo
+		_, _ = fmt.Fprintf(stderr, "[ERROR] case %s: %s\n", redact.Text(caseID), redact.Text(errMsg)) //nolint:forbidigo
 	}
 }
 

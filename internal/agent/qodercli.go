@@ -139,7 +139,7 @@ func (a *QoderCLIAgent) CheckCredentials(ctx context.Context) error {
 //
 //nolint:dupl
 func (a *QoderCLIAgent) Run(ctx context.Context, rt Runtime, opts ExecOptions, messages []transcript.Message) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if err := requireBashTargetShell(rt); err != nil {
 		return nil, fmt.Errorf("%s: %w", a.Name(), err)
 	}
@@ -396,7 +396,7 @@ func parseQoderSessionID(output string) string {
 // message. If sessionID is empty, it starts a new session (first turn).
 // This implements the SessionResumer interface for multi-turn evaluation.
 func (a *QoderCLIAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, message transcript.Message, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if sessionID == "" {
 		// First turn — delegate to Run which creates a new session.
 		return a.Run(ctx, rt, opts, []transcript.Message{message})

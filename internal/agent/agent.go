@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/internal/shellquote"
 	"github.com/alibaba/skill-up/internal/tokenusage"
@@ -264,6 +264,18 @@ const (
 // NewBaseAgent creates a new BaseAgent with the given config.
 // It preserves the resolved config passed from the caller.
 func NewBaseAgent(cfg Config) BaseAgent {
+	redact.Register(cfg.APIKey)
+	redact.RegisterEnv(cfg.EnvVars)
+	if cfg.Custom != nil {
+		for _, value := range cfg.Custom.Env {
+			redact.Register(value)
+		}
+		redact.RegisterEnv(cfg.Custom.Kwargs)
+		if cfg.Custom.HTTP != nil {
+			redact.RegisterEnv(cfg.Custom.HTTP.Headers)
+		}
+	}
+	redact.RegisterEnv(cfg.Kwargs)
 	if cfg.EnvVars == nil {
 		cfg.EnvVars = make(map[string]string)
 	}
@@ -381,13 +393,20 @@ func persistSessionArtifact(ctx context.Context, rt Runtime, artifactDir, target
 	if artifactDir != "" {
 		return writeLocalArtifact(artifactDir, filepath.Base(targetPath), content)
 	}
-	if err := persistRuntimeArtifact(ctx, rt, targetPath, content); err != nil {
+	if err := persistRuntimeArtifact(ctx, rt, targetPath, redact.Text(content)); err != nil {
 		return "", err
 	}
 	return targetPath, nil
 }
 
 func writeLocalArtifact(artifactDir, fileName, content string) (string, error) {
+	if redact.Text(fileName) != fileName {
+		return "", errors.New("artifact name contains a credential")
+	}
+	safe, err := redact.Artifact([]byte(content))
+	if err != nil {
+		return "", err
+	}
 	path := filepath.Join(artifactDir, filepath.Base(fileName))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("create artifact directory: %w", err)
@@ -396,7 +415,7 @@ func writeLocalArtifact(artifactDir, fileName, content string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("write artifact file %s: %w", path, err)
 	}
-	if _, err := io.WriteString(f, content); err != nil {
+	if _, err := f.Write(safe); err != nil {
 		_ = f.Close()
 		return "", fmt.Errorf("write artifact file %s: %w", path, err)
 	}
@@ -407,31 +426,38 @@ func writeLocalArtifact(artifactDir, fileName, content string) (string, error) {
 }
 
 func downloadSessionArtifact(ctx context.Context, rt Runtime, artifactDir, sessionFilePath string) (artifactPath, registeredPath string, cleanup func(), ok bool) {
-	cleanup = func() {}
+	noop := func() {}
+	tempDir, err := os.MkdirTemp("", "skill-up-session-*")
+	if err != nil {
+		return "", "", noop, false
+	}
+	cleanup = func() { _ = os.RemoveAll(tempDir) }
+	staged := filepath.Join(tempDir, filepath.Base(sessionFilePath))
+	if err := rt.DownloadFile(ctx, sessionFilePath, staged); err != nil {
+		cleanup()
+		return "", "", noop, false
+	}
+	if err := redact.File(staged); err != nil {
+		cleanup()
+		return "", "", noop, false
+	}
 	if artifactDir == "" {
-		tempDir, err := os.MkdirTemp("", "skill-up-session-*")
-		if err != nil {
-			return "", "", cleanup, false
-		}
-		cleanup = func() { _ = os.RemoveAll(tempDir) }
-		artifactPath = filepath.Join(tempDir, filepath.Base(sessionFilePath))
-		if err := rt.DownloadFile(ctx, sessionFilePath, artifactPath); err != nil {
-			cleanup()
-			return "", "", cleanup, false
-		}
-		return artifactPath, sessionFilePath, cleanup, true
+		return staged, sessionFilePath, cleanup, true
 	}
-	artifactPath = filepath.Join(artifactDir, filepath.Base(sessionFilePath))
-	if err := rt.DownloadFile(ctx, sessionFilePath, artifactPath); err != nil {
-		return "", "", cleanup, false
+	defer cleanup()
+	data, err := os.ReadFile(staged)
+	if err != nil {
+		return "", "", noop, false
 	}
-	return artifactPath, "", cleanup, true
+	artifactPath, err = writeLocalArtifact(artifactDir, filepath.Base(sessionFilePath), string(data))
+	return artifactPath, "", noop, err == nil
 }
 
 func (a *BaseAgent) mergeExecOptionsEnv(ctx context.Context, opts ExecOptions, envVars map[string]string, attrs map[string]string) ExecOptions {
 	merged := map[string]string{}
 	maps.Copy(merged, envVars)
 	maps.Copy(merged, opts.Env)
+	redact.RegisterEnv(merged)
 	maps.Copy(merged, observability.AgentEnv(ctx, merged, attrs))
 	opts.Env = merged
 	return opts
@@ -502,6 +528,7 @@ func (a *BaseAgent) annotateSessionResult(result *SessionResult) {
 	for _, warning := range a.Cfg.Warnings {
 		result.Warnings = appendUniqueWarning(result.Warnings, warning)
 	}
+	redactSessionResult(result)
 }
 
 func formatAgentModel(provider, model string) string {

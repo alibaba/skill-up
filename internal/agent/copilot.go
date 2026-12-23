@@ -877,7 +877,7 @@ func copilotRuntimeBaseURL(ctx context.Context, rt Runtime) (string, error) {
 }
 
 func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if err := checkCopilotPromptSize(prompt); err != nil {
 		return nil, err
 	}

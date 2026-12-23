@@ -182,8 +182,16 @@ jobs:
           QODER_ENV: prod-us
           QODER_PERSONAL_ACCESS_TOKEN: ${{ secrets.QODER_ACCESS_TOKEN }}
 
+      - name: Sanitize e2e workspace artifacts
+        id: sanitize
+        if: always() && steps.secrets.outputs.available == 'true'
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          QODER_ACCESS_TOKEN: ${{ secrets.QODER_ACCESS_TOKEN }}
+        run: go run ./internal/redact/cmd e2e-artifacts
+
       - name: Upload e2e workspace artifacts
-        if: always() && steps.secrets.outputs.available == 'true' && hashFiles('e2e-artifacts/**') != ''
+        if: always() && steps.sanitize.outcome == 'success' && hashFiles('e2e-artifacts/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: model-e2e-none-workspaces
@@ -244,6 +252,7 @@ jobs:
           docker version
           api_key="ci-$(openssl rand -hex 16)"
           echo "::add-mask::$api_key"
+          echo "OPENSANDBOX_API_KEY=$api_key" >> "$GITHUB_ENV"
           config="$RUNNER_TEMP/sandbox.toml"
           cat > "$config" <<EOF
           [server]
@@ -274,7 +283,6 @@ jobs:
             sleep 2
           done
           {
-            echo "OPENSANDBOX_API_KEY=$api_key"
             echo "OPENSANDBOX_BASE_URL=http://127.0.0.1:8080"
             echo "OPENSANDBOX_IMAGE=$OPENSANDBOX_IMAGE"
           } >> "$GITHUB_ENV"
@@ -302,17 +310,29 @@ jobs:
             fi
           fi
 
-      - name: Upload OpenSandbox server log
+      - name: Sanitize OpenSandbox artifacts
+        id: sanitize
         if: always() && steps.secrets.outputs.available == 'true'
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/opensandbox-server.log" ]; then
+            cp "$RUNNER_TEMP/opensandbox-server.log" "$RUNNER_TEMP/opensandbox-server-upload.log"
+          fi
+          go run ./internal/redact/cmd e2e-opensandbox-artifacts "$RUNNER_TEMP/opensandbox-server-upload.log"
+
+      - name: Upload OpenSandbox server log
+        if: always() && steps.sanitize.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: model-e2e-opensandbox-server-log
-          path: ${{ runner.temp }}/opensandbox-server.log
+          path: ${{ runner.temp }}/opensandbox-server-upload.log
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload OpenSandbox workspace artifacts
-        if: always() && steps.secrets.outputs.available == 'true' && hashFiles('e2e-opensandbox-artifacts/**') != ''
+        if: always() && steps.sanitize.outcome == 'success' && hashFiles('e2e-opensandbox-artifacts/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: model-e2e-opensandbox-workspaces
@@ -399,8 +419,15 @@ jobs:
             Write-Host "Claude project directory: $($_.Name)"
           }
 
+      - name: Sanitize Windows Claude workspace artifacts
+        id: sanitize
+        if: always() && steps.secrets.outputs.available == 'true'
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+        run: go run ./internal/redact/cmd e2e-windows-live-artifacts
+
       - name: Upload Windows Claude workspace artifacts
-        if: always() && steps.secrets.outputs.available == 'true' && hashFiles('e2e-windows-live-artifacts/**') != ''
+        if: always() && steps.sanitize.outcome == 'success' && hashFiles('e2e-windows-live-artifacts/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: model-e2e-windows-claude-workspaces
@@ -454,8 +481,15 @@ jobs:
           ANTHROPIC_BASE_URL: https://dashscope.aliyuncs.com/apps/anthropic
           ANTHROPIC_MODEL: qwen3.6-plus
 
+      - name: Sanitize Docker e2e workspace artifacts
+        id: sanitize
+        if: always() && steps.secrets.outputs.available == 'true'
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+        run: go run ./internal/redact/cmd e2e-docker-full-artifacts
+
       - name: Upload Docker e2e workspace artifacts
-        if: always() && steps.secrets.outputs.available == 'true' && hashFiles('e2e-docker-full-artifacts/**') != ''
+        if: always() && steps.sanitize.outcome == 'success' && hashFiles('e2e-docker-full-artifacts/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: model-e2e-docker-workspaces

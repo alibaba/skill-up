@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Redact resolved credentials and common token formats from Agent session
+  artifacts, transcripts, diagnostics, judge context and evaluation reports.
+  Evaluation CI workflows now sanitize artifacts before uploading and block
+  uploads when sanitization fails.
+
 - Keep prompt files and the other files skill-up uploads to the workspace's
   `.skill-up/` directory inside the workspace with the `none` runtime. A link
   left there by an earlier agent turn could redirect the next upload and

@@ -145,6 +145,38 @@ func TestJSONReporter_Write(t *testing.T) {
 	}
 }
 
+func TestReportFormatsRedactCredentials(t *testing.T) {
+	secret := "synthetic-report-key-1234567890"
+	t.Setenv("OPENAI_API_KEY", secret)
+	input := sampleInput()
+	input.CaseResults[3].Error = "provider error " + secret
+	input.CaseResults[0].Grading.AssertionResults[0].Evidence = secret
+	dir := t.TempDir()
+	for _, format := range []string{"json", "html", "xml", "md"} {
+		t.Run(format, func(t *testing.T) {
+			path := filepath.Join(dir, "report."+format)
+			var reporter Reporter
+			switch format {
+			case "json":
+				reporter = &JSONReporter{OutputPath: path}
+			case "html":
+				reporter = &HTMLReporter{OutputPath: path}
+			case "xml":
+				reporter = &JUnitReporter{OutputPath: path}
+			case "md":
+				reporter = &MarkdownReporter{OutputPath: path}
+			}
+			if err := reporter.Write(context.Background(), input); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || strings.Contains(string(data), secret) || !strings.Contains(string(data), "REDACTED") {
+				t.Fatal("report contains an unredacted credential or lost the diagnostic")
+			}
+		})
+	}
+}
+
 func TestJSONReporter_PreservesExecutionMetrics(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "result.json")

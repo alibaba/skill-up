@@ -130,6 +130,23 @@ func TestContextLogAddsSpanEvent(t *testing.T) {
 	assertNoEventAttr(t, events[0].Attributes, "log.template")
 }
 
+func TestLogAndSpanRedactCredentials(t *testing.T) {
+	secret := "synthetic-logging-secret-123456"
+	t.Setenv("ANTHROPIC_API_KEY", secret)
+	resetIncludeLogMessageForTest()
+	t.Cleanup(resetIncludeLogMessageForTest)
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	ctx, span := provider.Tracer("test").Start(context.Background(), "root")
+	out := captureStdout(t, func() { WarnContextf(ctx, "provider failure: %s", secret) })
+	span.End()
+	if strings.Contains(out, secret) || !strings.Contains(out, "REDACTED") {
+		t.Fatal("log exposed credential")
+	}
+	assertEventAttr(t, recorder.Ended()[0].Events()[0].Attributes, "log.message", "provider failure: ***REDACTED***")
+}
+
 func TestContextLogCanSuppressSpanEventMessage(t *testing.T) {
 	SetVerbosity(0)
 	defer SetVerbosity(0)

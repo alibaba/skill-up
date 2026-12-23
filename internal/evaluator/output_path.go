@@ -2,11 +2,12 @@ package evaluator
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 )
 
@@ -97,6 +98,9 @@ func (e *defaultEvaluator) ensureArtifactDir(targetDir string) error {
 // cp reproduces a symbolic link as a link, and following one here would read a
 // host file the runtime never had access to.
 func downloadIntoRoot(ctx context.Context, rt runtime.Runtime, dir *os.Root, source, name string) error {
+	if redact.Text(name) != name {
+		return errors.New("artifact name contains a credential")
+	}
 	stagingDir, err := os.MkdirTemp("", "skill-up-artifact-*")
 	if err != nil {
 		return fmt.Errorf("create artifact staging directory: %w", err)
@@ -114,11 +118,14 @@ func downloadIntoRoot(ctx context.Context, rt runtime.Runtime, dir *os.Root, sou
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("downloaded artifact is not a regular file (%s)", info.Mode())
 	}
-	src, err := os.Open(staged)
+	data, err := os.ReadFile(staged)
 	if err != nil {
 		return err
 	}
-	defer src.Close() //nolint:errcheck
+	safe, err := redact.Artifact(data)
+	if err != nil {
+		return err
+	}
 
 	if parent := filepath.Dir(name); parent != "." {
 		if err := dir.MkdirAll(parent, 0o755); err != nil {
@@ -129,7 +136,7 @@ func downloadIntoRoot(ctx context.Context, rt runtime.Runtime, dir *os.Root, sou
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(dst, src); err != nil {
+	if _, err := dst.Write(safe); err != nil {
 		_ = dst.Close()
 		return err
 	}

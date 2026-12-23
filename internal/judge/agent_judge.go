@@ -16,6 +16,7 @@ import (
 	"github.com/alibaba/skill-up/internal/agent"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
@@ -160,7 +161,7 @@ func (j *AgentJudge) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		return nil, err
 	}
 	// Build the judge prompt.
-	prompt := buildJudgePromptWithOutput(ctx, j.Criteria, materialized, delivery.runtimePath, j.JudgeSkills)
+	prompt := redact.Text(buildJudgePromptWithOutput(ctx, j.Criteria, materialized, delivery.runtimePath, j.JudgeSkills))
 	messages := []transcript.Message{{Role: transcript.RoleUser, Content: prompt, Turn: 1}}
 
 	// Snapshot parentCtx.Err() immediately after each call so a parent timer
@@ -211,7 +212,7 @@ func (j *AgentJudge) correctInvalidResponse(
 	if err != nil {
 		return nil, &SessionResultError{Err: err, Session: firstSession}
 	}
-	correctionPrompt := buildAgentJudgeCorrectionPrompt(j.Criteria, validationErr, delivery.runtimePath)
+	correctionPrompt := redact.Text(buildAgentJudgeCorrectionPrompt(j.Criteria, validationErr, delivery.runtimePath))
 	retryArtifactDir := ""
 	if in.ArtifactDir != "" {
 		retryArtifactDir = filepath.Join(in.ArtifactDir, agentJudgeRetryArtifactDir)
@@ -310,7 +311,7 @@ func (j *AgentJudge) runAgentJudgeCorrection(
 	if firstSession != nil {
 		invalidResponse = firstSession.FinalMessage
 	}
-	fallbackPrompt := buildAgentJudgeFallbackCorrectionPrompt(originalPrompt, invalidResponse, correctionPrompt)
+	fallbackPrompt := redact.Text(buildAgentJudgeFallbackCorrectionPrompt(originalPrompt, invalidResponse, correctionPrompt))
 	sessionResult, err := j.Agent.Run(ctx, j.Runtime, opts, []transcript.Message{{
 		Role:    transcript.RoleUser,
 		Content: fallbackPrompt,
@@ -348,7 +349,7 @@ func persistAgentJudgeRawResponse(ctx context.Context, artifactDir, fileName str
 		return
 	}
 	path := filepath.Join(artifactDir, fileName)
-	if err := os.WriteFile(path, []byte(sessionResult.FinalMessage), 0o600); err != nil {
+	if err := os.WriteFile(path, redact.Bytes([]byte(sessionResult.FinalMessage)), 0o600); err != nil {
 		logging.WarnContextf(ctx, "agent_judge failed to persist raw response artifact %s: %v", path, err)
 		return
 	}
@@ -382,14 +383,42 @@ func snapshotAgentJudgeAttemptArtifacts(
 		if sourcePath == "" || pathWithinDir(sourcePath, artifactDir) {
 			continue
 		}
+		if redact.Text(filepath.Base(sourcePath)) != filepath.Base(sourcePath) {
+			continue
+		}
 		targetPath := filepath.Join(artifactDir, filepath.Base(sourcePath))
-		if err := rt.DownloadFile(ctx, sourcePath, targetPath); err != nil {
+		if err := snapshotSanitizedArtifact(ctx, rt, sourcePath, targetPath); err != nil {
 			logging.WarnContextf(ctx, "agent_judge failed to snapshot attempt artifact %s to %s: %v", sourcePath, targetPath, err)
 			continue
 		}
 		generatedFiles[i] = targetPath
 	}
 	sessionResult.Artifacts.GeneratedFiles = appendUniqueStrings(nil, generatedFiles)
+}
+
+func snapshotSanitizedArtifact(ctx context.Context, rt agent.Runtime, source, target string) error {
+	dir, err := os.MkdirTemp("", "skill-up-judge-artifact-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	staged := filepath.Join(dir, "artifact")
+	if err := rt.DownloadFile(ctx, source, staged); err != nil {
+		return err
+	}
+	if err := redact.File(staged); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(staged)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck
+	return root.WriteFile(filepath.Base(target), data, 0o600)
 }
 
 func pathWithinDir(path, dir string) bool {

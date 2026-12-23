@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 // WriteBenchmarkMarkdown writes a Markdown benchmark report to the given writer.
@@ -23,7 +25,7 @@ func WriteBenchmarkMarkdown(w io.Writer, bm *AnthropicBenchmark) error {
 	writeBenchmarkSummary(&sb, bm)
 	writeBenchmarkPerCase(&sb, bm.Runs)
 
-	_, err := w.Write([]byte(sb.String()))
+	_, err := w.Write(redact.Bytes([]byte(sb.String())))
 	return err
 }
 

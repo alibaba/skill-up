@@ -1,0 +1,133 @@
+// Package redact removes credential values from diagnostic and artifact data.
+package redact
+
+import (
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"html"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// Marker replaces a credential without exposing its prefix or suffix.
+const Marker = "***REDACTED***"
+
+var (
+	mu              sync.RWMutex
+	values          = map[string]struct{}{}
+	replacer        = strings.NewReplacer()
+	secretName      = regexp.MustCompile(`(?i)(^|_)(API_?KEY|ACCESS_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTHORIZATION)(_|$)`)
+	credentialShape = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{24,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{60,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[abposr]-[A-Za-z0-9-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})`)
+	bearer          = regexp.MustCompile(`(?i)(\b(?:Bearer|Basic)[ \t]+)[A-Za-z0-9_./+=-]{24,}`)
+	assignment      = regexp.MustCompile(`(?i)(\b(?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password)["']?\s*[:=]\s*["']?)[A-Za-z0-9_./+=-]{24,}`)
+)
+
+// Register remembers resolved credentials for the lifetime of the evaluation
+// process, including credentials selected from files or explicit overrides.
+// Ignore short placeholders to avoid replacing ordinary words and flags.
+func Register(secrets ...string) {
+	mu.Lock()
+	defer mu.Unlock()
+	changed := false
+	for _, secret := range secrets {
+		if len(secret) < 8 || strings.Contains(Marker, secret) {
+			continue
+		}
+		if _, exists := values[secret]; exists {
+			continue
+		}
+		values[secret] = struct{}{}
+		if encoded, err := json.Marshal(secret); err == nil {
+			values[string(encoded[1:len(encoded)-1])] = struct{}{}
+		}
+		values[url.QueryEscape(secret)] = struct{}{}
+		values[html.EscapeString(secret)] = struct{}{}
+		values[base64.StdEncoding.EncodeToString([]byte(secret))] = struct{}{}
+		values[base64.RawStdEncoding.EncodeToString([]byte(secret))] = struct{}{}
+		values[base64.RawURLEncoding.EncodeToString([]byte(secret))] = struct{}{}
+		values[string(encodeUTF16(secret, binary.LittleEndian))] = struct{}{}
+		values[string(encodeUTF16(secret, binary.BigEndian))] = struct{}{}
+		changed = true
+	}
+	if changed {
+		keys := make([]string, 0, len(values))
+		for value := range values {
+			keys = append(keys, value)
+		}
+		slices.SortFunc(keys, func(a, b string) int { return len(b) - len(a) })
+		pairs := make([]string, 0, len(keys)*2)
+		for _, value := range keys {
+			pairs = append(pairs, value, Marker)
+		}
+		replacer = strings.NewReplacer(pairs...)
+	}
+}
+
+// RegisterEnv remembers credential values supplied through runtime environment overrides.
+func RegisterEnv(env map[string]string) {
+	for name, value := range env {
+		if secretName.MatchString(strings.ReplaceAll(name, "-", "_")) {
+			Register(value)
+			if strings.EqualFold(name, "authorization") {
+				if _, token, ok := strings.Cut(value, " "); ok {
+					Register(token)
+				}
+			}
+		}
+	}
+}
+
+// Text removes known credentials and common standalone provider token shapes.
+// Environment credentials are read at the point of use, including in the CI
+// upload process which has not constructed an Agent.
+func Text(s string) string {
+	if s == "" {
+		return s
+	}
+	for _, entry := range os.Environ() {
+		name, value, _ := strings.Cut(entry, "=")
+		if secretName.MatchString(name) {
+			Register(value)
+		}
+	}
+	mu.RLock()
+	current := replacer
+	mu.RUnlock()
+	s = current.Replace(s)
+	s = credentialShape.ReplaceAllString(s, Marker)
+	s = bearer.ReplaceAllString(s, "${1}"+Marker)
+	return assignment.ReplaceAllString(s, "${1}"+Marker)
+}
+
+// Bytes applies the same redaction to serialized text including JSON and HTML.
+func Bytes(data []byte) []byte { return []byte(Text(string(data))) }
+
+type safeError struct {
+	cause   error
+	message string
+}
+
+func (e safeError) Error() string { return e.message }
+func (e safeError) Unwrap() error { return e.cause }
+
+// Error preserves error identity and cancellation semantics while masking its message.
+func Error(err error) error {
+	if err == nil {
+		return nil
+	}
+	safe := Text(err.Error())
+	if safe == err.Error() {
+		return err
+	}
+	return safeError{cause: err, message: safe}
+}
+
+// ErrUnsafeArtifact indicates that a file containing credentials cannot be
+// rewritten without corrupting its binary format.
+var ErrUnsafeArtifact = errors.New("artifact contains sensitive binary data")

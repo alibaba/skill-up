@@ -491,7 +491,7 @@ func (a *CodexAgent) CheckCredentials(ctx context.Context) error {
 // First turn (sessionID=="") delegates to Run; subsequent turns use
 // `codex resume <sessionID>` to continue the existing session.
 func (a *CodexAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, message transcript.Message, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if sessionID == "" {
 		// First turn — delegate to Run which creates a new session.
 		return a.Run(ctx, rt, opts, []transcript.Message{message})
@@ -576,7 +576,7 @@ func (a *CodexAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, 
 //
 //nolint:dupl
 func (a *CodexAgent) Run(ctx context.Context, rt Runtime, opts ExecOptions, messages []transcript.Message) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if err := errors.Join(a.checkWireAPI(), requireBashTargetShell(rt)); err != nil {
 		return nil, fmt.Errorf("%s: %w", a.Name(), err)
 	}

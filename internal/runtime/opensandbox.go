@@ -21,6 +21,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/shellquote"
 )
 
@@ -557,6 +558,8 @@ func (r *OpenSandboxRuntime) downloadSearchResult(ctx context.Context, source, t
 
 // Exec runs a command inside the sandbox.
 func (r *OpenSandboxRuntime) Exec(ctx context.Context, command string, opts ExecOptions) (ExecResult, error) {
+	redact.RegisterEnv(r.cfg.Env)
+	redact.RegisterEnv(opts.Env)
 	if err := r.ensureCreated(); err != nil {
 		return ExecResult{}, err
 	}
@@ -572,7 +575,7 @@ func (r *OpenSandboxRuntime) Exec(ctx context.Context, command string, opts Exec
 		Envs:    env,
 	}
 	span.SetAttributes(
-		attribute.String("process.command", command),
+		attribute.String("process.command", redact.Text(command)),
 		attribute.String("process.cwd", req.Cwd),
 	)
 
