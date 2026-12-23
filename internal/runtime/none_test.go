@@ -822,6 +822,102 @@ func TestNoneRuntime_UploadFile_NestedPath(t *testing.T) {
 	}
 }
 
+func TestNoneRuntime_UploadFile_LinkedTargets(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, link, linkTo, target string
+		makeLink                   func(target, link string) error
+		wantErr                    bool
+		wantHost                   string
+	}{
+		{name: "state file symlink", link: ".skill-up/judge/a.json", linkTo: "a.json", target: ".skill-up/judge/a.json", makeLink: os.Symlink, wantHost: "host"},
+		{name: "state file hard link", link: ".skill-up/judge/a.json", linkTo: "a.json", target: ".skill-up/judge/a.json", makeLink: os.Link, wantHost: "host"},
+		{name: "state directory symlink", link: ".skill-up/judge", linkTo: ".", target: ".skill-up/judge/a.json", makeLink: os.Symlink, wantErr: true, wantHost: "host"},
+		{name: "symlink outside the state directory", link: ".claude", linkTo: ".", target: ".claude/a.json", makeLink: os.Symlink, wantHost: "upload"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := &NoneRuntime{cfg: Config{WorkspaceDir: t.TempDir()}}
+			if err := rt.Create(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			hostFile := filepath.Join(outside, "a.json")
+			source := filepath.Join(t.TempDir(), "source")
+			for path, content := range map[string]string{hostFile: "host", source: "upload"} {
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(rt.Workspace(), filepath.FromSlash(tc.link))
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			// Callers pass both spellings of a workspace path. Each one starts
+			// from a fresh link and an untouched host file.
+			uploaded := filepath.Join(rt.Workspace(), filepath.FromSlash(tc.target))
+			for _, target := range []string{filepath.FromSlash(tc.target), uploaded} {
+				resetLinkedTarget(t, hostFile, link, func() error {
+					return tc.makeLink(filepath.Join(outside, tc.linkTo), link)
+				})
+				err := rt.UploadFile(t.Context(), source, target)
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("UploadFile(%s) error = %v, want error %t", target, err, tc.wantErr)
+				}
+				assertFileContent(t, hostFile, tc.wantHost)
+				if !tc.wantErr {
+					assertFileContent(t, uploaded, "upload")
+				}
+			}
+		})
+	}
+}
+
+// resetLinkedTarget restores the host file and recreates the link at link.
+func resetLinkedTarget(t *testing.T, hostFile, link string, makeLink func() error) {
+	t.Helper()
+	if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostFile, []byte("host"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeLink(); err != nil {
+		t.Skipf("links unavailable: %v", err)
+	}
+}
+
+func TestNoneRuntime_UploadFile_StateDirectoryTarget(t *testing.T) {
+	t.Parallel()
+	rt := &NoneRuntime{cfg: Config{WorkspaceDir: t.TempDir()}}
+	if err := rt.Create(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte("upload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(rt.Workspace(), ".skill-up", "judge")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.UploadFile(t.Context(), source, filepath.Join(".skill-up", "judge")); err == nil {
+		t.Fatal("UploadFile onto an existing directory succeeded, want an error")
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("directory target was replaced: %v, %v", info, err)
+	}
+}
+
+func assertFileContent(t *testing.T, path, want string) {
+	t.Helper()
+	if data, err := os.ReadFile(path); err != nil || string(data) != want {
+		t.Fatalf("%s = %q, %v, want %q", path, data, err, want)
+	}
+}
+
 func TestMaskCommand(t *testing.T) {
 	t.Parallel()
 

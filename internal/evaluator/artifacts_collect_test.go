@@ -83,6 +83,35 @@ func TestCollectGlobArtifacts_PreservesRelativePaths(t *testing.T) {
 	assertFileAbsent(t, filepath.Join(base, "skip.txt")) // no matching pattern
 }
 
+func TestCollectGlobArtifacts_LeadingDotSlash(t *testing.T) {
+	rt := newNoneRuntimeWithFiles(t, map[string]string{
+		"out/report.md": "report",
+		"a.json":        "{}",
+		"skip.txt":      "nope",
+	})
+	outputDir := t.TempDir()
+	e := newTestEvaluator(EvalOptions{
+		OutputDir: outputDir,
+		EvalCfg: &config.EvalConfig{
+			Cases: config.CasesConfig{
+				Defaults: config.CaseDefaults{CollectArtifacts: []string{"./out/*.md", "out/*.md"}},
+			},
+		},
+	})
+	caseCfg := &config.CaseConfig{ID: "case-d", CollectArtifacts: []string{"./a.json"}}
+
+	if got, want := resolveCollectArtifacts(e.evalCfg, caseCfg), []string{"out/*.md", "a.json"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("resolveCollectArtifacts = %v, want %v", got, want)
+	}
+
+	e.collectGlobArtifacts(context.Background(), rt, "with_skill", caseCfg)
+
+	base := filepath.Join(outputDir, "case-d", "with_skill", "outputs", "workspace")
+	assertFileContent(t, filepath.Join(base, "out", "report.md"), "report")
+	assertFileContent(t, filepath.Join(base, "a.json"), "{}")
+	assertFileAbsent(t, filepath.Join(base, "skip.txt"))
+}
+
 func TestCollectGlobArtifacts_DownloadsEvenWhenContextCancelled(t *testing.T) {
 	rt := newNoneRuntimeWithFiles(t, map[string]string{"out/result.json": "{}"})
 	outputDir := t.TempDir()

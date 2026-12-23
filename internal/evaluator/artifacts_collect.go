@@ -33,7 +33,9 @@ func resolveCollectArtifacts(evalCfg *config.EvalConfig, caseCfg *config.CaseCon
 	var out []string
 	add := func(patterns []string) {
 		for _, p := range patterns {
-			p = strings.TrimSpace(p)
+			// listWorkspaceFiles strips a leading ./ from every entry, so normalize
+			// the pattern the same way, as engine.custom.http.files does.
+			p = strings.TrimPrefix(strings.TrimSpace(p), "./")
 			if p == "" {
 				continue
 			}
