@@ -10,21 +10,21 @@ import (
 )
 
 var (
-	credentialField       = regexp.MustCompile(`(?i)^(?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|token|secret|authorization)$`)
+	credentialField       = regexp.MustCompile(`(?i)^(?:[a-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|secret[_-]?key|password|token|secret|authorization)$`)
 	opaqueCredentialValue = regexp.MustCompile(`^[A-Za-z0-9_./+=-]{24,}`)
 )
 
 // JSON redacts a JSON value while preserving its syntax and noncredential
 // numeric values, including top-level numbers in structured tool results.
 func JSON(data []byte) []byte {
-	current := currentReplacer()
+	current := currentRules()
 	if safe, ok := redactJSON(data, current); ok {
 		return safe
 	}
 	return redactBytes(data, current)
 }
 
-func redactBytes(data []byte, current *strings.Replacer) []byte {
+func redactBytes(data []byte, current *redactionRules) []byte {
 	if looksLikeJSON(data) {
 		if safe, ok := redactJSON(data, current); ok {
 			return safe
@@ -46,7 +46,7 @@ func redactBytes(data []byte, current *strings.Replacer) []byte {
 	return result.Bytes()
 }
 
-func redactRecord(line []byte, current *strings.Replacer) ([]byte, bool) {
+func redactRecord(line []byte, current *redactionRules) ([]byte, bool) {
 	if looksLikeJSON(line) {
 		if safe, ok := redactJSON(line, current); ok {
 			return safe, true
@@ -62,7 +62,7 @@ func looksLikeJSON(data []byte) bool {
 
 // Generated HTML reports embed JSON in JavaScript variable assignments.
 // Treat the payload as JSON even when the surrounding file is markup.
-func redactJSONAssignment(line []byte, current *strings.Replacer) ([]byte, bool) {
+func redactJSONAssignment(line []byte, current *redactionRules) ([]byte, bool) {
 	trimmed := bytes.TrimSpace(line)
 	if !bytes.HasPrefix(trimmed, []byte("var ")) && !bytes.HasPrefix(trimmed, []byte("let ")) && !bytes.HasPrefix(trimmed, []byte("const ")) {
 		return nil, false
@@ -86,24 +86,20 @@ func redactJSONAssignment(line []byte, current *strings.Replacer) ([]byte, bool)
 // redactJSON scans complete JSON values with Decoder.Token. It rewrites
 // individual string tokens, explicit numeric credential fields, or complete
 // registered credential containers. Other numeric tokens and formatting remain intact.
-func redactJSON(data []byte, current *strings.Replacer) ([]byte, bool) {
+func redactJSON(data []byte, current *redactionRules) ([]byte, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	var result bytes.Buffer
-	var field string
-	previous, written := 0, 0
+	var edits []jsonEdit
 	var containers []jsonContainer
+	var field string
+	previous, tokenIndex := 0, 0
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
 			if previous == 0 || len(containers) != 0 {
 				return nil, false
 			}
-			if written == 0 {
-				return data, true
-			}
-			result.Write(data[written:])
-			return result.Bytes(), true
+			return applyJSONEdits(data, edits), true
 		}
 		if err != nil {
 			return nil, false
@@ -111,16 +107,11 @@ func redactJSON(data []byte, current *strings.Replacer) ([]byte, bool) {
 		end := int(decoder.InputOffset())
 		start := skipSeparators(data, previous)
 		previous = end
+		tokenIndex++
 		if delim, ok := token.(json.Delim); ok {
-			if delim == '{' || delim == '[' {
-				containers = append(containers, jsonContainer{start: start, written: written, bufferLen: result.Len()})
-			} else {
-				last := containers[len(containers)-1]
-				containers = containers[:len(containers)-1]
-				if redactRegisteredContainer(data, &result, last, end, delim) {
-					written = end
-				}
-			}
+			containers, edits = redactContainer(data, current, delim, start, end, tokenIndex, containers, edits)
+			field = ""
+			continue
 		}
 		valueField := field
 		field = ""
@@ -131,37 +122,49 @@ func redactJSON(data []byte, current *strings.Replacer) ([]byte, bool) {
 		if replacement == nil {
 			continue
 		}
-		result.Write(data[written:start])
-		result.Write(replacement)
-		written = end
+		edits = append(edits, jsonEdit{start: start, end: end, replacement: replacement})
 	}
+}
+
+type jsonEdit struct {
+	start, end  int
+	replacement []byte
 }
 
 type jsonContainer struct {
-	start, written, bufferLen int
+	start, firstToken, firstEdit int
+	delim                        json.Delim
 }
 
-// redactRegisteredContainer removes a complete registered document while
-// retaining its JSON container type and discarding partial token replacements.
-func redactRegisteredContainer(data []byte, result *bytes.Buffer, container jsonContainer, end int, delim json.Delim) bool {
-	if !registeredCredentialDocument(data[container.start:end]) {
-		return false
+func redactContainer(data []byte, current *redactionRules, delim json.Delim, start, end, tokenIndex int, containers []jsonContainer, edits []jsonEdit) ([]jsonContainer, []jsonEdit) {
+	if delim == '{' || delim == '[' {
+		return append(containers, jsonContainer{start: start, firstToken: tokenIndex, firstEdit: len(edits), delim: delim}), edits
 	}
-	result.Truncate(container.bufferLen)
-	result.Write(data[container.written:container.start])
-	if delim == '}' {
-		result.WriteString("{}")
-	} else {
-		result.WriteString("[]")
+	container := containers[len(containers)-1]
+	containers = containers[:len(containers)-1]
+	if current.matchesDocument(data[container.start:end], tokenIndex-container.firstToken+1) {
+		replacement := []byte(`{}`)
+		if container.delim == '[' {
+			replacement = []byte(`[]`)
+		}
+		edits = append(edits[:container.firstEdit], jsonEdit{start: container.start, end: end, replacement: replacement})
 	}
-	return true
+	return containers, edits
 }
 
-func registeredCredentialDocument(data []byte) bool {
-	mu.RLock()
-	defer mu.RUnlock()
-	_, registered := values[string(data)]
-	return registered
+func applyJSONEdits(data []byte, edits []jsonEdit) []byte {
+	if len(edits) == 0 {
+		return data
+	}
+	var result bytes.Buffer
+	written := 0
+	for _, edit := range edits {
+		result.Write(data[written:edit.start])
+		result.Write(edit.replacement)
+		written = edit.end
+	}
+	result.Write(data[written:])
+	return result.Bytes()
 }
 
 func skipSeparators(data []byte, start int) int {
@@ -171,7 +174,7 @@ func skipSeparators(data []byte, start int) int {
 	return start
 }
 
-func redactJSONToken(token json.Token, field string, current *strings.Replacer) []byte {
+func redactJSONToken(token json.Token, field string, current *redactionRules) []byte {
 	switch value := token.(type) {
 	case string:
 		safe := redactText(value, current)
