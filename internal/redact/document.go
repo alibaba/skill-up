@@ -2,21 +2,18 @@ package redact
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
 )
 
-type documentDigest [sha256.Size]byte
-
-// registeredJSONDocument records a structural fingerprint alongside a complete
-// registered credential. Using a decoded representation makes whitespace,
-// property ordering and JSON string escaping irrelevant to matching.
-func registeredJSONDocument(secret string) (int, documentDigest, bool) {
+// registeredJSONDocument records an in-memory canonical representation of a
+// complete registered credential. Whitespace, property ordering and JSON
+// string escaping are irrelevant to matching.
+func registeredJSONDocument(secret string) (int, string, bool) {
 	data := bytes.TrimSpace([]byte(secret))
 	if len(data) == 0 || (data[0] != '{' && data[0] != '[') || !json.Valid(data) {
-		return 0, documentDigest{}, false
+		return 0, "", false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -27,26 +24,26 @@ func registeredJSONDocument(secret string) (int, documentDigest, bool) {
 			break
 		}
 		if err != nil {
-			return 0, documentDigest{}, false
+			return 0, "", false
 		}
 		count++
 	}
-	digest, ok := fingerprintDocument(data)
-	return count, digest, ok
+	normalized, ok := normalizeDocument(data)
+	return count, normalized, ok
 }
 
-func fingerprintDocument(data []byte) (documentDigest, bool) {
+func normalizeDocument(data []byte) (string, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
-		return documentDigest{}, false
+		return "", false
 	}
 	normalized, err := json.Marshal(value)
 	if err != nil {
-		return documentDigest{}, false
+		return "", false
 	}
-	return sha256.Sum256(normalized), true
+	return string(normalized), true
 }
 
 // Keying the candidates by token count avoids normalizing every enclosing
@@ -57,10 +54,10 @@ func (r *redactionRules) matchesDocument(data []byte, count int) bool {
 	if len(candidates) == 0 {
 		return false
 	}
-	digest, ok := fingerprintDocument(data)
+	normalized, ok := normalizeDocument(data)
 	if !ok {
 		return false
 	}
-	_, matched := candidates[digest]
+	_, matched := candidates[normalized]
 	return matched
 }

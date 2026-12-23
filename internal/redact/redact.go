@@ -22,7 +22,7 @@ const Marker = "***REDACTED***"
 var (
 	mu              sync.RWMutex
 	values          = map[string]struct{}{}
-	documents       = map[int]map[documentDigest]struct{}{}
+	documents       = map[int]map[string]struct{}{}
 	rules           = &redactionRules{replacer: strings.NewReplacer()}
 	secretName      = regexp.MustCompile(`(?i)(^|_)(API_?KEY|ACCESS_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTHORIZATION)(_|$)`)
 	credentialShape = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{24,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{60,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[abposr]-[A-Za-z0-9-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})`)
@@ -33,7 +33,7 @@ var (
 
 type redactionRules struct {
 	replacer  *strings.Replacer
-	documents map[int]map[documentDigest]struct{}
+	documents map[int]map[string]struct{}
 }
 
 // Register remembers resolved credentials for the lifetime of the evaluation
@@ -65,11 +65,11 @@ func Register(secrets ...string) {
 		values[base64.RawURLEncoding.EncodeToString([]byte(secret))] = struct{}{}
 		values[string(encodeUTF16(secret, binary.LittleEndian))] = struct{}{}
 		values[string(encodeUTF16(secret, binary.BigEndian))] = struct{}{}
-		if count, digest, ok := registeredJSONDocument(secret); ok {
+		if count, normalized, ok := registeredJSONDocument(secret); ok {
 			if documents[count] == nil {
-				documents[count] = make(map[documentDigest]struct{})
+				documents[count] = make(map[string]struct{})
 			}
-			documents[count][digest] = struct{}{}
+			documents[count][normalized] = struct{}{}
 		}
 		changed = true
 	}
@@ -92,9 +92,9 @@ func buildRules(short []string) *redactionRules {
 	for _, value := range keys {
 		pairs = append(pairs, value, Marker)
 	}
-	snapshot := make(map[int]map[documentDigest]struct{}, len(documents))
-	for count, digests := range documents {
-		snapshot[count] = maps.Clone(digests)
+	snapshot := make(map[int]map[string]struct{}, len(documents))
+	for count, candidates := range documents {
+		snapshot[count] = maps.Clone(candidates)
 	}
 	return &redactionRules{replacer: strings.NewReplacer(pairs...), documents: snapshot}
 }
