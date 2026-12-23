@@ -2768,7 +2768,7 @@ func TestValidator_PerTurnJudgeRules(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "per-turn rules valid when no turns defined (prompt mode)",
+			name: "per-turn turn number has no upper bound when no turns are defined",
 			cfg: &CaseConfig{
 				ID: "test",
 				Input: Input{
@@ -2795,6 +2795,135 @@ func TestValidator_PerTurnJudgeRules(t *testing.T) {
 			}
 			if tt.wantErr && err != nil && tt.errMsg != "" && !strings.Contains(err.Error(), tt.errMsg) {
 				t.Errorf("error = %v, should contain %q", err, tt.errMsg)
+			}
+		})
+	}
+}
+
+// A case records turn results only when it runs through the multi-turn engine:
+// scripted input.turns, or a case-level user_simulator. On a prompt-only case a
+// per-turn failure rule can never match, so it would pass whatever the agent did.
+//
+//nolint:funlen // table-driven coverage of case shapes, judge placements and rule positions.
+func TestValidator_PerTurnRulesRequireTurnResults(t *testing.T) {
+	t.Parallel()
+	const needsTurnResults = " requires input.turns or user_simulator.scenario"
+	validator := NewValidator()
+	simulatorModel := UserSimulatorModel{Provider: "simulation", Protocol: "openai", Model: "test"}
+	scenario := &UserSimulatorScenario{Scenario: "ask one follow-up"}
+
+	rules := []struct {
+		name string
+		rule Rule
+	}{
+		{"turn_response_contains", Rule{TurnResponseContains: &TurnResponseContainsRule{Turn: 1, ContainsAny: []string{"FORBIDDEN"}}}},
+		{"turn_response_not_contains", Rule{TurnResponseNotContains: &TurnResponseNotContainsRule{Turn: 2, NotContains: []string{"done"}}}},
+		{"tool_called_in_turn", Rule{ToolCalledInTurn: &ToolCalledInTurnRule{Turn: 1, Name: "delete_file"}}},
+		{"tool_not_called_in_turn", Rule{ToolNotCalledInTurn: &ToolNotCalledInTurnRule{Turn: 2, Name: "write_file"}}},
+	}
+	positions := []struct {
+		name  string
+		judge func(Rule) JudgeConfig
+	}{
+		{"success", func(r Rule) JudgeConfig { return JudgeConfig{ID: "turns", Type: "rule_based", Success: []Rule{r}} }},
+		{"failure", func(r Rule) JudgeConfig { return JudgeConfig{ID: "turns", Type: "rule_based", Failure: []Rule{r}} }},
+	}
+	shapes := []struct {
+		name          string
+		input         Input
+		simulator     *UserSimulatorScenario
+		evalSimulator bool
+		wantErr       string
+	}{
+		{name: "prompt only", input: Input{Prompt: "start"}, wantErr: needsTurnResults},
+		{name: "prompt with only the eval-level simulator model", input: Input{Prompt: "start"}, evalSimulator: true, wantErr: needsTurnResults},
+		{name: "scripted turns", input: Input{Turns: []Turn{{Role: "user", Content: "start"}, {Role: "user", Content: "continue"}}}},
+		{
+			name:          "scripted turns with a simulated reply",
+			input:         Input{Turns: []Turn{{Role: "user", Content: "start"}, {Role: "user", Respond: "agree"}}},
+			simulator:     scenario,
+			evalSimulator: true,
+		},
+		{name: "prompt with a user simulator", input: Input{Prompt: "start"}, simulator: scenario, evalSimulator: true},
+	}
+	placements := []struct {
+		name  string
+		apply func(eval *EvalConfig, c *CaseConfig, judge JudgeConfig)
+	}{
+		{"case judge", func(_ *EvalConfig, c *CaseConfig, judge JudgeConfig) { c.Judge = judge }},
+		{"case judges", func(_ *EvalConfig, c *CaseConfig, judge JudgeConfig) { c.Judges = &[]JudgeConfig{judge} }},
+		{"eval judge", func(eval *EvalConfig, _ *CaseConfig, judge JudgeConfig) { eval.Judge = judge }},
+		{"eval judges", func(eval *EvalConfig, _ *CaseConfig, judge JudgeConfig) { eval.Judges = &[]JudgeConfig{judge} }},
+	}
+
+	for _, shape := range shapes {
+		for _, placement := range placements {
+			for _, position := range positions {
+				for _, r := range rules {
+					t.Run(shape.name+"/"+placement.name+"/"+position.name+"/"+r.name, func(t *testing.T) {
+						t.Parallel()
+						eval := &EvalConfig{}
+						if shape.evalSimulator {
+							eval.UserSimulator = simulatorModel
+						}
+						c := &CaseConfig{ID: "case", Input: shape.input, UserSimulator: shape.simulator}
+						placement.apply(eval, c, position.judge(r.rule))
+
+						err := validator.ValidateCasesWithEvalDefaults(eval, []*CaseConfig{c})
+						assertRuleError(t, err, r.name, shape.wantErr)
+					})
+				}
+			}
+		}
+	}
+}
+
+// assertRuleError expects an error that names the rule followed by wantErr, or
+// no error when wantErr is empty.
+func assertRuleError(t *testing.T, err error, rule, wantErr string) {
+	t.Helper()
+	if wantErr == "" {
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), rule+wantErr) {
+		t.Fatalf("expected error containing %q, got %v", rule+wantErr, err)
+	}
+}
+
+// The requirement applies to the judge that runs. A per-turn rule that the
+// resolved judge never evaluates must not fail a prompt-only case.
+func TestValidator_PerTurnRulesIgnoredByTheResolvedJudge(t *testing.T) {
+	t.Parallel()
+	validator := NewValidator()
+	perTurn := []Rule{{ToolCalledInTurn: &ToolCalledInTurnRule{Turn: 1, Name: "delete_file"}}}
+	plain := JudgeConfig{Type: "rule_based", Success: []Rule{{OutputContains: &OutputContainsRule{All: []string{"done"}}}}}
+
+	tests := []struct {
+		name      string
+		evalJudge JudgeConfig
+		caseJudge JudgeConfig
+	}{
+		{
+			name:      "case judge without a type is ignored and the eval judge runs",
+			evalJudge: plain,
+			caseJudge: JudgeConfig{Failure: perTurn},
+		},
+		{
+			name:      "case judge replaces an eval judge that has per-turn rules",
+			evalJudge: JudgeConfig{Type: "rule_based", Failure: perTurn},
+			caseJudge: plain,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			eval := &EvalConfig{Judge: tt.evalJudge}
+			c := &CaseConfig{ID: "case", Input: Input{Prompt: "start"}, Judge: tt.caseJudge}
+			if err := validator.ValidateCasesWithEvalDefaults(eval, []*CaseConfig{c}); err != nil {
+				t.Fatalf("expected no error, got %v", err)
 			}
 		})
 	}

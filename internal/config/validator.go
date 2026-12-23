@@ -826,7 +826,8 @@ func (v *Validator) ValidateCasesWithEvalDefaults(eval *EvalConfig, cases []*Cas
 					return fmt.Errorf("case %s judges[%d]: %s", c.ID, i, strings.Join(errs, "; "))
 				}
 			}
-			if errs := validateJudgeTurnRules(plan.Judges, len(c.Input.Turns)); len(errs) > 0 {
+			errs := append(validateJudgeTurnRules(plan.Judges, len(c.Input.Turns)), judgesTurnResultRuleErrors(c, plan.Judges)...)
+			if len(errs) > 0 {
 				return fmt.Errorf("case %s: validation errors:\n  - %s", c.ID, strings.Join(errs, "\n  - "))
 			}
 			warnUncheckedCase(eval, c, plan.Judges)
@@ -839,11 +840,50 @@ func (v *Validator) ValidateCasesWithEvalDefaults(eval *EvalConfig, cases []*Cas
 			return fmt.Errorf("case %s: validation errors:\n  - %s", c.ID, strings.Join(errs, "\n  - "))
 		}
 		rules := append(append([]Rule(nil), effectiveJudge.Success...), effectiveJudge.Failure...)
-		if errs := validatePerTurnRules(rules, len(c.Input.Turns)); len(errs) > 0 {
+		errs := append(validatePerTurnRules(rules, len(c.Input.Turns)), turnResultRuleErrors(c, effectiveJudge)...)
+		if len(errs) > 0 {
 			return fmt.Errorf("case %s: validation errors:\n  - %s", c.ID, strings.Join(errs, "\n  - "))
 		}
 	}
 	return nil
+}
+
+func judgesTurnResultRuleErrors(c *CaseConfig, members []JudgeConfig) []string {
+	var errs []string
+	for i, member := range members {
+		for _, detail := range turnResultRuleErrors(c, member) {
+			errs = append(errs, fmt.Sprintf("judges[%d]: %s", i, detail))
+		}
+	}
+	return errs
+}
+
+// turnResultRuleErrors reports the per-turn rules a rule_based judge would run
+// on a case that records no turn results. Only the multi-turn engine records
+// them, so on a prompt-only case a per-turn failure rule never matches and the
+// case would pass whatever the agent did.
+func turnResultRuleErrors(c *CaseConfig, j JudgeConfig) []string {
+	if j.Type != judgeTypeRuleBased || len(c.Input.Turns) > 0 || c.UserSimulator != nil {
+		return nil
+	}
+	var errs []string
+	for _, rule := range append(append([]Rule(nil), j.Success...), j.Failure...) {
+		var name string
+		switch {
+		case rule.TurnResponseContains != nil:
+			name = "turn_response_contains"
+		case rule.TurnResponseNotContains != nil:
+			name = "turn_response_not_contains"
+		case rule.ToolCalledInTurn != nil:
+			name = "tool_called_in_turn"
+		case rule.ToolNotCalledInTurn != nil:
+			name = "tool_not_called_in_turn"
+		default:
+			continue
+		}
+		errs = append(errs, name+" requires input.turns or user_simulator.scenario; a case with only input.prompt records no turn results")
+	}
+	return errs
 }
 
 func warnIgnoredCaseJudge(c *CaseConfig) {
