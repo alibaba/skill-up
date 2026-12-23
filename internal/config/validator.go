@@ -1116,6 +1116,9 @@ func validateEngine(engine EngineConfig) []string {
 	if agentkind.IsCopilot(engine.Name) && engine.Custom != nil {
 		return []string{agentkind.CopilotCustomConflict}
 	}
+	if agentkind.IsAntigravity(engine.Name) && engine.Custom != nil {
+		return []string{agentkind.AntigravityCustomConflict}
+	}
 	if agentkind.IsKiro(engine.Name) && engine.Custom != nil {
 		return []string{agentkind.KiroCustomConflict}
 	}

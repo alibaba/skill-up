@@ -88,7 +88,7 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / copilot / kiro / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / copilot / antigravity (agy) / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # Optional concrete CLI version; see version lifecycle below
   model:
     provider: dashscope
@@ -178,6 +178,7 @@ empty.
 | `bypass_sandbox` | `codex` | Forces `--dangerously-bypass-approvals-and-sandbox`; overrides the runtime-derived choice. Use when the host kernel lacks Landlock support (e.g. some CI containers) | Default: `none` runtime → `--sandbox workspace-write`, with tool calls approved for the MCP servers skill-up installed whose names match `^[A-Za-z0-9_-]+$` (other names cannot be addressed by a Codex `-c` override, so Codex still rejects their calls); other runtimes already bypass |
 | `bypass_sandbox` | `claude_code` | No-op — claude already runs with `--permission-mode=bypassPermissions` | No-op |
 | `bypass_sandbox` | `copilot` | No-op — `copilot` always passes `--allow-all-tools`; approval is not a sandbox boundary (see [GitHub Copilot CLI](#github-copilot-cli)) | No-op |
+| `bypass_sandbox` | `antigravity` | No-op — antigravity always passes `--dangerously-skip-permissions`; approval is not a sandbox boundary (see [Antigravity CLI](#antigravity-cli)) | No-op |
 | `bypass_sandbox` | `qodercli` | No-op — no equivalent flag | No-op |
 | `bypass_sandbox` | `qwen_code` | No-op — `qwen_code` never imposes its own sandbox (`--yolo` only auto-approves tool calls; it does **not** isolate). Like `claude_code`/`qodercli`, isolation is the runtime's job | No-op |
 | `trust_tools` | `kiro` | Pass comma-separated tool IDs to `--trust-tools` for [headless approval](#kiro-cli) | Keep Kiro permissions |
@@ -268,7 +269,7 @@ When the case deadline kills a custom engine before it writes its session result
 
 ### Custom Engine
 
-When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `copilot`, `kiro`, `opencode`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
+When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `copilot`, `antigravity (agy)`, `kiro`, `opencode`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
 
 ```yaml
 engine:
@@ -1706,6 +1707,75 @@ needs a GitHub sign-in). The adapter does not use `--acp`. Whether a BYOK run
 with `COPILOT_PROVIDER_API_KEY` unset entirely succeeds has not been verified;
 only a mock literal key was tested. The GitHub Action Dockerfile installs the
 pinned Copilot CLI.
+
+### Antigravity CLI
+
+Set `engine.name` to `antigravity` (aliases `antigravity-cli` and `agy`), backed
+by the `agy` CLI. With `environment.type: none`, skill-up uses the installed
+`agy` command; existing custom wrappers named `antigravity`, `antigravity-cli`,
+or `agy` must be renamed (for example, `engine.name: local-antigravity`). In an
+isolated runtime, skill-up installs the pinned 1.6.0 build
+(`1.6.0-6289397793030144`) from the versioned GCS tarball and verifies its
+published SHA512 checksum on Darwin/Linux only (`linux_amd64`, `linux_arm64`,
+`linux_amd64_musl`, `linux_arm64_musl`, `darwin_amd64`, `darwin_arm64`; Windows
+is not supported). It never runs `install.sh`, and passes
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` during installation and every run. Only
+1.6.0 has a pinned artifact; other `engine.version` values fail.
+
+For an OpenAI-compatible endpoint or local mock, skill-up passes the resolved
+connection to the child environment. The `AGY_LLM_GATEWAY_*` variables were
+observed in the 1.6.0 binary and are not in public documentation; they are
+pinned to 1.6.0.
+
+| Variable | Purpose |
+| --- | --- |
+| `AGY_LLM_GATEWAY_URL` | OpenAI-compatible endpoint base URL |
+| `AGY_LLM_GATEWAY_API_KEY` | API key for that endpoint |
+| `AGY_LLM_GATEWAY_MODELS` | Model ID from `engine.model.name` / `--model` |
+| `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | `openai` (the default wire for the gateway) |
+
+Without credentials, the adapter relies on the runtime's Antigravity login
+state. When `modelProvider` is `gemini`, it instead uses `GOOGLE_GEMINI_BASE_URL`
+and `GEMINI_API_KEY` with `--settings '{"modelProvider":"gemini"}'`. `--model`
+is passed through unchanged; the CLI accepts only known model slugs or
+`customModelsConfig` entries and exits non-zero on an unknown slug.
+
+Minimal local mock run:
+
+```yaml
+# eval.yaml
+engine:
+  name: antigravity
+  model:
+    name: mock-model-1
+    base_url: http://127.0.0.1:8791/v1
+```
+
+```bash
+skill-up run ./evals/eval.yaml --api-key mock-antigravity-key
+```
+
+Antigravity discovers project Skills under `.agents/skills/<name>/SKILL.md`.
+MCP configuration is per-runtime: skill-up writes
+`<workspace>/.agents/mcp_config.json` (`0600`, directory `0700`) before the run,
+backing up any existing file and restoring or deleting it afterward. The
+global `~/.gemini/config/mcp_config.json` is never touched. If an MCP config
+contains a resolved model credential, the run is rejected. If restore fails,
+skill-up best-effort deletes the secret-bearing file and adds a warning to the
+session result. Multi-turn cases resume with `--conversation <conversation_id>`;
+usage is cumulative and normalized to per-turn deltas.
+
+> **Tool policy and sandboxing:** Every headless run passes
+> `--dangerously-skip-permissions`, which auto-approves all tools. This is
+> **not** a sandbox boundary. Run untrusted skills under `environment.type:
+> docker` or `opensandbox`; on `none`, tools run with host privileges.
+> skill-up does not write `permissions.allow` or overwrite the user's settings.
+
+**Limitations.** `environment.agent_home: temporary` is not supported for
+Antigravity (`isolated_home.go` supports only `claude_code`, `codex`, and
+`copilot`). The GitHub Action's `action/main.py` `ENGINE_PROTOCOL` map does not
+include Antigravity, so selecting it raises `ValueError`. Windows is not
+supported.
 
 ### OpenCode engine
 

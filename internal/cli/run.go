@@ -535,6 +535,10 @@ func resolveEvalConfig(evalCfg *config.EvalConfig, engineName string) *config.Ev
 		// An explicit override replaces an unrelated wrapper.
 		evalCfg.Engine.Custom = nil
 	}
+	if agentkind.IsAntigravity(engineName) && !agentkind.IsAntigravity(evalCfg.Engine.Name) {
+		// An explicit override replaces an unrelated wrapper.
+		evalCfg.Engine.Custom = nil
+	}
 	evalCfg.Engine.Name = engineName
 
 	return evalCfg
