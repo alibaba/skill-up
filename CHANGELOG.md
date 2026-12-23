@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Windows targets they could be truncated near 8 KiB, and the turn recorded no
   prompt delivery metadata.
 
+- `benchmark.json` now records `errors: 1` for a run that ended in ERROR, such
+  as an agent crash or a judge error. The field was always 0, so the file did
+  not say that a run had errored. Pass rates and deltas are unchanged.
+
 - Reject `turn_response_contains`, `turn_response_not_contains`,
   `tool_called_in_turn` and `tool_not_called_in_turn` on a case with only
   `input.prompt`. Such a case records no turn results, so in `success` the rule
