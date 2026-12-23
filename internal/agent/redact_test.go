@@ -115,6 +115,12 @@ func TestAllAgentRunsRedactOutputs(t *testing.T) {
 			stream := copilotStart + "\n" + `{"type":"assistant.message","data":{"content":"` + value + `","toolRequests":[]}}` + "\n" + copilotResult
 			return NewCopilotAgent(cfg), newCopilotTestRuntime(t, runtime.ExecResult{Stdout: stream, Stderr: value})
 		}},
+		{"antigravity", func(t *testing.T) (Agent, Runtime) {
+			t.Helper()
+			rt := newAntigravityTestRuntime(t)
+			rt.execResult = runtime.ExecResult{Stdout: strings.ReplaceAll(antigravityStreamFixture(1, 1), antigravityFinalText, value), Stderr: value}
+			return NewAntigravityAgent(cfg), rt
+		}},
 		{"custom", func(t *testing.T) (Agent, Runtime) {
 			t.Helper()
 			return customLocalAgent(&config.CustomEngineConfig{Transport: "local", ResponseFormat: "text", Env: map[string]string{"CUSTOM_TOKEN": value}, Local: &config.CustomLocalConfig{Command: "sh", Args: []string{"-c", `printf '%s' "$CUSTOM_TOKEN"`}}}), newCustomTestRuntime(t)
@@ -132,27 +138,56 @@ func TestAllAgentRunsRedactOutputs(t *testing.T) {
 			if err != nil || strings.Contains(string(data), value) || !strings.Contains(string(data), redact.Marker) {
 				t.Fatal("agent result exposed credential or lost redaction marker")
 			}
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = root.Close() })
-			if err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
-				if err != nil || entry.IsDir() {
-					return err
-				}
-				rel, err := filepath.Rel(dir, path)
-				if err != nil {
-					return err
-				}
-				data, err := root.ReadFile(rel)
-				if err == nil && strings.Contains(string(data), value) {
-					t.Error("agent artifact exposed credential")
-				}
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
+			assertRedactedAgentArtifacts(t, dir, value)
 		})
+	}
+}
+
+func assertRedactedAgentArtifacts(t *testing.T, dir, value string) {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		data, err := root.ReadFile(rel)
+		if err == nil && strings.Contains(string(data), value) {
+			t.Error("agent artifact exposed credential")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAntigravityNumericCredentialPreservesStreamUsage(t *testing.T) {
+	const value = "87654321"
+	rt := newAntigravityTestRuntime(t)
+	rt.execResult = runtime.ExecResult{Stdout: strings.ReplaceAll(antigravityStreamFixture(87654321, 1), antigravityFinalText, value), Stderr: value}
+	ag := NewAntigravityAgent(Config{APIKey: value, ModelName: antigravityMockModel})
+	dir := t.TempDir()
+	result, err := ag.Run(t.Context(), rt, ExecOptions{ArtifactDir: dir}, userMessages())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.InputTokens != 87654321 || result.FinalMessage != redact.Marker || result.Stderr != redact.Marker {
+		t.Fatal("Antigravity stream lost numeric usage or leaked credential")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "stdout.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		if !json.Valid([]byte(line)) {
+			t.Fatal("Antigravity stream archive contains invalid JSON")
+		}
 	}
 }

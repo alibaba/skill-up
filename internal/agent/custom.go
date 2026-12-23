@@ -1057,25 +1057,16 @@ func (a *CustomAgent) maskTranscript(t transcript.Transcript) transcript.Transcr
 // value like a flag or a model name does not collapse every short word in
 // the output into ***REDACTED***.
 func (a *CustomAgent) maskAPIKey(s string) string {
-	if s == "" {
-		return s
-	}
-	const redacted = "***REDACTED***"
 	const minMaskLen = 8
-	if a.Cfg.APIKey != "" && strings.Contains(s, a.Cfg.APIKey) {
-		s = strings.ReplaceAll(s, a.Cfg.APIKey, redacted)
-	}
+	secrets := []string{a.Cfg.APIKey}
 	if a.Cfg.Custom != nil {
 		for _, v := range a.Cfg.Custom.Env {
-			if len(v) < minMaskLen {
-				continue
-			}
-			if strings.Contains(s, v) {
-				s = strings.ReplaceAll(s, v, redacted)
+			if len(v) >= minMaskLen {
+				secrets = append(secrets, v)
 			}
 		}
 	}
-	return s
+	return redact.Content(s, secrets...)
 }
 
 // errSecretInCommand reports a rendered command/arg that would leak a credential.

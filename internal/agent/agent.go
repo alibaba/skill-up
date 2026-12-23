@@ -393,7 +393,7 @@ func persistSessionArtifact(ctx context.Context, rt Runtime, artifactDir, target
 	if artifactDir != "" {
 		return writeLocalArtifact(artifactDir, filepath.Base(targetPath), content)
 	}
-	if err := persistRuntimeArtifact(ctx, rt, targetPath, redact.Text(content)); err != nil {
+	if err := persistRuntimeArtifact(ctx, rt, targetPath, redact.Content(content)); err != nil {
 		return "", err
 	}
 	return targetPath, nil

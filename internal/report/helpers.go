@@ -21,7 +21,7 @@ func writeJSONFile(path string, v any, desc string) error {
 	}
 	data = append(data, '\n')
 
-	if err := os.WriteFile(path, redact.Bytes(data), filePerm); err != nil {
+	if err := os.WriteFile(path, redact.JSON(data), filePerm); err != nil {
 		return fmt.Errorf("write %s %s: %w", desc, path, err)
 	}
 	return nil

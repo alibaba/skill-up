@@ -229,7 +229,7 @@ func judgeContextHostDir(artifactDir string) (string, error) {
 }
 
 func materializeText(ctx context.Context, rt runtime.Runtime, mc *MaterializedContext, key, fileName, content, mode string, maxBytes int) error {
-	content = redact.Text(content)
+	content = redact.Content(content)
 	if mode == "" {
 		mode = judgeContextModeFileRef
 	}
@@ -279,7 +279,7 @@ func materializeText(ctx context.Context, rt runtime.Runtime, mc *MaterializedCo
 }
 
 func materializeWorkspaceDiff(ctx context.Context, rt runtime.Runtime, mc *MaterializedContext, diff string, effective effectiveJudgeContext) error {
-	diff = redact.Text(diff)
+	diff = redact.Content(diff)
 	limited := limitLines(diff, effective.workspaceDiffMaxLines)
 	if err := materializeText(ctx, rt, mc, "workspace_diff", "workspace.diff", limited, effective.workspaceDiffMode, effective.maxBytes); err != nil {
 		return err

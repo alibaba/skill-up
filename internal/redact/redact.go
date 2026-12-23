@@ -56,17 +56,25 @@ func Register(secrets ...string) {
 		changed = true
 	}
 	if changed {
-		keys := make([]string, 0, len(values))
-		for value := range values {
-			keys = append(keys, value)
-		}
-		slices.SortFunc(keys, func(a, b string) int { return len(b) - len(a) })
-		pairs := make([]string, 0, len(keys)*2)
-		for _, value := range keys {
-			pairs = append(pairs, value, Marker)
-		}
-		replacer = strings.NewReplacer(pairs...)
+		replacer = buildReplacer(nil)
 	}
+}
+
+// buildReplacer is called while holding the registry lock. Short explicit
+// credentials can be included for an individual Agent without affecting other
+// evaluations through the process-wide registry.
+func buildReplacer(short []string) *strings.Replacer {
+	keys := make([]string, 0, len(values))
+	for value := range values {
+		keys = append(keys, value)
+	}
+	keys = append(keys, short...)
+	slices.SortFunc(keys, func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, len(keys)*2)
+	for _, value := range keys {
+		pairs = append(pairs, value, Marker)
+	}
+	return strings.NewReplacer(pairs...)
 }
 
 // RegisterEnv remembers credential values supplied through runtime environment overrides.
@@ -90,6 +98,10 @@ func Text(s string) string {
 	if s == "" {
 		return s
 	}
+	return redactText(s, currentReplacer())
+}
+
+func currentReplacer() *strings.Replacer {
 	for _, entry := range os.Environ() {
 		name, value, _ := strings.Cut(entry, "=")
 		if secretName.MatchString(name) {
@@ -99,14 +111,43 @@ func Text(s string) string {
 	mu.RLock()
 	current := replacer
 	mu.RUnlock()
+	return current
+}
+
+func redactText(s string, current *strings.Replacer) string {
 	s = current.Replace(s)
 	s = credentialShape.ReplaceAllString(s, Marker)
 	s = bearer.ReplaceAllString(s, "${1}"+Marker)
 	return assignment.ReplaceAllString(s, "${1}"+Marker)
 }
 
-// Bytes applies the same redaction to serialized text including JSON and HTML.
-func Bytes(data []byte) []byte { return []byte(Text(string(data))) }
+// Bytes redacts serialized text, respecting JSON and JSONL token boundaries so
+// credential values cannot corrupt numeric fields in reports and artifacts.
+func Bytes(data []byte) []byte { return redactBytes(data, currentReplacer()) }
+
+// Content is the string form of Bytes, optionally including credentials known
+// to a specific adapter (including short explicit credentials).
+func Content(s string, secrets ...string) string {
+	if s == "" {
+		return s
+	}
+	if len(secrets) > 0 {
+		Register(secrets...)
+	}
+	current := currentReplacer()
+	var short []string
+	for _, secret := range secrets {
+		if secret != "" && len(secret) < 8 && !strings.Contains(Marker, secret) {
+			short = append(short, secret)
+		}
+	}
+	if len(short) > 0 {
+		mu.RLock()
+		current = buildReplacer(short)
+		mu.RUnlock()
+	}
+	return string(redactBytes([]byte(s), current))
+}
 
 type safeError struct {
 	cause   error

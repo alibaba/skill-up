@@ -51,7 +51,7 @@ func (s *JSONLSink) Publish(ctx context.Context, event Event) error {
 	if len(record) > maxJSONEventSize {
 		return fmt.Errorf("serialized event is %d bytes; limit is %d", len(record), maxJSONEventSize)
 	}
-	record = append(redact.Bytes(record), '\n')
+	record = append(redact.JSON(record), '\n')
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

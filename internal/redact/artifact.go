@@ -43,7 +43,7 @@ func redactUTF16(data []byte, order binary.ByteOrder) ([]byte, error) {
 		units[i] = order.Uint16(data[2+i*2:])
 	}
 	text := string(utf16.Decode(units))
-	safe := Text(text)
+	safe := Content(text)
 	if safe == text {
 		return data, nil
 	}

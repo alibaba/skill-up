@@ -16,6 +16,7 @@ import (
 	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
@@ -574,16 +575,7 @@ func (a *AntigravityAgent) antigravitySecretValues(env map[string]string, runtim
 }
 
 func maskAntigravitySecrets(value string, secrets ...string) string {
-	if value == "" {
-		return value
-	}
-	const redacted = "***REDACTED***"
-	for _, secret := range secrets {
-		if secret != "" {
-			value = strings.ReplaceAll(value, secret, redacted)
-		}
-	}
-	return value
+	return redact.Content(value, secrets...)
 }
 
 func antigravityRuntimeSecretProbeScript() string {
@@ -941,7 +933,7 @@ func (a *AntigravityAgent) applyAntigravityUsage(res *SessionResult, cumulative 
 }
 
 func (a *AntigravityAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if err := checkAntigravityPromptSize(prompt); err != nil {
 		return nil, err
 	}
@@ -958,6 +950,7 @@ func (a *AntigravityAgent) execute(ctx context.Context, rt Runtime, opts ExecOpt
 		}, err
 	}
 	secrets := a.antigravitySecretValues(opts.Env, runtimeSecrets...)
+	redact.Register(secrets...)
 
 	invocation, err := a.prepareAntigravityInvocation(ctx, rt, opts, prompt, sessionID, secrets)
 	if err != nil {

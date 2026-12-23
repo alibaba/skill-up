@@ -11,7 +11,7 @@ import (
 func redactValue(v any) any {
 	switch value := v.(type) {
 	case string:
-		return redact.Text(value)
+		return redact.Content(value)
 	case map[string]any:
 		return redactArguments(value)
 	case []any:
@@ -24,7 +24,7 @@ func redactValue(v any) any {
 		}
 		return out
 	case json.RawMessage:
-		return json.RawMessage(redact.Bytes(value))
+		return json.RawMessage(redact.JSON(value))
 	default:
 		return v
 	}
@@ -42,8 +42,8 @@ func redactArguments(value map[string]any) map[string]any {
 }
 
 func redactSessionResult(result *SessionResult) {
-	result.FinalMessage = redact.Text(result.FinalMessage)
-	result.Stderr = redact.Text(result.Stderr)
+	result.FinalMessage = redact.Content(result.FinalMessage)
+	result.Stderr = redact.Content(result.Stderr)
 	result.Model = redact.Text(result.Model)
 	for i := range result.Warnings {
 		result.Warnings[i] = redact.Text(result.Warnings[i])
@@ -51,7 +51,7 @@ func redactSessionResult(result *SessionResult) {
 	result.Transcript = slices.Clone(result.Transcript)
 	for i := range result.Transcript {
 		message := &result.Transcript[i]
-		message.Content = redact.Text(message.Content)
+		message.Content = redact.Content(message.Content)
 		if message.ToolCall != nil {
 			call := *message.ToolCall
 			call.ID = redact.Text(call.ID)
@@ -68,7 +68,7 @@ func redactSessionResult(result *SessionResult) {
 		}
 	}
 	if result.Artifacts != nil {
-		result.Artifacts.Logs = redact.Text(result.Artifacts.Logs)
+		result.Artifacts.Logs = redact.Content(result.Artifacts.Logs)
 		result.Artifacts.WorkspaceDiff = redact.Text(result.Artifacts.WorkspaceDiff)
 		for i := range result.Artifacts.Files {
 			redactArtifactFile(&result.Artifacts.Files[i])
@@ -80,7 +80,7 @@ func redactArtifactFile(file *ArtifactFile) {
 	file.Name = redact.Text(file.Name)
 	file.Path = redact.Text(file.Path)
 	file.URL = redact.Text(file.URL)
-	file.Content = redact.Text(file.Content)
+	file.Content = redact.Content(file.Content)
 	if file.ContentBase64 == "" {
 		return
 	}
