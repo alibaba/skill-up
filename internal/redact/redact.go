@@ -70,7 +70,7 @@ func buildReplacer(short []string) *strings.Replacer {
 	}
 	keys = append(keys, short...)
 	slices.SortFunc(keys, func(a, b string) int { return len(b) - len(a) })
-	pairs := make([]string, 0, len(keys)*2)
+	var pairs []string
 	for _, value := range keys {
 		pairs = append(pairs, value, Marker)
 	}
