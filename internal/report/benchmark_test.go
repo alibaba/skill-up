@@ -513,3 +513,47 @@ func TestWriteAnthropicBenchmark(t *testing.T) {
 		t.Errorf("expected skill_name 'test', got %s", loaded.Metadata.SkillName)
 	}
 }
+
+// A baseline run that errored before grading has no assertions and a zero
+// pass rate. It must not count as a graded failure when the delta is taken:
+// here the skill and the baseline both pass the only case the baseline ran.
+func TestComputeAnthropicBenchmark_DeltaIgnoresUngradedBaseline(t *testing.T) {
+	t.Parallel()
+	withRuns := []BenchmarkRun{
+		{EvalName: "a", Configuration: "with_skill", Result: BenchmarkRunResult{PassRate: 1.0, Passed: 1, Total: 1}},
+		{EvalName: "b", Configuration: "with_skill", Result: BenchmarkRunResult{PassRate: 1.0, Passed: 1, Total: 1}},
+	}
+	withoutRuns := []BenchmarkRun{
+		{EvalName: "a", Configuration: "without_skill", Result: BenchmarkRunResult{PassRate: 1.0, Passed: 1, Total: 1}},
+		{EvalName: "b", Configuration: "without_skill", Result: BenchmarkRunResult{Errors: 1}},
+	}
+
+	bm := ComputeAnthropicBenchmark("s", "/p", withRuns, withoutRuns)
+
+	if bm.RunSummary.Delta == nil {
+		t.Fatal("expected delta")
+	}
+	if got := bm.RunSummary.Delta.PassRate; got != "+0.00" {
+		t.Errorf("delta pass_rate = %q, want +0.00 (the baseline passed every case it ran)", got)
+	}
+	want := "pass_rate delta is over the 1 of 2 with_skill runs whose case was also graded without the skill"
+	if len(bm.Notes) != 1 || bm.Notes[0] != want {
+		t.Errorf("notes = %q, want [%q]", bm.Notes, want)
+	}
+}
+
+func TestComputeAnthropicBenchmark_DeltaWithoutGradedPairsIsNotAvailable(t *testing.T) {
+	t.Parallel()
+	withRuns := []BenchmarkRun{
+		{EvalName: "a", Configuration: "with_skill", Result: BenchmarkRunResult{PassRate: 1.0, Passed: 1, Total: 1}},
+	}
+	withoutRuns := []BenchmarkRun{
+		{EvalName: "a", Configuration: "without_skill", Result: BenchmarkRunResult{Errors: 1}},
+	}
+
+	bm := ComputeAnthropicBenchmark("s", "/p", withRuns, withoutRuns)
+
+	if got := bm.RunSummary.Delta.PassRate; got != "n/a" {
+		t.Errorf("delta pass_rate = %q, want n/a (no case was graded in both configurations)", got)
+	}
+}

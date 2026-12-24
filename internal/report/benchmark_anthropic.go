@@ -176,8 +176,14 @@ func ComputeAnthropicBenchmark(
 		withoutSummary := computeAnthropicRunSummary(withoutSkillRuns)
 		bm.RunSummary.WithoutSkill = &withoutSummary
 
+		passRateDelta, paired := pairedPassRateDelta(withSkillRuns, withoutSkillRuns)
+		if paired < len(withSkillRuns) {
+			bm.Notes = append(bm.Notes, fmt.Sprintf(
+				"pass_rate delta is over the %d of %d with_skill runs whose case was also graded without the skill",
+				paired, len(withSkillRuns)))
+		}
 		bm.RunSummary.Delta = &AnthropicDelta{
-			PassRate:    fmt.Sprintf("%+.2f", withSummary.PassRate.Mean-withoutSummary.PassRate.Mean),
+			PassRate:    passRateDelta,
 			TimeSeconds: fmt.Sprintf("%+.1f", withSummary.TimeSeconds.Mean-withoutSummary.TimeSeconds.Mean),
 			Tokens:      fmt.Sprintf("%+.1f", withSummary.Tokens.Mean-withoutSummary.Tokens.Mean),
 		}
@@ -196,6 +202,44 @@ func WithTimestamp(t time.Time) func(*benchmarkOptions) {
 	return func(o *benchmarkOptions) {
 		o.timestamp = t
 	}
+}
+
+// gradedPassRate reports a run's pass rate and whether any assertion was
+// graded. A run that errored or was skipped before grading has no assertions
+// and a zero pass rate that says nothing about the configuration.
+func gradedPassRate(run BenchmarkRun) (float64, bool) {
+	if run.Result.Errors > 0 || (run.Result.Total == 0 && run.Result.PassRate == 0) {
+		return 0, false
+	}
+	return run.Result.PassRate, true
+}
+
+// pairedPassRateDelta is the pass-rate delta over the cases graded in both
+// configurations, or "n/a" when no case was, and the number of with_skill
+// runs it covers. Counting an ungraded baseline run as 0% would credit the
+// skill with the baseline's crash.
+func pairedPassRateDelta(withRuns, withoutRuns []BenchmarkRun) (string, int) {
+	without := make(map[string][]float64)
+	for _, run := range withoutRuns {
+		if rate, ok := gradedPassRate(run); ok {
+			without[run.EvalName] = append(without[run.EvalName], rate)
+		}
+	}
+	var withRates, withoutRates []float64
+	for _, run := range withRuns {
+		rate, ok := gradedPassRate(run)
+		rates := without[run.EvalName]
+		if !ok || len(rates) == 0 {
+			continue
+		}
+		withRates = append(withRates, rate)
+		withoutRates = append(withoutRates, rates[0])
+		without[run.EvalName] = rates[1:]
+	}
+	if len(withRates) == 0 {
+		return "n/a", 0
+	}
+	return fmt.Sprintf("%+.2f", mean(withRates)-mean(withoutRates)), len(withRates)
 }
 
 func computeAnthropicRunSummary(runs []BenchmarkRun) AnthropicStatSummary {

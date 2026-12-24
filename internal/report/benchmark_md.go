@@ -67,6 +67,9 @@ func writeBenchmarkSummary(sb *strings.Builder, bm *AnthropicBenchmark) {
 		ws.Mean*100, ws.StdDev*100,
 		wos.Mean*100, wos.StdDev*100,
 		deltaStr)
+	for _, note := range bm.Notes {
+		fmt.Fprintf(sb, "\nNote: %s.\n", note)
+	}
 }
 
 // writeBenchmarkPerCase appends the Per-Case Results section to sb.
