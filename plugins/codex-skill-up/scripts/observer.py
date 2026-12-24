@@ -19,8 +19,10 @@ import time
 from typing import Any, Iterator
 
 
-SCHEMA_VERSION = "v1alpha1"
+SCHEMA_VERSION = "v1"
+COMPAT_SCHEMA_VERSIONS = {SCHEMA_VERSION, "v1alpha1"}
 PLUGIN_NAME = "codex-skill-up"
+PLUGIN_VERSION = "1.0.0"
 OBSERVATION_DATA_NAME = "skill-up-observer"
 CAPTURE_CONTROL_SKILLS = {PLUGIN_NAME, OBSERVATION_DATA_NAME, "skill-upper"}
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -42,6 +44,7 @@ REDACTION_RULES = (
         ),
     ),
 )
+SECRET_ENV_NAME = re.compile(r"(?:^|_)(?:API_?KEY|ACCESS_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTHORIZATION)(?:_|$)", re.IGNORECASE)
 
 
 def utc_now() -> str:
@@ -65,6 +68,14 @@ def ensure_private_dir(path: Path) -> None:
 def redact(value: Any) -> tuple[str, list[str]]:
     text = "" if value is None else str(value)
     categories: set[str] = set()
+    credentials = sorted(
+        {secret for name, secret in os.environ.items() if SECRET_ENV_NAME.search(name) and len(secret) >= 8},
+        key=len, reverse=True,
+    )
+    for secret in credentials:
+        if secret in text:
+            text = text.replace(secret, "[REDACTED]")
+            categories.add("credential_value")
     for name, pattern in REDACTION_RULES:
         if pattern.search(text):
             text = pattern.sub("[REDACTED]", text)
@@ -218,8 +229,8 @@ def assign_observation_id(observation: dict[str, Any]) -> str:
 
 
 def validate_observation(observation: dict[str, Any]) -> None:
-    if observation.get("schema_version") != SCHEMA_VERSION:
-        raise ValueError("schema_version must be v1alpha1")
+    if observation.get("schema_version") not in COMPAT_SCHEMA_VERSIONS:
+        raise ValueError("schema_version must be v1 (or legacy v1alpha1)")
     if not OBSERVATION_ID_RE.fullmatch(str(observation.get("id", ""))):
         raise ValueError("invalid observation id")
     if observation.get("host", {}).get("name") not in {"codex", "dsh"}:
@@ -321,7 +332,7 @@ def handle_hook(payload: dict[str, Any], root: Path | None = None) -> dict[str, 
         observation: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "id": "",
-            "host": {"name": "codex", "adapter_version": "v1alpha1"},
+            "host": {"name": "codex", "adapter_version": PLUGIN_VERSION},
             "skill": draft["skill"],
             "attribution": draft["attribution"],
             "input": {"text": draft["prompt"]},
@@ -458,6 +469,8 @@ def append_case_reference(eval_text: str, relative_path: str) -> str:
             break
         if stripped.startswith("-") and stripped[1:].strip().strip("'\"") == relative_path:
             raise FileExistsError(f"eval.yaml already references {relative_path}")
+    if insert_at == len(lines) and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] += "\n"
     lines.insert(insert_at, reference_line)
     return "".join(lines)
 
@@ -659,7 +672,7 @@ def handle_rpc(request: dict[str, Any], root: Path) -> dict[str, Any] | None:
             {
                 "protocolVersion": requested,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": PLUGIN_NAME, "version": "0.1.0"},
+                "serverInfo": {"name": PLUGIN_NAME, "version": PLUGIN_VERSION},
             },
         )
     if method == "ping":

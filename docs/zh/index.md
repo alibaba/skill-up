@@ -29,7 +29,7 @@ features:
     link: /zh/guide/writing-evals
     linkText: 配置参考
   - title: 多引擎支持
-    details: 支持 Qoder CLI、Claude Code、Codex 等多种 Agent Engine。
+    details: 支持 Qoder CLI、Claude Code、Codex、GitHub Copilot CLI 等多种 Agent Engine。
   - title: 灵活的评判策略
     details: 内置 rule_based、script、agent_judge 三类评判策略。
     link: /zh/guide/writing-evals#评估策略

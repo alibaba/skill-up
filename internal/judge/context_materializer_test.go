@@ -3,6 +3,7 @@ package judge
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,27 @@ func TestMaterializeJudgeContext_StandardProfileUsesFileRefs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(mc.Dir, "workspace.diff")); err != nil {
 		t.Fatalf("workspace diff material missing: %v", err)
+	}
+}
+
+func TestMaterializeJudgeContextRedactsInlineAndTranscriptFile(t *testing.T) {
+	value := "synthetic-judge-context-token-12345"
+	t.Setenv("ANTHROPIC_API_KEY", value)
+	mc, err := MaterializeJudgeContext(context.Background(), &mockJudgeTestRuntime{}, nil, Input{
+		FinalMessage: "provider response " + value,
+		Transcript:   transcript.Transcript{{Role: transcript.RoleToolResult, ToolResult: &transcript.ToolResultInfo{Content: "ANTHROPIC_API_KEY=" + value}}},
+	}, filepath.Join(t.TempDir(), "judge", "run"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(mc.Dir, "transcript.json"))
+	if err != nil || !json.Valid(data) || strings.Contains(string(data), value) || !strings.Contains(string(data), "REDACTED") {
+		t.Fatal("judge transcript archive exposed credential")
+	}
+	for _, material := range mc.Materials {
+		if strings.Contains(material.InlineContent, value) {
+			t.Fatal("judge inline context exposed credential")
+		}
 	}
 }
 

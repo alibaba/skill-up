@@ -1,4 +1,4 @@
-schema_version: v1alpha1
+schema_version: v1
 
 # The routing canary from https://github.com/alibaba/skill-up/issues/166.
 # It installs two Skills whose triggers do not overlap, then asks three

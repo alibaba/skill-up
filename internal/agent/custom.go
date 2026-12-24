@@ -19,7 +19,9 @@ import (
 	"github.com/alibaba/skill-up/internal/customengine"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/measurement"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -187,7 +189,8 @@ func (a *CustomAgent) Run(ctx context.Context, rt Runtime, opts ExecOptions, mes
 }
 
 func (a *CustomAgent) executeCustom(ctx context.Context, rt Runtime, opts ExecOptions, messages []transcript.Message, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	redact.RegisterEnv(opts.Env)
+	defer a.finishSession(&finalResult, &finalErr)
 	custom := a.Cfg.Custom
 	if custom == nil {
 		return a.errorResult(0), errors.New("custom engine config is missing")
@@ -560,18 +563,21 @@ func usableSessionResult(raw string) bool {
 // parsedSessionResult mirrors the SessionResult JSON contract but keeps
 // exit_code as a pointer so a missing field can be distinguished from 0.
 type parsedSessionResult struct {
-	Engine       string                `json:"engine"`
-	Model        string                `json:"model"`
-	SessionID    string                `json:"session_id"`
-	ExitCode     *int                  `json:"exit_code"`
-	DurationMs   int64                 `json:"duration_ms"`
-	Turns        int                   `json:"turns"`
-	InputTokens  int                   `json:"input_tokens"`
-	OutputTokens int                   `json:"output_tokens"`
-	FinalMessage string                `json:"final_message"`
-	Stderr       string                `json:"stderr"`
-	Transcript   transcript.Transcript `json:"transcript"`
-	Artifacts    *SessionArtifacts     `json:"artifacts"`
+	Engine                string                `json:"engine"`
+	Model                 string                `json:"model"`
+	SessionID             string                `json:"session_id"`
+	ExitCode              *int                  `json:"exit_code"`
+	DurationMs            int64                 `json:"duration_ms"`
+	Turns                 int                   `json:"turns"`
+	InputTokens           *int                  `json:"input_tokens"`
+	OutputTokens          *int                  `json:"output_tokens"`
+	CacheReadInputTokens  *int                  `json:"cache_read_input_tokens"`
+	CacheWriteInputTokens *int                  `json:"cache_write_input_tokens"`
+	TotalTokens           *int                  `json:"total_tokens"`
+	FinalMessage          string                `json:"final_message"`
+	Stderr                string                `json:"stderr"`
+	Transcript            transcript.Transcript `json:"transcript"`
+	Artifacts             *SessionArtifacts     `json:"artifacts"`
 	// Measurements is kept raw: it is validated on its own, so a defect in it
 	// can never fail the decode of the fields that grading depends on.
 	Measurements json.RawMessage `json:"measurements"`
@@ -629,6 +635,23 @@ func (a *CustomAgent) parseSessionResult(ctx context.Context, rt Runtime, opts E
 	// custom engine that echoes a credential into its self-identification
 	// fields cannot bypass the masking discipline applied to FinalMessage /
 	// Stderr / Transcript content above.
+	usage := &tokenusage.Counts{
+		InputTokens:      parsed.InputTokens,
+		OutputTokens:     parsed.OutputTokens,
+		CacheReadTokens:  parsed.CacheReadInputTokens,
+		CacheWriteTokens: parsed.CacheWriteInputTokens,
+		TotalTokens:      parsed.TotalTokens,
+	}
+	if !usage.Known() {
+		usage = nil
+	}
+	inputTokens, outputTokens := 0, 0
+	if parsed.InputTokens != nil {
+		inputTokens = *parsed.InputTokens
+	}
+	if parsed.OutputTokens != nil {
+		outputTokens = *parsed.OutputTokens
+	}
 	res := &SessionResult{
 		Engine:       firstNonEmpty(a.maskAPIKey(parsed.Engine), a.Name()),
 		Model:        a.maskAPIKey(parsed.Model),
@@ -636,8 +659,9 @@ func (a *CustomAgent) parseSessionResult(ctx context.Context, rt Runtime, opts E
 		ExitCode:     *parsed.ExitCode,
 		DurationMs:   parsed.DurationMs,
 		Turns:        turns,
-		InputTokens:  parsed.InputTokens,
-		OutputTokens: parsed.OutputTokens,
+		InputTokens:  inputTokens,
+		OutputTokens: outputTokens,
+		Usage:        usage,
 		FinalMessage: finalMsg,
 		Stderr:       a.maskAPIKey(parsed.Stderr),
 		Transcript:   trans,
@@ -883,9 +907,19 @@ func (a *CustomAgent) archiveRenamedPathArtifact(ctx context.Context, rt Runtime
 		logging.WarnContextf(ctx, "CustomAgent: refusing to archive artifact %q from %s: %v", name, f.Path, err)
 		return ""
 	}
-	dest := filepath.Join(opts.ArtifactDir, name)
-	if err := rt.DownloadFile(ctx, safePath, dest); err != nil {
-		logging.WarnContextf(ctx, "CustomAgent: cannot archive artifact %q from %s: %v", name, f.Path, err)
+	staged, _, cleanup, ok := downloadSessionArtifact(ctx, rt, "", safePath)
+	defer cleanup()
+	if !ok {
+		logging.WarnContextf(ctx, "CustomAgent: cannot archive artifact %q from %s", name, f.Path)
+		return ""
+	}
+	data, err := os.ReadFile(staged)
+	if err != nil {
+		return ""
+	}
+	dest, err := writeLocalArtifact(opts.ArtifactDir, name, string(data))
+	if err != nil {
+		logging.WarnContextf(ctx, "CustomAgent: cannot archive renamed artifact: %v", err)
 		return ""
 	}
 	return dest
@@ -1050,25 +1084,16 @@ func (a *CustomAgent) maskTranscript(t transcript.Transcript) transcript.Transcr
 // value like a flag or a model name does not collapse every short word in
 // the output into ***REDACTED***.
 func (a *CustomAgent) maskAPIKey(s string) string {
-	if s == "" {
-		return s
-	}
-	const redacted = "***REDACTED***"
 	const minMaskLen = 8
-	if a.Cfg.APIKey != "" && strings.Contains(s, a.Cfg.APIKey) {
-		s = strings.ReplaceAll(s, a.Cfg.APIKey, redacted)
-	}
+	secrets := []string{a.Cfg.APIKey}
 	if a.Cfg.Custom != nil {
 		for _, v := range a.Cfg.Custom.Env {
-			if len(v) < minMaskLen {
-				continue
-			}
-			if strings.Contains(s, v) {
-				s = strings.ReplaceAll(s, v, redacted)
+			if len(v) >= minMaskLen {
+				secrets = append(secrets, v)
 			}
 		}
 	}
-	return s
+	return redact.Content(s, secrets...)
 }
 
 // errSecretInCommand reports a rendered command/arg that would leak a credential.

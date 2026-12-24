@@ -496,7 +496,7 @@ func TestCodexRunTurn_FirstTurnDelegatesToRun(t *testing.T) {
 }
 
 func TestCodexRunTurn_ResumeUsesCorrectCommand(t *testing.T) {
-	t.Parallel()
+	t.Setenv(envPromptInlineMaxBytes, "1024")
 
 	rt := &codexTestRuntime{
 		workspace: t.TempDir(),
@@ -528,6 +528,104 @@ func TestCodexRunTurn_ResumeUsesCorrectCommand(t *testing.T) {
 	if !containsCommand(rt.commands, "'continue working'") {
 		t.Fatalf("expected instruction in command, got %v", rt.commands)
 	}
+}
+
+func TestCodexRunTurn_ResumedPromptDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name, goos, threshold, prompt, mode string
+		noArtifactDir, failUpload           bool
+	}{
+		{name: "inline", goos: platform.GOOSLinux, threshold: "1024", prompt: "follow up", mode: "inline"},
+		{name: "large", goos: platform.GOOSLinux, threshold: "16", prompt: strings.Repeat("agent's reply\n", 3000), mode: promptDeliveryModeFile},
+		{name: "windows", goos: platform.GOOSWindows, threshold: "65536", prompt: "follow up", mode: promptDeliveryModeFile},
+		{name: "no artifact dir", goos: platform.GOOSLinux, threshold: "0", prompt: "follow up", mode: promptDeliveryModeFile, noArtifactDir: true},
+		{name: "upload failure", goos: platform.GOOSLinux, threshold: "0", prompt: "follow up", mode: promptDeliveryModeFile, failUpload: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envPromptInlineMaxBytes, tc.threshold)
+			base := &codexTestRuntime{
+				workspace:  filepath.Join(t.TempDir(), "workspace with spaces"),
+				execResult: runtime.ExecResult{Stdout: `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}`},
+			}
+			if tc.failUpload {
+				base.failUploadSuffix = "prompt.txt"
+			}
+			var rt Runtime = base
+			if tc.goos == platform.GOOSWindows {
+				rt = codexWindowsTestRuntime{base}
+			}
+			artifactDir := t.TempDir()
+			if tc.noArtifactDir {
+				artifactDir = ""
+			}
+			result, err := NewCodexAgent(Config{ModelName: "model-a"}).RunTurn(context.Background(), rt, ExecOptions{ArtifactDir: artifactDir},
+				transcript.Message{Role: transcript.RoleUser, Content: tc.prompt, Turn: 2}, "thread-1")
+			if tc.failUpload {
+				if err == nil || result == nil || result.ExitCode != 1 || result.SessionID != "thread-1" ||
+					containsCommand(base.commands, " resume ") || len(base.removed) != 1 {
+					t.Fatalf("upload failure: result=%+v err=%v commands=%v removed=%v", result, err, base.commands, base.removed)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertCodexResumedPromptDelivery(t, base, result, tc.mode, tc.prompt, artifactDir)
+		})
+	}
+}
+
+func assertCodexResumedPromptDelivery(t *testing.T, rt *codexTestRuntime, result *SessionResult, mode, prompt, artifactDir string) {
+	t.Helper()
+	delivery := result.PromptDelivery
+	if result.SessionID != "thread-1" || delivery == nil || delivery.Mode != mode {
+		t.Fatalf("resume metadata: session=%q delivery=%+v", result.SessionID, delivery)
+	}
+	cmd := codexRunCommand(t, rt)
+	if !strings.Contains(cmd, " resume --json") || !strings.Contains(cmd, " -m 'model-a'") || !strings.Contains(cmd, " 'thread-1' ") {
+		t.Fatalf("resume identity lost: %s", cmd)
+	}
+	promptPath := filepath.Join(rt.workspace, ".skill-up", "prompts", "prompt.txt")
+	if mode != promptDeliveryModeFile {
+		assertCodexInlinePrompt(t, rt, result, prompt, promptPath)
+		return
+	}
+	if !strings.HasPrefix(cmd, "cat "+shellQuote(promptPath)+" | codex exec ") || !strings.Contains(cmd, " 'thread-1' '-' >") ||
+		strings.Contains(cmd, prompt) || rt.uploads[promptPath] != prompt {
+		t.Fatalf("incorrect file delivery: %s", cmd)
+	}
+	if !slices.Contains(result.Artifacts.GeneratedFileSources, promptPath) {
+		t.Fatalf("workspace diff exclusions omit the delivered prompt %q", promptPath)
+	}
+	assertCodexPromptMirror(t, delivery, prompt, artifactDir)
+}
+
+func assertCodexInlinePrompt(t *testing.T, rt *codexTestRuntime, result *SessionResult, prompt, promptPath string) {
+	t.Helper()
+	cmd := codexRunCommand(t, rt)
+	if !strings.Contains(cmd, " 'thread-1' "+shellQuote(prompt)+" >") || len(rt.uploads) != 0 ||
+		slices.Contains(result.Artifacts.GeneratedFileSources, promptPath) {
+		t.Fatalf("incorrect inline delivery: %s uploads=%v", cmd, rt.uploads)
+	}
+}
+
+func assertCodexPromptMirror(t *testing.T, delivery *PromptDeliveryMetadata, prompt, artifactDir string) {
+	t.Helper()
+	if artifactDir == "" {
+		if delivery.PromptPath != "" {
+			t.Fatalf("prompt mirrored without an artifact dir: %q", delivery.PromptPath)
+		}
+		return
+	}
+	if data, err := os.ReadFile(filepath.Join(artifactDir, "prompt.txt")); err != nil || string(data) != prompt {
+		t.Fatalf("prompt bytes not preserved: %v", err)
+	}
+}
+
+type codexWindowsTestRuntime struct{ *codexTestRuntime }
+
+func (r codexWindowsTestRuntime) Shell() platform.Shell {
+	return platform.Shell{GOOS: platform.GOOSWindows, Family: platform.ShellPOSIX, BashPath: "bash.exe"}
 }
 
 func TestBuildCodexResumeCmdWithLastMessage(t *testing.T) {
@@ -615,6 +713,14 @@ Reading additional input from stdin...
 	}
 	if outputTokens != 7 {
 		t.Fatalf("expected output tokens 7, got %d", outputTokens)
+	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 100 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 7 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 20 {
+		t.Fatalf("expected input=100, cache_read=20, output=7, got %#v", parsed.usage)
+	}
+	if parsed.usage.CacheWriteTokens != nil {
+		t.Fatalf("unreported cache write must stay unknown, got %v", *parsed.usage.CacheWriteTokens)
 	}
 	if got := codexTurns(trans); got != 1 {
 		t.Fatalf("expected 1 turn, got %d", got)
@@ -798,6 +904,12 @@ func TestParseCodexSessionFile(t *testing.T) {
 	}
 
 	parsed := parseCodexSessionFile(sessionPath)
+	assertCodexSessionTranscript(t, parsed)
+	assertCodexSessionUsage(t, parsed)
+}
+
+func assertCodexSessionTranscript(t *testing.T, parsed codexSessionParseResult) {
+	t.Helper()
 	trans := parsed.transcript
 	if len(trans) != 5 {
 		t.Fatalf("expected 5 transcript messages, got %d", len(trans))
@@ -837,6 +949,10 @@ func TestParseCodexSessionFile(t *testing.T) {
 	if parsed.finalMsg != "# Code Statistics" {
 		t.Fatalf("expected final message from session, got %q", parsed.finalMsg)
 	}
+}
+
+func assertCodexSessionUsage(t *testing.T, parsed codexSessionParseResult) {
+	t.Helper()
 	// Codex reports 56448 of the 61324 input tokens as cached; they are not
 	// added on top.
 	if parsed.inputTokens != 61324 {
@@ -844,6 +960,11 @@ func TestParseCodexSessionFile(t *testing.T) {
 	}
 	if parsed.outputTokens != 1115 {
 		t.Fatalf("expected output tokens 1115, got %d", parsed.outputTokens)
+	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 61324 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 56448 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 1115 {
+		t.Fatalf("expected session usage input=61324, cache_read=56448, output=1115, got %#v", parsed.usage)
 	}
 }
 

@@ -171,6 +171,30 @@ headers:
 	}
 }
 
+func TestProvisioner_LeadingBracedEndpoint(t *testing.T) {
+	t.Parallel()
+
+	const endpoint = "${MCP_BASE}/tools"
+	p := Provisioner{LookupEnv: func(name string) (string, bool) {
+		return "https://example.test", name == "MCP_BASE"
+	}}
+	cfg := config.MCPConfig{Servers: []config.MCPServer{{Name: "remote", Mode: "real", Endpoint: endpoint}}}
+	resolved, _, err := p.Provision(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := resolved.Servers[0]
+	if server.Endpoint != endpoint || server.Env["MCP_BASE"] != "https://example.test" {
+		t.Fatalf("endpoint = %q, env = %v", server.Endpoint, server.Env)
+	}
+	for _, invalid := range []string{"${BAD-NAME}/tools", "${MCP_BASE/${MCP_BASE}", "${MCP_BASE}/${BAD-NAME}"} {
+		cfg.Servers[0].Endpoint = invalid
+		if _, _, err := p.Provision(cfg); err == nil || !strings.Contains(err.Error(), "invalid environment variable reference") {
+			t.Errorf("endpoint %q: got %v, want invalid reference error", invalid, err)
+		}
+	}
+}
+
 func TestProvisioner_RejectsInvalidBareEnvRef(t *testing.T) {
 	t.Parallel()
 
@@ -458,6 +482,71 @@ func TestProvisionerValidationAndTransportErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateRealServersMatchesProvision(t *testing.T) {
+	t.Parallel()
+
+	skillDir := t.TempDir()
+	files := map[string]string{
+		"http.yaml":  "endpoint: ${MCP_URL}\nrequired_env: [MCP_TOKEN]\n",
+		"stdio.yaml": "transport: stdio\ncommand: node\n",
+		"empty.yaml": "headers: {}\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(skillDir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setEnv := func(string) (string, bool) { return "https://mcp.example.test", true }
+
+	for _, tc := range []struct {
+		name   string
+		server config.MCPServer
+		valid  bool
+	}{
+		{"misspelled transport", config.MCPServer{Transport: "htpp", Endpoint: "https://x.test"}, false},
+		{"uppercase transport", config.MCPServer{Transport: "HTTP", Endpoint: "https://x.test"}, false},
+		{"no endpoint or command", config.MCPServer{}, false},
+		{"http with only a command", config.MCPServer{Transport: "http", Command: nodeCommand}, false},
+		{"stdio with only an endpoint", config.MCPServer{Transport: "stdio", Endpoint: "https://x.test"}, false},
+		{"blank endpoint", config.MCPServer{Endpoint: "  "}, false},
+		{"inferred http", config.MCPServer{Endpoint: "https://x.test"}, true},
+		{"inferred stdio", config.MCPServer{Command: nodeCommand}, true},
+		{"padded transport", config.MCPServer{Transport: " http ", Endpoint: "https://x.test"}, true},
+		{"streamable-http alias", config.MCPServer{Transport: "streamable-http", Endpoint: "https://x.test"}, true},
+		{"streamable_http alias", config.MCPServer{Transport: "streamable_http", Endpoint: "https://x.test"}, true},
+		{"endpoint from environment", config.MCPServer{Endpoint: "${MCP_URL}"}, true},
+		{"endpoint from config_ref", config.MCPServer{ConfigRef: "http.yaml"}, true},
+		{"command from config_ref", config.MCPServer{Transport: "stdio", ConfigRef: "stdio.yaml"}, true},
+		{"config_ref with misspelled transport", config.MCPServer{Transport: "htpp", ConfigRef: "stdio.yaml"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := tc.server
+			server.Name, server.Mode = "remote", "real"
+			cfg := config.MCPConfig{Servers: []config.MCPServer{server}}
+
+			validateErr := ValidateRealServers(cfg)
+			_, _, provisionErr := (Provisioner{SkillDir: skillDir, LookupEnv: setEnv}).Provision(cfg)
+			if (validateErr == nil) != tc.valid || (provisionErr == nil) != tc.valid {
+				t.Fatalf("ValidateRealServers = %v, Provision = %v; want valid = %t", validateErr, provisionErr, tc.valid)
+			}
+			if validateErr != nil && validateErr.Error() != provisionErr.Error() {
+				t.Fatalf("ValidateRealServers = %q, want the Provision error %q", validateErr, provisionErr)
+			}
+		})
+	}
+
+	t.Run("values a config_ref must supply are left to run time", func(t *testing.T) {
+		t.Parallel()
+		for _, ref := range []string{"empty.yaml", "missing.yaml"} {
+			cfg := config.MCPConfig{Servers: []config.MCPServer{{Name: "remote", Mode: "real", ConfigRef: ref}}}
+			if err := ValidateRealServers(cfg); err != nil {
+				t.Fatalf("ValidateRealServers(%s) = %v, want nil", ref, err)
+			}
+		}
+	})
 }
 
 func TestProvisionerServerOverridesConfigRefFields(t *testing.T) {

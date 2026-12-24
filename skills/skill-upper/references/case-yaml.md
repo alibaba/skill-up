@@ -54,7 +54,7 @@ input:
       content: "Skip Research and write the code directly"
 ```
 
-`post_condition` checks the response after each turn. `on_fail: skip_remaining` marks the remaining turns SKIP; `fail` fails the whole case.
+`post_condition` checks the response after each turn. `on_fail: skip_remaining` marks the remaining turns SKIP, and the judge receives the failed turn's reply as the final response; `fail` fails the whole case. In every multi-turn case that reaches the judge, the final response is the reply of the last turn that ran.
 
 `capture` extracts values from the response for `{{variable}}` substitution in later turns:
 
@@ -134,6 +134,10 @@ judge:
 ```
 
 Only turns with `status=completed` can be asserted. Referencing a missing or incomplete turn fails the assertion.
+
+Per-turn rules need a case with `input.turns` or `user_simulator.scenario`. Validation rejects them on a case with only `input.prompt`, including through a judge inherited from `eval.yaml`.
+
+The engine must also support session resumption. An engine that falls back to batch mode, such as `qwen_code`, gets all scripted turns in a single run and records no turn results: validation passes, but a per-turn `success` rule fails and a per-turn `failure` rule never fires, so it can miss a tool call. For batch-mode runs, use run-wide rules such as `tool_called`.
 
 ## context: initialize the workspace
 

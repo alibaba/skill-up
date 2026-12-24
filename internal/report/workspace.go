@@ -25,6 +25,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 const (
@@ -175,7 +177,7 @@ func (w *IterationWorkspace) WriteResponse(caseID, config, content string) error
 	}
 
 	path := filepath.Join(dir, "response.md")
-	if err := os.WriteFile(path, []byte(content+"\n"), filePerm); err != nil {
+	if err := os.WriteFile(path, redact.Bytes([]byte(content+"\n")), filePerm); err != nil {
 		return fmt.Errorf("write response %s: %w", path, err)
 	}
 	return nil
@@ -236,7 +238,11 @@ func (w *IterationWorkspace) WriteFile(relPath string, data []byte) error {
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return fmt.Errorf("create dir for %s: %w", relPath, err)
 	}
-	if err := os.WriteFile(path, data, filePerm); err != nil {
+	safe, err := redact.Artifact(data)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, safe, filePerm); err != nil {
 		return fmt.Errorf("write file %s: %w", path, err)
 	}
 	return nil

@@ -39,7 +39,7 @@ my-skill/
 ### Minimal config
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   type: none
@@ -60,7 +60,7 @@ cases:
 
 ```yaml
 # ========== 1. Schema version ==========
-schema_version: v1alpha1          # Fixed value, required
+schema_version: v1                # Current schema version (legacy v1alpha1 still accepted with a deprecation warning)
 
 # ========== 2. Runtime environment ==========
 environment:
@@ -88,7 +88,7 @@ skills:
 
 # ========== 5. Agent Engine ==========
 engine:
-  name: opencode                  # claude_code / codex / opencode / qodercli / qwen_code
+  name: opencode                  # claude_code / codex / copilot / antigravity (agy) / kiro / opencode / qodercli / qwen_code
   version: 1.14.24                # Optional concrete CLI version; see version lifecycle below
   model:
     provider: dashscope
@@ -103,7 +103,7 @@ cases:
     - evals/cases/edge-case.yaml
   defaults:
     timeout_seconds: 300          # Per-case timeout, default 300s
-    max_turns: 12                 # Max conversation turns, default 12
+    max_turns: 12                 # Max conversation turns, default 10
     collect_artifacts:            # Glob patterns selecting workspace files to download (see below)
       - "**/*.json"
       - "report/**"
@@ -158,10 +158,10 @@ Before each case, skill-up checks that the selected CLI is installed and reads
 its version with a static `--version` command. This does not validate login or
 make a model request. With `environment.type: none`, skill-up never changes the
 host installation; a configured concrete `engine.version` must already match.
-In an isolated runtime, Claude Code, Codex, and Qwen Code install the requested
-version before validation. QoderCLI versions are observed in reports, but its
-installer does not support selecting `engine.version`, so an explicit value is
-ignored with a warning.
+In an isolated runtime, Claude Code, Codex, Copilot, and Qwen Code install the
+requested version before validation. QoderCLI versions are observed in reports,
+but its installer does not support selecting `engine.version`, so an explicit
+value is ignored with a warning.
 
 For supported adapters, only one exact semantic version (for example, `2.1.0`
 or `2.1.0-beta.1`) is applied. For backward compatibility, tags and ranges such
@@ -169,22 +169,19 @@ as `latest` or `^2.1.0` are accepted but ignored with a warning. Reports retain
 the original value as requested configuration and leave the applied version
 empty.
 
-The legacy fields `engine.entry` and `engine.model.params` are still accepted
-so existing v1alpha1 files continue to load, but they have never been applied
-to an adapter and are now explicitly ignored with migration warnings. Use
-`engine.custom.local.command` and `args` for a custom executable, and use
-`engine.kwargs` or `engine.custom.kwargs` for adapter-specific options.
-
 ### Engine kwargs (agent-specific switches)
 
 `engine.kwargs` is a free-form string map. Each agent reads only the keys it recognises; unknown keys are ignored. Unrecognised keys (typos like `bypas_sandbox`) emit a DEBUG log line — run with `-v` to surface them. CLI override: `--engine-kwarg key=value` (alias `--ek`), repeatable. Precedence: `--engine-kwarg` > `engine.kwargs` > default.
 
-| key | agent | `true` behaviour | unset / `false` |
+| key | agent | configured behaviour | default |
 | :---: | :---: | :--- | :--- |
 | `bypass_sandbox` | `codex` | Forces `--dangerously-bypass-approvals-and-sandbox`; overrides the runtime-derived choice. Use when the host kernel lacks Landlock support (e.g. some CI containers) | Default: `none` runtime → `--sandbox workspace-write`, with tool calls approved for the MCP servers skill-up installed whose names match `^[A-Za-z0-9_-]+$` (other names cannot be addressed by a Codex `-c` override, so Codex still rejects their calls); other runtimes already bypass |
 | `bypass_sandbox` | `claude_code` | No-op — claude already runs with `--permission-mode=bypassPermissions` | No-op |
+| `bypass_sandbox` | `copilot` | No-op — `copilot` always passes `--allow-all-tools`; approval is not a sandbox boundary (see [GitHub Copilot CLI](#github-copilot-cli)) | No-op |
+| `bypass_sandbox` | `antigravity` | No-op — antigravity always passes `--dangerously-skip-permissions`; approval is not a sandbox boundary (see [Antigravity CLI](#antigravity-cli)) | No-op |
 | `bypass_sandbox` | `qodercli` | No-op — no equivalent flag | No-op |
 | `bypass_sandbox` | `qwen_code` | No-op — `qwen_code` never imposes its own sandbox (`--yolo` only auto-approves tool calls; it does **not** isolate). Like `claude_code`/`qodercli`, isolation is the runtime's job | No-op |
+| `trust_tools` | `kiro` | Pass comma-separated tool IDs to `--trust-tools` for [headless approval](#kiro-cli) | Keep Kiro permissions |
 | `edition` | `qodercli` | Set to `cn` to use Qoder CLI CN (`qodercn`); switches the installer, credential env, user config/session root, MCP command, and run/resume command together | `global` (Qoder CLI from qoder.com) |
 
 For custom Codex providers (including `openai` with a custom `base_url`),
@@ -253,6 +250,7 @@ skill-up run evals/eval.yaml --engine-kwarg bypass_sandbox=true
 The matched file's path **relative to the workspace root is preserved**, so `report/run-1/summary.json` lands at `outputs/workspace/report/run-1/summary.json`.
 
 - **Glob syntax** uses [doublestar](https://github.com/bmatcuk/doublestar): `*` matches within a single path segment, `**` matches across directories. Examples: `*.md`, `src/**/*.go`, `report/**`, `**/*.json`.
+- **Patterns are relative to the workspace root.** A leading `./` is ignored, so `./out/*.md` matches the same files as `out/*.md`. `skill-up validate` rejects a pattern that starts with `/` or, when split on `/`, has a segment equal to `..`. The check reads the pattern as written, so `{out,tmp/../out}/*.md` is rejected although its first alternative alone would match: write `out/*.md`.
 - **Two layers, merged as a union.** `cases.defaults.collect_artifacts` applies to every case; a case may add its own:
 
   ```yaml
@@ -271,7 +269,7 @@ When the case deadline kills a custom engine before it writes its session result
 
 ### Custom Engine
 
-When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
+When `engine.name` is not one of the built-ins (`claude_code`, `codex`, `copilot`, `antigravity (agy)`, `kiro`, `opencode`, `qodercli`, `qwen_code`), declare an `engine.custom` block so skill-up knows how to invoke your agent. Both `transport: local` (run a command inside the runtime) and `transport: http` (call an HTTP agent service) are supported.
 
 ```yaml
 engine:
@@ -415,7 +413,7 @@ See `docs/design/custom-engine.md` for the full SessionInput / SessionResult sch
 
 ### MCP configuration
 
-MCP supports `mode: real` and `mode: mocked`. `real` installs a real MCP server into Agents such as `claude_code`, `qodercli`, `codex`, or `qwen_code`; `mocked` makes `internal/mcp` generate a local stdio mock server that is then installed into the Agent like any other MCP server. For `codex`, a mocked server is instead defined on each `codex exec` command with `-c mcp_servers.<name>...` overrides, so nothing is written to the user's Codex config (`~/.codex/config.toml`). Its script is written to a temporary file for each run. A run fails early if that config already has a server with the same name, or if the mocked server's name is not usable as a Codex config key (letters, digits, `-` and `_`).
+MCP supports `mode: real` and `mode: mocked`. `real` installs a real MCP server into Agents such as `claude_code`, `copilot`, `qodercli`, `codex`, or `qwen_code`; `mocked` makes `internal/mcp` generate a local stdio mock server that is then installed into the Agent like any other MCP server. For `codex`, a mocked server is instead defined on each `codex exec` command with `-c mcp_servers.<name>...` overrides, so nothing is written to the user's Codex config (`~/.codex/config.toml`). Its script is written to a temporary file for each run. A run fails early if that config already has a server with the same name, or if the mocked server's name is not usable as a Codex config key (letters, digits, `-` and `_`). For `copilot`, real and mocked servers are written to a private per-run file and loaded with `--additional-mcp-config @file`, so the user's Copilot MCP configuration is never modified.
 
 HTTP MCP servers can be declared inline or pulled in via `config_ref`:
 
@@ -489,7 +487,7 @@ tools:
 
 Each entry under `tools` defines one tool:
 
-- `response` is required. Every call to the tool returns the value under its `default` key, or the whole value when there is no `default` key. String values can insert call arguments with the `params` template used in the example's `name` field, with an optional `| default:'<value>'` fallback. `response: null` returns null.
+- `response` is required. Every call to the tool returns the value under its `default` key, or the whole value when there is no `default` key. String values can insert call arguments with the `params` template used in the example's `name` field, with an optional `| default:'<value>'` fallback. Adding `| json` to the placeholder inserts the argument as JSON text, such as `["bug","p1"]` for an array, where the plain placeholder inserts `bug,p1` and shows an object as `[object Object]`. The filter quotes and escapes a string, and writes `null` for a missing or null argument unless a `default` is also given. A default that is JSON itself, such as `[]`, is written as is, and any other default text as a quoted string. `response: null` returns null.
 - `description` and `input_schema` are optional and set what the Agent sees in `tools/list`. Without them the Agent sees the description `Mocked MCP tool <name>` and an input schema that accepts any object, not the real server's descriptions and parameters, so it may pick tools differently than against the real server. An empty `description` also keeps the placeholder.
 - `input_schema`, when set, must be a mapping with `type: object`, because MCP requires an object schema; an empty mapping (`{}`) is an error, while `input_schema: null` keeps the default. Nothing deeper is validated. The schema is advertised only: the mock does not check call arguments against it, so a call with missing or extra arguments still returns the response.
 - `is_error: true` returns the `response` as a failed tool call: the result carries MCP's `isError: true`, which is how a real server reports that a tool ran and failed (a record that does not exist, a rejected request). Use it to test how the Skill handles a failing tool. It is optional and defaults to `false`; `is_error: null` keeps the default, and any other value that is not `true` or `false` is an error. `tools/list` does not show it, so the Agent learns of the failure only by calling the tool.
@@ -504,6 +502,17 @@ tools:
     response:
       default: "Project {{params.id}} not found"
 ```
+
+And a response written as JSON text that echoes an array argument with the `json` filter:
+
+```yaml
+tools:
+  label_issue:
+    response:
+      default: '{"labels": {{params.labels | json}}}'
+```
+
+A call with `labels: ["bug","p1"]` returns `{"labels": ["bug","p1"]}`.
 
 Fixtures that use the `tool_responses` map keep working unchanged. Each entry there is the tool's `response`, and the tool gets the default metadata and always succeeds:
 
@@ -521,7 +530,7 @@ One fixture may use both maps for different tools. A tool name declared under bo
 A mocked server built from a fixture behaves as follows:
 
 - It uses stdio only. For `mode: mocked`, skill-up rejects `transport: http`, `endpoint`, `command`, and `args`.
-- skill-up starts it with `node`, so `node` must be on `PATH` in the runtime. skill-up sets up Node.js only when it installs Claude Code, Codex, Qwen Code, or OpenCode itself. A preinstalled engine CLI or the Qoder CLI does not bring Node.js with it.
+- skill-up starts it with `node`, so `node` must be on `PATH` in the runtime. skill-up sets up Node.js only when it installs Claude Code, Codex, Copilot, Qwen Code, or OpenCode itself. A preinstalled engine CLI or the Qoder CLI does not bring Node.js with it.
 - A call to a tool that the fixture does not declare returns an MCP protocol error. That is different from a declared tool with `is_error: true`, which returns a normal result marked as failed.
 
 Environment-variable references support both `${VAR}` and full-value `$VAR` forms; the variable name must match `[A-Za-z_][A-Za-z0-9_]*`. Variables listed in `required_env` are injected into the Agent process; full env-var references inside `headers` are also recorded by name so the Agent can pick the right transport mechanism when installing the MCP server.
@@ -577,7 +586,8 @@ agent home settings are handled:
 
 - `inherited` (default): keep the inherited home settings.
 - `temporary`: use the run directory as a separate home for each case, benchmark
-  arm and retry. This mode supports API-key-authenticated Claude Code and Codex runs.
+  arm and retry. This mode supports API-key-authenticated Claude Code, Codex,
+  and Copilot runs.
 
 Both modes use the same workspace layout, so switching modes does not change the
 meaning of `..`. An explicit `--workspace` stays at the supplied path in both modes;
@@ -589,9 +599,11 @@ environment:
   agent_home: temporary
 ```
 
-In `temporary` mode, `HOME`, `USERPROFILE` and `CODEX_HOME` point to the temporary
-root, so Codex's `auth.json` and `sessions/` stay outside workspace artifacts and
-diffs. Session transcripts are collected from `$CODEX_HOME/sessions`.
+In `temporary` mode, `HOME`, `USERPROFILE`, `CODEX_HOME`, `COPILOT_HOME`, and
+`COPILOT_CACHE_HOME` point to the temporary root, so Codex's `auth.json` and
+`sessions/` and Copilot's session state and cache stay outside workspace
+artifacts and diffs. Session transcripts are collected from
+`$CODEX_HOME/sessions`.
 
 `CLAUDE_CONFIG_DIR`, XDG directories and Windows application-data directories
 also live under the temporary home. These settings apply to setup steps, resumed
@@ -602,9 +614,11 @@ Setup steps cannot rely on personal Git or package-manager configuration in this
 home; supply required settings through setup commands or `environment.env`.
 
 This initial mode requires explicit API credentials: `ANTHROPIC_API_KEY` or
-`ANTHROPIC_AUTH_TOKEN` for Claude Code, and `OPENAI_API_KEY` for Codex. The normal
-skill-up credential configuration can supply them too. Codex initializes its
-API-key login through stdin inside the temporary home before each invocation.
+`ANTHROPIC_AUTH_TOKEN` for Claude Code, `OPENAI_API_KEY` for Codex, and
+`COPILOT_PROVIDER_BASE_URL` plus `COPILOT_PROVIDER_API_KEY` (or the equivalent
+skill-up endpoint and API key configuration) for Copilot. The normal skill-up
+credential configuration can supply them too. Codex initializes its API-key
+login through stdin inside the temporary home before each invocation.
 Personal login files and OS-keychain logins are not copied. Missing credentials
 and unsupported run or judge engines fail before setup or agent execution.
 
@@ -612,7 +626,8 @@ In both modes, the whole temporary run directory is deleted when the case runtim
 closes. With an explicit `--workspace`, the workspace is preserved and only a
 temporary home, if requested, is deleted. `--no-delete` preserves the temporary
 tree; temporary home locations are logged during setup.
-Treat a preserved home as sensitive because Codex may store the supplied key there.
+Treat a preserved home as sensitive because an agent may store keys or session
+state there.
 This isolates conventional user configuration and state, not filesystem access:
 workspace instructions, system-wide configuration and other inherited environment
 variables remain available. Use a container for process isolation. Docker and
@@ -685,7 +700,7 @@ Common fields:
 | `setup_steps` | Init commands executed inside the workspace after the sandbox starts. |
 | `kwargs.base_url` | OpenSandbox service URL; can also be set via `OPENSANDBOX_BASE_URL`. |
 | `kwargs.extensions` | OpenSandbox extension config as a JSON string. |
-| `kwargs.request_timeout_seconds` | Request timeout for the OpenSandbox SDK. |
+| `kwargs.request_timeout_seconds` | Request timeout for the OpenSandbox SDK, as a whole number of seconds such as `"900"`. Defaults to 30 seconds when omitted or `"0"`. A negative value or one that is not a whole number, such as `"15m"`, logs a warning and uses the default. |
 | `kwargs.file_transfer_parallelism` | Concurrency for directory download. |
 
 #### Docker configuration
@@ -838,6 +853,10 @@ input:
         on_fail: fail
 ```
 
+The final response the judge receives is the reply of the last turn that ran.
+To check an earlier turn's reply, use a per-turn rule such as
+`turn_response_contains`.
+
 ### Simulated user replies
 
 Configure a separate model for the simulated user in `eval.yaml`:
@@ -921,7 +940,8 @@ Fields:
 - `on_fail`: what happens when the condition fails:
   - `fail` (default): mark the case as FAIL immediately.
   - `skip_remaining`: skip all subsequent turns; the case result depends on
-    what the judge sees.
+    what the judge sees. The final response the judge receives is the reply of
+    the turn that failed the condition, not an earlier turn's.
 
 ### `capture` — template variables
 
@@ -956,12 +976,14 @@ Capture semantics:
 | `claude_code` | Yes | `--resume` flag with session ID |
 | `qodercli` | Yes | `-r <session-id>` flag |
 | `codex` | Yes | `codex resume <thread-id>` command |
+| `copilot` | Yes | `--resume <session-id>` flag |
+| `kiro` | Yes | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | Yes | `opencode run --session <session-id>` |
 | `qwen_code` | Not yet | Falls back to batch mode |
 | `custom` | Opt-in | `conversation_mode: stateful` with `SessionInput.session_id`; otherwise batch mode |
 
-When an agent does not implement session resumption, all turns are concatenated
-and sent as a single prompt. A warning is logged.
+When an agent does not implement session resumption, all scripted turns are sent
+in a single run. A warning is logged.
 
 ### Per-turn judge assertions
 
@@ -986,6 +1008,19 @@ judge:
         turn: 2
         name: delete_file
 ```
+
+These rules read turn results, which only a case with `input.turns` or
+`user_simulator.scenario` records. Validation rejects them on a case that has
+only `input.prompt`, whether the rule sits in the case's own judge or in a judge
+the case inherits from `eval.yaml`.
+
+The engine must also support session resumption (see the Agent support matrix
+above). An engine that falls back to batch mode, such as `qwen_code`, gets all
+scripted turns in a single run and records no turn results. Validation accepts
+the case, but every per-turn rule then counts as not met: a `success` rule
+fails, and a `failure` rule never fires, so `tool_called_in_turn` under
+`failure` can miss a tool call. For batch-mode runs, use the run-wide rules such
+as `tool_called`.
 
 Failure behavior:
 
@@ -1101,7 +1136,7 @@ Each rule item accepts one matcher. Older versions evaluated only the first reco
 
 To require several success conditions, put each matcher in its own `success` item. Split a `failure` item only if each condition should independently fail the case. If failure requires both conditions, express them together in a single check, such as a script judge.
 
-> **MCP tool names:** `tool_called`, `tool_called_in_turn`, and `tool_not_called_in_turn` compare `name` exactly with the tool name the Agent Engine recorded. Claude Code, Codex, and Qoder CLI record MCP tools as `mcp__<server>__<tool>`, where `<server>` is the server `name` from `mcp.servers`.
+> **MCP tool names:** `tool_called`, `tool_called_in_turn`, and `tool_not_called_in_turn` compare `name` exactly with the tool name the Agent Engine recorded. Claude Code, Codex, and Qoder CLI record MCP tools as `mcp__<server>__<tool>`, where `<server>` is the server `name` from `mcp.servers`. Copilot records them as `<server>-<tool>`.
 
 `output_contains` performs literal substring checks. Use `output_matches` when you need regular expressions; patterns use Go `regexp` syntax and invalid patterns fail config validation. A matcher that is present but lists no values is rejected by config validation: an empty `output_contains`, `output_matches`, `turn_response_contains`, or `turn_response_not_contains` would otherwise be reported as passing with zero checks. The same applies to the empty entry: an empty literal is a substring of every response and an empty pattern matches every response, so `all: [""]` cannot keep the false-positive pass. Whitespace is not empty — `["\n"]` checks that the output is a single line and `["  "]` rejects a double space, and both are compared as written.
 
@@ -1346,7 +1381,13 @@ judge:
     generated_files: index                   # index | include | omit
     limits:
       max_bytes: 65536
+      workspace_diff_max_lines: 500          # keep the first 500 diff lines
 ```
+
+`workspace_diff_max_lines` cuts both the inline diff and the `workspace.diff`
+file, so the judge cannot read the lines after the limit. When lines are
+dropped, the materials table tells the judge, and `manifest.json` records
+`truncated: true` with the full diff size in `original_bytes`.
 
 > **Cost note:** `agent_judge` consumes additional tokens. Prefer `expect` or `rule_based` for deterministic checks and reserve `agent_judge` for assertions that genuinely require semantic understanding.
 
@@ -1591,6 +1632,190 @@ skill-up run ./evals/eval.yaml --engine qodercli --provider qoder --model 'team/
 The provider above only disambiguates CLI parsing; Qoder still owns routing and
 authentication. Configure any custom model in Qoder first.
 
+### Kiro CLI
+
+Install `kiro-cli` in the runtime and sign in there or set `KIRO_API_KEY` in
+its environment. Use a version that supports [headless JSON output](https://kiro.dev/docs/cli/headless/)
+and `--resume-id`. Set `engine.name` to `kiro` (alias `kiro-cli`) or run:
+
+```bash
+skill-up run ./evals/eval.yaml --engine kiro
+```
+
+If your custom wrapper uses either reserved name, rename it (for example,
+`engine.name: local-kiro`) or remove `engine.custom` to use the built-in adapter.
+An explicit `--model auto` or `engine.model.name: auto` selects Kiro's automatic
+mode. Omit the model to keep the runtime default. Provider variables such as
+`ZCODE_MODEL` do not override Kiro's model selection.
+
+For `tool_called`, use the tool ID reported by Kiro. When a call has no
+explicit tool ID, the adapter uses the prefix before `_tooluse_` in the call
+ID (for example, `run_command` in `run_command_tooluse_abc`). If neither is
+available, it uses the display title.
+
+The adapter installs [workspace skills](https://kiro.dev/docs/cli/skills/) in
+`.kiro/skills/` and forwards `--model` unchanged. Kiro controls tool permissions.
+For [headless tool approval](https://kiro.dev/docs/cli/headless/), pass
+`--engine-kwarg trust_tools=fs_read` with tool IDs supported by
+your Kiro version. Kiro denies calls that require interactive approval.
+A legacy `judge.model` inherits the runner’s tool list. Configure `judge.engine`
+separately for different permissions. Trusted tools can act outside the workspace. On the
+`none` runtime they run with your host privileges.
+
+Use an authenticated runtime with a Bash shell. Generic provider, API key
+and endpoint overrides are ignored. The bundled GitHub Action image does
+not include Kiro.
+The adapter reads the final answer from `runFinished` and rejects truncated
+answers. It does not install MCP servers or select a CLI version.
+
+### GitHub Copilot CLI
+
+Set `engine.name` to `copilot` (alias `copilot-cli`), backed by the
+`@github/copilot` CLI. With `environment.type: none`, skill-up uses the
+installed `copilot` command and a runtime-local GitHub login unless BYOK
+credentials are configured. In an isolated runtime, skill-up bootstraps Node.js
+and installs the pinned `@github/copilot@1.0.126` package with
+`--include=optional`; on Linux the CLI requires system OpenSSL. Every run passes
+`--no-auto-update`. Copilot prints its version with a trailing period
+(`GitHub Copilot CLI 1.0.126.`), which the adapter handles when enforcing
+`engine.version`. Existing custom wrappers named `copilot` or `copilot-cli`
+must be renamed (for example, `engine.name: local-copilot`).
+
+To use a custom OpenAI-compatible endpoint or a local mock, configure the model
+and credentials the same way as for other OpenAI-compatible engines: set
+`engine.model.base_url` (or configure the selected provider's endpoint in
+credentials or `<PROVIDER>_BASE_URL` with `engine.model.provider` set) and
+supply the key through `--api-key`, credentials, or a provider-scoped
+`<PROVIDER>_API_KEY`. skill-up maps that resolved connection to Copilot's BYOK
+variables in the child environment only:
+
+| Variable | Purpose |
+| --- | --- |
+| `COPILOT_PROVIDER_BASE_URL` | OpenAI-compatible endpoint base URL |
+| `COPILOT_PROVIDER_API_KEY` | API key for that endpoint |
+| `COPILOT_PROVIDER_TYPE` | `openai` (set when BYOK is configured) |
+| `COPILOT_MODEL` | Model ID from `engine.model.name` / `--model` |
+
+The adapter adds `--secret-env-vars COPILOT_PROVIDER_API_KEY` so tool and MCP
+child processes do not inherit the key, and masks the key in captured output.
+It never writes a `providers.json` file: the CLI labels `COPILOT_PROVIDER_*`
+variables *legacy*, and the durable `providers.json` schema is not fully
+verified. On the `none` runtime, `COPILOT_PROVIDER_*` variables exported
+directly in the process environment are also read by the CLI. For sandboxed
+runtimes, pass credentials through skill-up so they are injected into the
+runtime.
+
+Minimal local mock run:
+
+```yaml
+# eval.yaml
+engine:
+  name: copilot
+  model:
+    name: mock-model-1
+    base_url: http://127.0.0.1:8791/v1
+```
+
+```bash
+skill-up run ./evals/eval.yaml --api-key mock-copilot-key
+```
+
+Copilot looks for project Skills under `.github/skills/`. Real and mocked MCP
+servers are written to a private `0600` file inside a per-run `0700` temporary
+directory and loaded with `--additional-mcp-config @file`; the directory is
+removed after the run and the user's Copilot MCP config is untouched. The
+adapter requests JSONL with `--output-format json` and reads aggregate token
+totals from `--usage-output-file`. Tool outcomes come from each
+`tool.execution_complete` event's `success` and `error` fields, not the process
+exit code, because a denied tool call still exits 0. Resumed turns emit
+`session.resume` instead of `session.start`, and `session.mcp_servers_loaded`
+may report `pending` for a connected server. Multi-turn cases resume with
+`--resume <session-id>`.
+
+> **Tool policy and sandboxing:** Copilot runs headless with
+> `--allow-all-tools`, consistent with the other built-in engines behind an
+> isolated runtime. This is **not** a sandbox boundary: Copilot executes shell
+> commands it classifies as read-only without any allow rule, and denied tool
+> calls still exit 0. Run untrusted skills with `environment.type: docker` or
+> `opensandbox`; on `none`, approved tools execute with host privileges.
+
+**Limitations.** With BYOK, features that depend on GitHub's servers are
+unavailable: auto model selection, Copilot cloud agent, Copilot code review,
+remote sessions, cloud sandboxes, and the built-in `github-mcp-server` (which
+needs a GitHub sign-in). The adapter does not use `--acp`. Whether a BYOK run
+with `COPILOT_PROVIDER_API_KEY` unset entirely succeeds has not been verified;
+only a mock literal key was tested. The GitHub Action Dockerfile installs the
+pinned Copilot CLI.
+
+### Antigravity CLI
+
+Set `engine.name` to `antigravity` (aliases `antigravity-cli` and `agy`), backed
+by the `agy` CLI. With `environment.type: none`, skill-up uses the installed
+`agy` command; existing custom wrappers named `antigravity`, `antigravity-cli`,
+or `agy` must be renamed (for example, `engine.name: local-antigravity`). In an
+isolated runtime, skill-up installs the pinned 1.6.0 build
+(`1.6.0-6289397793030144`) from the versioned GCS tarball and verifies its
+published SHA512 checksum on Darwin/Linux only (`linux_amd64`, `linux_arm64`,
+`linux_amd64_musl`, `linux_arm64_musl`, `darwin_amd64`, `darwin_arm64`; Windows
+is not supported). It never runs `install.sh`, and passes
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` during installation and every run. Only
+1.6.0 has a pinned artifact; other `engine.version` values fail.
+
+For an OpenAI-compatible endpoint or local mock, skill-up passes the resolved
+connection to the child environment. The `AGY_LLM_GATEWAY_*` variables were
+observed in the 1.6.0 binary and are not in public documentation; they are
+pinned to 1.6.0.
+
+| Variable | Purpose |
+| --- | --- |
+| `AGY_LLM_GATEWAY_URL` | OpenAI-compatible endpoint base URL |
+| `AGY_LLM_GATEWAY_API_KEY` | API key for that endpoint |
+| `AGY_LLM_GATEWAY_MODELS` | Model ID from `engine.model.name` / `--model` |
+| `AGY_LLM_GATEWAY_WIRE_PROTOCOL` | `openai` (the default wire for the gateway) |
+
+Without credentials, the adapter relies on the runtime's Antigravity login
+state. When `modelProvider` is `gemini`, it instead uses `GOOGLE_GEMINI_BASE_URL`
+and `GEMINI_API_KEY` with `--settings '{"modelProvider":"gemini"}'`. `--model`
+is passed through unchanged; the CLI accepts only known model slugs or
+`customModelsConfig` entries and exits non-zero on an unknown slug.
+
+Minimal local mock run:
+
+```yaml
+# eval.yaml
+engine:
+  name: antigravity
+  model:
+    name: mock-model-1
+    base_url: http://127.0.0.1:8791/v1
+```
+
+```bash
+skill-up run ./evals/eval.yaml --api-key mock-antigravity-key
+```
+
+Antigravity discovers project Skills under `.agents/skills/<name>/SKILL.md`.
+MCP configuration is per-runtime: skill-up writes
+`<workspace>/.agents/mcp_config.json` (`0600`, directory `0700`) before the run,
+backing up any existing file and restoring or deleting it afterward. The
+global `~/.gemini/config/mcp_config.json` is never touched. If an MCP config
+contains a resolved model credential, the run is rejected. If restore fails,
+skill-up best-effort deletes the secret-bearing file and adds a warning to the
+session result. Multi-turn cases resume with `--conversation <conversation_id>`;
+usage is cumulative and normalized to per-turn deltas.
+
+> **Tool policy and sandboxing:** Every headless run passes
+> `--dangerously-skip-permissions`, which auto-approves all tools. This is
+> **not** a sandbox boundary. Run untrusted skills under `environment.type:
+> docker` or `opensandbox`; on `none`, tools run with host privileges.
+> skill-up does not write `permissions.allow` or overwrite the user's settings.
+
+**Limitations.** `environment.agent_home: temporary` is not supported for
+Antigravity (`isolated_home.go` supports only `claude_code`, `codex`, and
+`copilot`). The GitHub Action's `action/main.py` `ENGINE_PROTOCOL` map does not
+include Antigravity, so selecting it raises `ValueError`. Windows is not
+supported.
+
 ### OpenCode engine
 
 Set `engine.name: opencode`. With `environment.type: none`, skill-up uses the
@@ -1687,7 +1912,7 @@ Lightweight scenario without filesystem state, verifying that the Skill routes t
 
 ```yaml
 # eval.yaml
-schema_version: v1alpha1
+schema_version: v1
 environment:
   type: none
 engine:

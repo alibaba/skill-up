@@ -71,6 +71,28 @@ func (p Provisioner) ValidateMockedFixtures(mcpCfg config.MCPConfig) error {
 	return nil
 }
 
+// ValidateRealServers checks the transport, endpoint and command of each real
+// server with the same rules as Provision. It reads no config_ref file and no
+// environment variable, so credentials and connectivity stay unchecked.
+func ValidateRealServers(mcpCfg config.MCPConfig) error {
+	for _, server := range mcpCfg.Servers {
+		if server.Mode != modeReal {
+			continue
+		}
+		endpoint := strings.TrimSpace(server.Endpoint)
+		command := strings.TrimSpace(server.Command)
+		if configRef := strings.TrimSpace(server.ConfigRef); configRef != "" {
+			// The config_ref file may supply both, so only a transport set
+			// on the server itself can be judged here.
+			endpoint, command = configRef, configRef
+		}
+		if _, err := resolveTransport(server.Name, server.Transport, "", endpoint, command); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p Provisioner) resolveServer(server config.MCPServer, lookupEnv func(string) (string, bool)) (runtime.MCPServerConfig, error) {
 	if err := validateServerMode(server); err != nil {
 		return runtime.MCPServerConfig{}, err
@@ -360,7 +382,7 @@ func resolveReferencedEnv(value string, lookupEnv func(string) (string, bool)) (
 		}
 		return map[string]string{name: resolved}, nil
 	}
-	if strings.HasPrefix(value, "$") {
+	if !validEnvRefSyntax(value) {
 		return nil, fmt.Errorf("invalid environment variable reference %q", value)
 	}
 
@@ -389,7 +411,7 @@ func resolveEnvValue(value string, lookupEnv func(string) (string, bool)) (strin
 		}
 		return resolved, nil
 	}
-	if strings.HasPrefix(value, "$") {
+	if !validEnvRefSyntax(value) {
 		return "", fmt.Errorf("invalid environment variable reference %q", value)
 	}
 
@@ -407,6 +429,17 @@ func resolveEnvValue(value string, lookupEnv func(string) (string, bool)) (strin
 		return "", fmt.Errorf("referenced environment variable %s is not set", strings.Join(missing, ", "))
 	}
 	return resolved, nil
+}
+
+// validEnvRefSyntax checks values starting with a dollar sign. A bare name
+// must occupy the whole value, while braced references can be part of a template.
+func validEnvRefSyntax(value string) bool {
+	name, leadingDollar := strings.CutPrefix(value, "$")
+	if !leadingDollar || envNamePattern.MatchString(name) {
+		return true
+	}
+	literals := envRefPattern.ReplaceAllString(value, "_")
+	return !strings.HasPrefix(literals, "$") && !strings.Contains(literals, "${")
 }
 
 func wholeEnvRef(value string) (string, bool) {

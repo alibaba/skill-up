@@ -50,7 +50,7 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}" --jq .full_name
 
       - name: Set up Node.js for plugin packaging
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           package-manager-cache: false
@@ -63,8 +63,8 @@ jobs:
           test -f dist/alibaba-dsh-skill-up-0.0.0-test.tgz
           tar -tzf dist/codex-skill-up_0.0.0-test.tar.gz > "$RUNNER_TEMP/codex-skill-up-files"
           tar -tzf dist/alibaba-dsh-skill-up-0.0.0-test.tgz > "$RUNNER_TEMP/dsh-skill-up-files"
-          grep -Fqx 'codex-skill-up/schemas/skill-observation/v1alpha1/observation.schema.json' "$RUNNER_TEMP/codex-skill-up-files"
-          grep -Fqx 'package/dist/skill-observation/v1alpha1/observation.schema.json' "$RUNNER_TEMP/dsh-skill-up-files"
+          grep -Fqx 'codex-skill-up/schemas/skill-observation/v1/observation.schema.json' "$RUNNER_TEMP/codex-skill-up-files"
+          grep -Fqx 'package/dist/skill-observation/v1/observation.schema.json' "$RUNNER_TEMP/dsh-skill-up-files"
 
   build:
     name: Build release artifacts
@@ -108,7 +108,7 @@ jobs:
           cache: false
 
       - name: Set up Node.js for plugin packaging
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           package-manager-cache: false

@@ -50,16 +50,18 @@ test('DSH explicit invocation produces a redacted durable observation', () => {
 })
 
 test('DSH validates the shared cross-host observation fixtures', () => {
-  const fixtureRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'schemas', 'skill-observation', 'v1alpha1', 'fixtures')
-  for (const name of ['codex-observation.json', 'dsh-observation.json']) {
-    validateObservation(JSON.parse(readFileSync(join(fixtureRoot, name), 'utf8')))
+  for (const version of ['v1', 'v1alpha1']) {
+    const fixtureRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'schemas', 'skill-observation', version, 'fixtures')
+    for (const name of ['codex-observation.json', 'dsh-observation.json']) {
+      validateObservation(JSON.parse(readFileSync(join(fixtureRoot, name), 'utf8')))
+    }
   }
 })
 
 test('DSH bundles the canonical observation schema', () => {
   const testRoot = dirname(fileURLToPath(import.meta.url))
-  const bundled = join(testRoot, '..', 'dist', 'skill-observation', 'v1alpha1', 'observation.schema.json')
-  const canonical = join(testRoot, '..', '..', '..', 'schemas', 'skill-observation', 'v1alpha1', 'observation.schema.json')
+  const bundled = join(testRoot, '..', 'dist', 'skill-observation', 'v1', 'observation.schema.json')
+  const canonical = join(testRoot, '..', '..', '..', 'schemas', 'skill-observation', 'v1', 'observation.schema.json')
   assert.equal(readFileSync(bundled, 'utf8'), readFileSync(canonical, 'utf8'))
 })
 
@@ -578,4 +580,18 @@ test('redaction covers credential assignments', () => {
   const result = redact('TOKEN=secret-value PASSWORD="correct horse battery staple" AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI')
   assert.equal(result.text, '[REDACTED] [REDACTED] [REDACTED]')
   assert.deepEqual(result.categories, ['secret_assignment'])
+})
+
+test('redaction covers a bare configured credential', () => {
+  const value = 'synthetic-dsh-credential-12345'
+  const previous = process.env.DASHSCOPE_API_KEY
+  try {
+    process.env.DASHSCOPE_API_KEY = value
+    const result = redact(`provider says ${value}`)
+    assert.equal(result.text, 'provider says [REDACTED]')
+    assert.ok(result.categories.includes('credential_value'))
+  } finally {
+    if (previous === undefined) delete process.env.DASHSCOPE_API_KEY
+    else process.env.DASHSCOPE_API_KEY = previous
+  }
 })

@@ -25,7 +25,7 @@ inputs:
     required: false
     default: ''
   api-key:
-    description: 'Model credential. engine non-empty -> routed to ANTHROPIC_API_KEY / OPENAI_API_KEY / QODER_PERSONAL_ACCESS_TOKEN; engine empty -> passed via `skill-up --api-key`. Always source this from a GitHub secret.'
+    description: 'Model credential. engine non-empty -> routed to ANTHROPIC_API_KEY / OPENAI_API_KEY / COPILOT_PROVIDER_API_KEY / QODER_PERSONAL_ACCESS_TOKEN; engine empty -> passed via `skill-up --api-key`. Always source this from a GitHub secret.'
     required: false
     default: ''
   base-url:
@@ -43,7 +43,7 @@ inputs:
   skill-up-version:
     description: 'Fallback skill-up version for custom images without skill-up. The official image preinstalls a pinned version and ignores this input.'
     required: false
-    default: '0.7.0'
+    default: '1.0.0'
   skill-up-command:
     description: 'The skill-up command itself; must start with `skill-up`.'
     required: false
@@ -63,14 +63,30 @@ outputs:
   report-dir:
     description: 'Directory with the JSON / JUnit / HTML reports, relative to the workspace (e.g. skill-up-workspace), so host steps can consume it.'
 
-# Docker container action: the prebuilt image ships the three engines + skill-up
+# Docker container action: the prebuilt image ships the built-in engines + skill-up
 # + the action code, so the caller just `uses:` it. The image is published to
 # this repo's own org namespace by .github/workflows/runner-image.yml;
 # bump the tag together with releases (pin by @sha256 digest for reproducibility).
 # NOTE: Docker container actions run on Linux runners only.
+#
+# Engine/image coordination: the digest pinned below predates the built-in
+# GitHub Copilot CLI engine, so its image has neither the engine mapping nor
+# `copilot`. The action code is baked into the image (`COPY main.py /action/`),
+# so until the repository rebuilds the image and pins the new digest, selecting
+# `engine: copilot` through the published action is rejected as an unknown
+# engine by that older `main.py`, which exits before any preflight runs. A
+# caller has no way to swap the image of a container action (a job-level
+# container runs alongside the action's own container rather than replacing
+# it). The image is rebuilt from action/Dockerfile (which installs
+# `@github/copilot@1.0.126` plus system OpenSSL) by the repo's own workflow;
+# publishing that digest is a repository-side step, not part of this change.
+# Until it lands, callers who need copilot have to wait for the digest bump or
+# use another engine, or run `skill-up --engine copilot` directly instead of
+# the published action.
 runs:
   using: docker
   # skill-up 0.7.0 / Claude Code 2.1.251 / QoderCLI 1.1.41; built in run 47791472932.
+  # This image does NOT include GitHub Copilot CLI (1.0.126) — see the note above.
   image: docker://ghcr.io/alibaba/skill-up-runner@sha256:bdd8a62673ce25abd759bb300c477aaa946d36b76b72359cb123b92bb0dfd603
   args:
     - --engine

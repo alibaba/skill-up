@@ -100,6 +100,8 @@ go test -race ./...
   set `$env:SKILL_UP_PROMPT_INLINE_MAX_BYTES = "0"` in PowerShell before running
   skill-up to force file delivery.
 
+- **Kiro CLI** requires a Bash target shell and a preinstalled `kiro-cli`.
+- **GitHub Copilot CLI** requires a Bash target shell and a preinstalled `copilot`.
 - **Running real agents natively** — Claude Code / Codex / Qoder CLI are
   launched through a bash-based Node/nvm bootstrap. That bootstrap does not
   run under `cmd.exe`. To run full agent evals on Windows, either install

@@ -16,7 +16,9 @@ import (
 	"github.com/alibaba/skill-up/internal/agent"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -159,7 +161,7 @@ func (j *AgentJudge) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		return nil, err
 	}
 	// Build the judge prompt.
-	prompt := buildJudgePromptWithOutput(ctx, j.Criteria, materialized, delivery.runtimePath, j.JudgeSkills)
+	prompt := redact.Text(buildJudgePromptWithOutput(ctx, j.Criteria, materialized, delivery.runtimePath, j.JudgeSkills))
 	messages := []transcript.Message{{Role: transcript.RoleUser, Content: prompt, Turn: 1}}
 
 	// Snapshot parentCtx.Err() immediately after each call so a parent timer
@@ -210,7 +212,7 @@ func (j *AgentJudge) correctInvalidResponse(
 	if err != nil {
 		return nil, &SessionResultError{Err: err, Session: firstSession}
 	}
-	correctionPrompt := buildAgentJudgeCorrectionPrompt(j.Criteria, validationErr, delivery.runtimePath)
+	correctionPrompt := redact.Text(buildAgentJudgeCorrectionPrompt(j.Criteria, validationErr, delivery.runtimePath))
 	retryArtifactDir := ""
 	if in.ArtifactDir != "" {
 		retryArtifactDir = filepath.Join(in.ArtifactDir, agentJudgeRetryArtifactDir)
@@ -263,25 +265,16 @@ func (j *AgentJudge) agentCallError(ctx context.Context, err error, sessionResul
 	if !recoverable {
 		return nil, fmt.Errorf("agent_judge %s failed: %w", callLabel, err)
 	}
-	if callLabel == "agent call" {
-		logging.WarnContextf(
-			ctx,
-			"agent_judge recovering judge output despite agent error: %v (judge.timeout_seconds=%d, parent_ctx_expired=%t)",
-			err,
-			j.TimeoutSeconds,
-			parentErr != nil,
-		)
-	} else {
-		logging.WarnContextf(
-			ctx,
-			"agent_judge recovering output from %s despite agent error: %v (judge.timeout_seconds=%d, parent_ctx_expired=%t)",
-			callLabel,
-			err,
-			j.TimeoutSeconds,
-			parentErr != nil,
-		)
-	}
-	return &RecoveryMetadata{Recovered: true, Reason: agentJudgeRecoveryReason(callLabel)}, nil
+	// Agent errors can include credentials from rendered templates.
+	reason := agentJudgeRecoveryReason(callLabel)
+	logging.WarnContextf(
+		ctx,
+		"agent_judge recovering judge output despite agent error (reason=%s, judge.timeout_seconds=%d, parent_ctx_expired=%t)",
+		reason,
+		j.TimeoutSeconds,
+		parentErr != nil,
+	)
+	return &RecoveryMetadata{Recovered: true, Reason: reason}, nil
 }
 
 func agentJudgeRecoveryReason(callLabel string) string {
@@ -318,7 +311,7 @@ func (j *AgentJudge) runAgentJudgeCorrection(
 	if firstSession != nil {
 		invalidResponse = firstSession.FinalMessage
 	}
-	fallbackPrompt := buildAgentJudgeFallbackCorrectionPrompt(originalPrompt, invalidResponse, correctionPrompt)
+	fallbackPrompt := redact.Text(buildAgentJudgeFallbackCorrectionPrompt(originalPrompt, invalidResponse, correctionPrompt))
 	sessionResult, err := j.Agent.Run(ctx, j.Runtime, opts, []transcript.Message{{
 		Role:    transcript.RoleUser,
 		Content: fallbackPrompt,
@@ -356,7 +349,7 @@ func persistAgentJudgeRawResponse(ctx context.Context, artifactDir, fileName str
 		return
 	}
 	path := filepath.Join(artifactDir, fileName)
-	if err := os.WriteFile(path, []byte(sessionResult.FinalMessage), 0o600); err != nil {
+	if err := os.WriteFile(path, redact.Bytes([]byte(sessionResult.FinalMessage)), 0o600); err != nil {
 		logging.WarnContextf(ctx, "agent_judge failed to persist raw response artifact %s: %v", path, err)
 		return
 	}
@@ -390,14 +383,42 @@ func snapshotAgentJudgeAttemptArtifacts(
 		if sourcePath == "" || pathWithinDir(sourcePath, artifactDir) {
 			continue
 		}
+		if redact.Text(filepath.Base(sourcePath)) != filepath.Base(sourcePath) {
+			continue
+		}
 		targetPath := filepath.Join(artifactDir, filepath.Base(sourcePath))
-		if err := rt.DownloadFile(ctx, sourcePath, targetPath); err != nil {
+		if err := snapshotSanitizedArtifact(ctx, rt, sourcePath, targetPath); err != nil {
 			logging.WarnContextf(ctx, "agent_judge failed to snapshot attempt artifact %s to %s: %v", sourcePath, targetPath, err)
 			continue
 		}
 		generatedFiles[i] = targetPath
 	}
 	sessionResult.Artifacts.GeneratedFiles = appendUniqueStrings(nil, generatedFiles)
+}
+
+func snapshotSanitizedArtifact(ctx context.Context, rt agent.Runtime, source, target string) error {
+	dir, err := os.MkdirTemp("", "skill-up-judge-artifact-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	staged := filepath.Join(dir, "artifact")
+	if err := rt.DownloadFile(ctx, source, staged); err != nil {
+		return err
+	}
+	if err := redact.File(staged); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(staged)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck
+	return root.WriteFile(filepath.Base(target), data, 0o600)
 }
 
 func pathWithinDir(path, dir string) bool {
@@ -415,7 +436,13 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 		return second
 	}
 	if second == nil {
-		return first
+		aggregate := *first
+		if usage := first.ReportedUsage(); usage != nil && usage.Known() {
+			usage.Partial = true
+			aggregate.Usage = usage
+		}
+		aggregate.UsageByModel = markUsageByModelPartial(first.UsageByModel)
+		return &aggregate
 	}
 
 	aggregate := *second
@@ -423,17 +450,107 @@ func aggregateAgentJudgeSessions(first, second *agent.SessionResult, correctionM
 	if correctionMode == agentJudgeCorrectionResumed && judgeSessionMetricsAreCumulative(first, second) {
 		aggregate.InputTokens = max(first.InputTokens, second.InputTokens)
 		aggregate.OutputTokens = max(first.OutputTokens, second.OutputTokens)
+		aggregate.Usage = tokenusage.Max(first.ReportedUsage(), second.ReportedUsage())
+		aggregate.UsageByModel = maxUsageByModel(first.UsageByModel, second.UsageByModel)
 		aggregate.Turns = max(first.Turns, second.Turns)
 	} else {
 		aggregate.InputTokens = first.InputTokens + second.InputTokens
 		aggregate.OutputTokens = first.OutputTokens + second.OutputTokens
+		firstUsage, secondUsage := first.ReportedUsage(), second.ReportedUsage()
+		if firstUsage == nil {
+			firstUsage = &tokenusage.Counts{}
+		}
+		if secondUsage == nil {
+			secondUsage = &tokenusage.Counts{}
+		}
+		aggregate.Usage = tokenusage.Sum(firstUsage, secondUsage)
+		aggregate.UsageByModel = sumUsageByModel(first.UsageByModel, second.UsageByModel)
 		aggregate.Turns = first.Turns + second.Turns
 	}
+	if !usageByModelBreakdownComplete(first, second) {
+		aggregate.UsageByModel = markUsageByModelPartial(aggregate.UsageByModel)
+	}
+	fillAgentJudgeSessionIdentityFallbacks(&aggregate, first)
 	aggregate.Artifacts = mergeAgentJudgeSessionArtifacts(first.Artifacts, second.Artifacts)
 	if first.PromptDelivery != nil {
 		aggregate.PromptDelivery = first.PromptDelivery
 	}
 	return &aggregate
+}
+
+func fillAgentJudgeSessionIdentityFallbacks(aggregate, first *agent.SessionResult) {
+	if aggregate.Model == "" {
+		aggregate.Model = first.Model
+	}
+	if aggregate.AppliedProvider == "" {
+		aggregate.AppliedProvider = first.AppliedProvider
+	}
+	if aggregate.AppliedModel == "" {
+		aggregate.AppliedModel = first.AppliedModel
+	}
+	if aggregate.RequestedProvider == "" {
+		aggregate.RequestedProvider = first.RequestedProvider
+	}
+	if aggregate.RequestedModel == "" {
+		aggregate.RequestedModel = first.RequestedModel
+	}
+}
+
+// usageByModelBreakdownComplete reports whether both attempts broke their
+// reported usage down by model. An attempt without per-model rows may still
+// have reported totals, so its per-model contribution is unknown.
+func usageByModelBreakdownComplete(first, second *agent.SessionResult) bool {
+	return len(first.UsageByModel) > 0 && len(second.UsageByModel) > 0
+}
+
+func markUsageByModelPartial(entries []tokenusage.ModelUsage) []tokenusage.ModelUsage {
+	if len(entries) == 0 {
+		return entries
+	}
+	marked := make([]tokenusage.ModelUsage, len(entries))
+	for i, entry := range entries {
+		counts := *entry.Clone()
+		counts.Partial = true
+		marked[i] = tokenusage.ModelUsage{Counts: counts, Model: entry.Model}
+	}
+	return marked
+}
+
+func sumUsageByModel(first, second []tokenusage.ModelUsage) []tokenusage.ModelUsage {
+	if len(first) == 0 && len(second) == 0 {
+		return nil
+	}
+	return mergeUsageByModel(first, second, tokenusage.Sum)
+}
+
+func maxUsageByModel(first, second []tokenusage.ModelUsage) []tokenusage.ModelUsage {
+	if len(first) == 0 && len(second) == 0 {
+		return nil
+	}
+	return mergeUsageByModel(first, second, tokenusage.Max)
+}
+
+func mergeUsageByModel(
+	first, second []tokenusage.ModelUsage,
+	combine func(a, b *tokenusage.Counts) *tokenusage.Counts,
+) []tokenusage.ModelUsage {
+	merged := make([]tokenusage.ModelUsage, 0, len(first)+len(second))
+	index := make(map[string]int, len(first)+len(second))
+	for _, entry := range first {
+		index[entry.Model] = len(merged)
+		merged = append(merged, tokenusage.ModelUsage{Counts: *entry.Clone(), Model: entry.Model})
+	}
+	for _, entry := range second {
+		if i, ok := index[entry.Model]; ok {
+			if counts := combine(&merged[i].Counts, &entry.Counts); counts != nil {
+				merged[i].Counts = *counts
+			}
+			continue
+		}
+		index[entry.Model] = len(merged)
+		merged = append(merged, tokenusage.ModelUsage{Counts: *entry.Clone(), Model: entry.Model})
+	}
+	return merged
 }
 
 func judgeSessionMetricsAreCumulative(first, second *agent.SessionResult) bool {
@@ -917,7 +1034,10 @@ func appendReviewMaterials(sb *strings.Builder, materialized *MaterializedContex
 	sb.WriteString("| --- | --- | --- | ---: | --- |\n")
 	for _, m := range materialized.Materials {
 		notes := ""
-		if m.Truncated {
+		switch {
+		case m.FileLineLimit > 0:
+			notes = fmt.Sprintf("truncated to the first %d lines, in the file at path too; later lines are not available", m.FileLineLimit)
+		case m.Truncated:
 			notes = "inline excerpt truncated; full text is at path"
 		}
 		fmt.Fprintf(sb, "| %s | %s | %s | %d | %s |\n", materialLabel(m), m.Mode, materialPromptPath(m), m.OriginalBytes, notes)
@@ -927,7 +1047,10 @@ func appendReviewMaterials(sb *strings.Builder, materialized *MaterializedContex
 			continue
 		}
 		fmt.Fprintf(sb, "\n### Inline Material: %s\n", materialLabel(m))
-		if m.Truncated {
+		switch {
+		case m.FileLineLimit > 0:
+			fmt.Fprintf(sb, "The text below is truncated. The file at the path above holds only the first %d lines; later lines are not available.\n", m.FileLineLimit)
+		case m.Truncated:
 			sb.WriteString("The excerpt below is truncated; read the full file at the path above if needed.\n")
 		}
 		fence := materialFence(m.InlineContent)

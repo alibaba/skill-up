@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 // WriteBenchmarkMarkdown writes a Markdown benchmark report to the given writer.
@@ -23,7 +25,7 @@ func WriteBenchmarkMarkdown(w io.Writer, bm *AnthropicBenchmark) error {
 	writeBenchmarkSummary(&sb, bm)
 	writeBenchmarkPerCase(&sb, bm.Runs)
 
-	_, err := w.Write([]byte(sb.String()))
+	_, err := w.Write(redact.Bytes([]byte(sb.String())))
 	return err
 }
 
@@ -67,6 +69,9 @@ func writeBenchmarkSummary(sb *strings.Builder, bm *AnthropicBenchmark) {
 		ws.Mean*100, ws.StdDev*100,
 		wos.Mean*100, wos.StdDev*100,
 		deltaStr)
+	for _, note := range bm.Notes {
+		fmt.Fprintf(sb, "\nNote: %s.\n", note)
+	}
 }
 
 // writeBenchmarkPerCase appends the Per-Case Results section to sb.
@@ -107,7 +112,7 @@ func writeBenchmarkExpectations(sb *strings.Builder, expectations []AnthropicExp
 		if e.Skipped {
 			icon = "⏭️ SKIP"
 		}
-		fmt.Fprintf(sb, "| %s | %s | %s |\n", e.Text, icon, e.Evidence)
+		fmt.Fprintf(sb, "| %s | %s | %s |\n", markdownBenchmarkCell(e.Text), icon, markdownBenchmarkCell(e.Evidence))
 	}
 }
 

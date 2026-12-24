@@ -115,6 +115,8 @@ existing directory. Agent home settings are inherited unless `agent_home` is
 
 **Security assumption**: NoneRuntime executes commands directly on the host; `pathInWorkspaceOrAbs` allows access to any absolute path. Callers must ensure the paths they pass in are trusted and must not pass in untrusted user-controlled paths.
 
+`UploadFile` is stricter below the workspace's `.skill-up/` directory, where skill-up puts files such as delivered prompts and judge context after an agent may already have run. It writes through `os.Root`, so a parent directory that is a link out of the workspace, or any absolute link, fails the upload. An existing file or link at the target itself is replaced, not written through, and a directory at the target is an error. Elsewhere in the workspace symbolic links are followed, because a reused workspace may link directories such as `.claude/skills` on purpose.
+
 Suitable for local debugging and quick verification.
 
 ### OpenSandboxRuntime (Remote Sandbox Mode)

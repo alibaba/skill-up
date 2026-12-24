@@ -64,7 +64,7 @@
 - **Declarative Eval Config**: Define evaluation environment, engine, model, and cases through YAML (`eval.yaml` + `cases/*.yaml`).
 - **Environment Provisioning**: Prepare a local, Docker, or OpenSandbox runtime for each case, install configured real or mocked MCP servers into supported Agent Engines, and upload `context.repo_fixture` and `context.files` into the workspace.
 - **Skill-Optional Runs and Workspace Cases**: Evaluate an agent without a Skill, prepare repository fixtures per case, or run against an existing local workspace with `--workspace`.
-- **Multi-Engine Support**: Works with Qoder CLI, Claude Code, and Codex as built-in Agent Engines, plus user-defined agents via `engine.custom` (local commands or HTTP services — see [docs/design/custom-engine.md](docs/design/custom-engine.md)).
+- **Multi-Engine Support**: Works with Qoder CLI, Claude Code, Codex, and Kiro CLI as built-in Agent Engines, plus user-defined agents via `engine.custom` (local commands or HTTP services — see [docs/design/custom-engine.md](docs/design/custom-engine.md)).
 - **DeepSeek Harness Plugin**: Use the bundled `skill-upper` Skill, opt-in durable observation capture, approval-gated regression cases, isolated runs, and status comparison to verify evidence-backed Skill improvements. See [`plugins/dsh-skill-up`](plugins/dsh-skill-up/README.md).
 - **Multi-Turn Conversations and User Simulation**: Run fixed turns, mix scripted and simulated replies, or let an independent user model drive follow-ups and decide when to stop.
 - **Role-Specific Engines and Models**: Configure the evaluated agent, Agent Judge, and user simulator separately, including independent judging of custom agents.
@@ -82,7 +82,7 @@ For Skills, the official [Agent Skills evaluation guide](https://agentskills.io/
 - Replaces ad hoc run folders with a declarative `eval.yaml` + `cases/*.yaml` format.
 - Closes the improvement loop: skill-upper can interpret failed reports, repair or add eval cases, and drive the next skill-up run through conversation.
 - Automates workspace setup, optional Skill installation, Agent Engine invocation, judging, and report generation.
-- Supports multiple engines (`claude_code`, `codex`, `qodercli`, `qwen_code`) instead of tying the workflow to one client.
+- Supports multiple engines (`claude_code`, `codex`, `kiro`, `qodercli`, `qwen_code`) instead of tying the workflow to one client.
 - Keeps compatibility with Anthropic-style `evals.json` while adding richer judges, CI-friendly commands, and structured reports.
 
 ## Quick Start: Evolve a Skill with skill-upper
@@ -180,7 +180,7 @@ discovered Skill root, or from the directory containing `evals/` if none is foun
 
 ```yaml
 # evals/eval.yaml
-schema_version: v1alpha1
+schema_version: v1
 environment:
   type: none
 skills: []
@@ -259,7 +259,7 @@ Other conversation patterns remain available:
 | Fixed | `input.turns[].content` | Send predefined user messages in order |
 
 Real turn-by-turn interaction requires session resumption. `claude_code`, `codex`,
-`qodercli`, and `opencode` support it; custom engines must set
+`copilot`, `kiro`, `qodercli`, and `opencode` support it; custom engines must set
 `engine.custom.conversation_mode: stateful` and resume using `session_id`.
 Ordinary fixed-turn cases fall back to a batch prompt on engines without resumption;
 simulated cases require resumption. The opening prompt counts as turn one in an
@@ -361,7 +361,7 @@ preserved. Without `--config`, `init` writes a commented YAML template.
 ### Schema
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 
 telemetry:
@@ -448,6 +448,14 @@ Key inputs: `engine`, `model`, `provider`, `api-key`, `base-url`, `skill-target`
 `parallelism`. The action prebuilds skill-up + the three engine CLIs into its
 runner image, so a run is just "pull image, eval". See [`action.yml`](action.yml)
 for the full input/output reference.
+
+> The runner image digest pinned in `action.yml` predates the `copilot` engine
+> and does not install the GitHub Copilot CLI. The action code is baked into
+> that image, so selecting `engine: copilot` through the published action is
+> rejected as an unknown engine before any preflight runs, and a caller has no
+> way to swap a container action's image. The image has to be rebuilt from
+> `action/Dockerfile` and its digest pinned by the repository; until then, use
+> another engine or run `skill-up --engine copilot` directly.
 
 ### Bundled skill-up version
 

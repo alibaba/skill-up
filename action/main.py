@@ -20,7 +20,13 @@ build:
 
 The Dockerfile installs the agent CLIs for future runner images. The pinned
 Action image supplies a released skill-up CLI; engine support depends on that
-CLI version and the image digest published in action.yml.
+CLI version and the image digest published in action.yml. That pinned digest
+predates the built-in GitHub Copilot CLI engine, so `engine: copilot` against
+the shipped action is rejected as an unknown engine by the `main.py` baked
+into that image, before any preflight runs. The image has to be rebuilt from
+action/Dockerfile (which installs `@github/copilot@1.0.126` and system
+OpenSSL) and republished by the repo; once it is, a missing `copilot` binary
+still fails the step-3 preflight below with an explicit message.
 """
 
 import argparse
@@ -50,6 +56,7 @@ PROVIDERS = {
 ENGINE_PROTOCOL = {
     "claude_code": "anthropic",
     "codex": "openai",
+    "copilot": "openai",
     "opencode": "openai",
     "qodercli": None,
     "qwen_code": "openai",
@@ -103,9 +110,9 @@ def resolve_base_url(engine, provider, base_url):
 def engine_env(engine, api_key, base_url):
     """Route the unified api-key / base-url into engine-scoped env vars.
 
-    These are read by the agent CLI itself (claude / codex / opencode / qodercli / qwen). engine=""
-    returns {} — the caller takes the unified_base_url_env + ``skill-up --api-key``
-    pass-through path instead.
+    These are read by the agent CLI itself (claude / codex / copilot / opencode /
+    qodercli / qwen). engine="" returns {} — the caller takes the
+    unified_base_url_env + ``skill-up --api-key`` pass-through path instead.
     """
     env = {}
     if engine == "":
@@ -124,6 +131,13 @@ def engine_env(engine, api_key, base_url):
             env["OPENAI_API_KEY"] = api_key
         if base_url:
             env["OPENAI_BASE_URL"] = base_url
+    elif engine == "copilot":
+        # Copilot uses its own BYOK variables instead of generic OPENAI_*.
+        if api_key:
+            env["COPILOT_PROVIDER_API_KEY"] = api_key
+        if base_url:
+            env["COPILOT_PROVIDER_BASE_URL"] = base_url
+            env["COPILOT_PROVIDER_TYPE"] = "openai"
     elif engine == "qodercli":
         if api_key:
             env["QODER_PERSONAL_ACCESS_TOKEN"] = api_key
@@ -146,6 +160,8 @@ def engine_model_env(engine, model):
         return {}
     if engine == "claude_code":
         return {"ANTHROPIC_MODEL": model}
+    if engine == "copilot":
+        return {"COPILOT_MODEL": model}
     if engine in ("codex", "opencode", "qwen_code"):
         return {"OPENAI_MODEL": model}
     return {}
@@ -348,7 +364,7 @@ def parse_inputs(argv=None):
     parser.add_argument("--base-url", default="")
     parser.add_argument("--open-sandbox-api-key", default="")
     parser.add_argument("--skill-target", default=".")
-    parser.add_argument("--skill-up-version", default="0.7.0")
+    parser.add_argument("--skill-up-version", default="1.0.0")
     parser.add_argument("--skill-up-command", default="skill-up run")
     parser.add_argument("--parallelism", default="")
     parser.add_argument("--agent-install-command", default="")
@@ -466,12 +482,32 @@ def main():
     # 3. Engine availability preflight (fail-fast).
     engine_check = {
         "codex": "command -v codex >/dev/null && codex --version",
+        "copilot": "command -v copilot >/dev/null && copilot --version",
         "opencode": "command -v opencode >/dev/null && opencode --version",
         "claude_code": "command -v claude >/dev/null",
         "qodercli": "command -v qodercli >/dev/null",
     }.get(inputs.engine)
     if engine_check:
-        _run(engine_check, env=path_env)
+        rc = _run(engine_check, env=path_env, check=False)
+        if rc != 0:
+            if inputs.engine == "copilot":
+                print(
+                    "error: the copilot engine is not available in this runner "
+                    f"image (preflight exited {rc}). The runner image has to be "
+                    "rebuilt from action/Dockerfile (it installs "
+                    "@github/copilot@1.0.126 plus system OpenSSL) and its digest "
+                    "pinned in action.yml by the repository; use another engine "
+                    "until then.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"error: the {inputs.engine} engine CLI is not available "
+                    f"(preflight exited {rc}). Install it, or pick a runner "
+                    "image that ships it.",
+                    file=sys.stderr,
+                )
+            sys.exit(rc if rc > 0 else 1)
 
     # 4. Assemble and run skill-up.
     os.makedirs(output_dir, exist_ok=True)

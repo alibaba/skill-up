@@ -13,6 +13,7 @@ import (
 
 	comparepkg "github.com/alibaba/skill-up/internal/compare"
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/report"
 )
 
@@ -89,7 +90,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	output, _ := cmd.Flags().GetString("output")
-	if err := writeComparison(cmd, args, output, data); err != nil {
+	if err := writeComparison(cmd, args, output, redact.Bytes(data)); err != nil {
 		return err
 	}
 

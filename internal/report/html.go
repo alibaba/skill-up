@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
 // HTMLReporter writes human-readable HTML summaries.
@@ -109,24 +110,25 @@ type htmlReportData struct {
 // -- Embedded JSON types for JavaScript consumption --
 
 type embeddedReportData struct {
-	SkillName          string           `json:"skill_name"`
-	EngineName         string           `json:"engine_name"`
-	ModelName          string           `json:"model_name"`
-	Protocol           string           `json:"protocol"`
-	RequestedModel     string           `json:"requested_model"`
-	AppliedModel       string           `json:"applied_model"`
-	ObservedModel      string           `json:"observed_model"`
-	RequestedVersion   string           `json:"requested_version"`
-	AppliedVersion     string           `json:"applied_version"`
-	ObservedVersion    string           `json:"observed_version"`
-	StartTime          string           `json:"start_time"`
-	EvaluationWallTime string           `json:"evaluation_wall_time"`
-	AgentTokens        int              `json:"agent_tokens"`
-	JudgeTokens        int              `json:"judge_tokens"`
-	OverallTokens      int              `json:"overall_tokens"`
-	Summary            embeddedSummary  `json:"summary"`
-	Cases              []embeddedCase   `json:"cases"`
-	Benchmark          *BenchmarkResult `json:"benchmark,omitempty"`
+	SkillName          string             `json:"skill_name"`
+	EngineName         string             `json:"engine_name"`
+	ModelName          string             `json:"model_name"`
+	Protocol           string             `json:"protocol"`
+	RequestedModel     string             `json:"requested_model"`
+	AppliedModel       string             `json:"applied_model"`
+	ObservedModel      string             `json:"observed_model"`
+	RequestedVersion   string             `json:"requested_version"`
+	AppliedVersion     string             `json:"applied_version"`
+	ObservedVersion    string             `json:"observed_version"`
+	StartTime          string             `json:"start_time"`
+	EvaluationWallTime string             `json:"evaluation_wall_time"`
+	AgentTokens        int                `json:"agent_tokens"`
+	JudgeTokens        int                `json:"judge_tokens"`
+	OverallTokens      int                `json:"overall_tokens"`
+	TokenUsage         *tokenusage.Report `json:"token_usage,omitempty"`
+	Summary            embeddedSummary    `json:"summary"`
+	Cases              []embeddedCase     `json:"cases"`
+	Benchmark          *BenchmarkResult   `json:"benchmark,omitempty"`
 }
 
 type embeddedSummary struct {
@@ -363,6 +365,7 @@ func (r *HTMLReporter) buildTemplateData(in Input) (htmlReportData, error) {
 		AgentTokens:        in.TotalTokens,
 		JudgeTokens:        in.JudgeTokens,
 		OverallTokens:      in.TotalTokens + in.JudgeTokens,
+		TokenUsage:         resolveTokenUsageTotals(in.TokenUsage),
 		Summary: embeddedSummary{
 			Total:    len(cases),
 			Passed:   counts.passed,

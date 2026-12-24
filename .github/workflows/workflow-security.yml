@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Analyze workflows with Zizmor
         env:
@@ -43,7 +43,7 @@ jobs:
       # Advanced Security mode uploads SARIF without blocking on the initial
       # baseline. Promote Zizmor to a required check after findings are triaged.
       - name: Upload Zizmor SARIF
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: results.sarif
           category: zizmor

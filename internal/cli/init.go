@@ -32,6 +32,7 @@ Target selection:
 
 Project defaults are loaded automatically. To enable environment expansion in
 a project file after reviewing it, select it explicitly with --config ./.skill-up.yaml.`,
+	Args: usageOnError(cobra.NoArgs),
 	RunE: runInit,
 }
 
@@ -129,7 +130,7 @@ const initTemplateContent = `# skill-up user config -- auto-loaded by every comm
 # User config uses SKILL_UP_CONFIG, absolute XDG_CONFIG_HOME, or ~/.config.
 # Use ` + "`skill-up init --print`" + ` to regenerate this template.
 
-schema_version: v1alpha1
+schema_version: v1
 kind: SkillUpConfig
 
 # OpenTelemetry defaults. Each key maps to a well-known OTEL_* env var.

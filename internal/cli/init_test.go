@@ -22,7 +22,7 @@ func newInitCmdForTest() *cobra.Command {
 func TestInit_TemplateContainsAllSections(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"schema_version: v1alpha1",
+		"schema_version: v1",
 		"kind: SkillUpConfig",
 		"telemetry:",
 		"traces:",
@@ -46,8 +46,28 @@ func TestInit_Print(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "schema_version: v1alpha1") {
+	if !strings.Contains(out.String(), "schema_version: v1") {
 		t.Errorf("print output missing schema_version: %q", out.String())
+	}
+}
+
+func TestInit_RejectsPositionalArgsBeforeWriting(t *testing.T) {
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	if initCmd.Args == nil {
+		t.Fatal("init accepts positional arguments it never reads")
+	}
+	cmd := newInitCmdForTest()
+	cmd.Args = initCmd.Args
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"team.yaml", "--local"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "team.yaml") {
+		t.Fatalf("init team.yaml --local error = %v, want the unexpected argument named", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, ".skill-up.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("init wrote project defaults despite the rejected argument (stat error %v)", err)
 	}
 }
 

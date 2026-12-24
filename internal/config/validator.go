@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"maps"
 	"math"
 	"path"
 	"reflect"
@@ -40,15 +39,14 @@ const (
 	customTransportHTTP  = "http"
 )
 
-// IsBuiltinEngineName reports whether name matches a built-in agent. A
-// built-in engine ignores any engine.custom block. The set of names is
+// IsBuiltinEngineName reports whether name matches a built-in agent. The set of names is
 // defined once in internal/agentkind so the agent factory and config
 // validator share a single source of truth (no more "keep in sync" lists).
 func IsBuiltinEngineName(name string) bool {
 	return agentkind.IsBuiltin(name)
 }
 
-// Validator checks eval and case documents against the v1alpha1 schema.
+// Validator checks eval and case documents against the eval schema (v1, with v1alpha1 compatibility).
 type Validator struct{}
 
 // NewValidator creates a new Validator.
@@ -56,16 +54,25 @@ func NewValidator() *Validator {
 	return &Validator{}
 }
 
+func validateSchemaVersion(version string) []string {
+	switch version {
+	case "":
+		return []string{"schema_version is required"}
+	case SchemaVersionV1:
+		return nil
+	case SchemaVersionV1Alpha1:
+		logging.Warnf("schema_version 'v1alpha1' is deprecated; migrate to 'v1'")
+		return nil
+	default:
+		return []string{fmt.Sprintf("schema_version must be 'v1' (or deprecated 'v1alpha1'), got '%s'", version)}
+	}
+}
+
 // ValidateEvalConfig validates an eval configuration.
 func (v *Validator) ValidateEvalConfig(cfg *EvalConfig) error {
 	var errs []string
 
-	// schema_version is required and must be v1alpha1
-	if cfg.SchemaVersion == "" {
-		errs = append(errs, "schema_version is required")
-	} else if cfg.SchemaVersion != "v1alpha1" {
-		errs = append(errs, fmt.Sprintf("schema_version must be 'v1alpha1', got '%s'", cfg.SchemaVersion))
-	}
+	errs = append(errs, validateSchemaVersion(cfg.SchemaVersion)...)
 
 	// environment.type is required
 	if cfg.Environment.Type == "" {
@@ -395,7 +402,6 @@ func validateJudgeEngine(judge JudgeConfig) []string {
 	}
 	engine := *judge.Engine
 	engine.Custom = customengine.CloneConfig(engine.Custom)
-	engine.Model.Params = maps.Clone(engine.Model.Params)
 	resolved := EvalConfig{Engine: engine}
 	if err := ResolveCustomEngineConfig(&resolved); err != nil {
 		errs = append(errs, "judge.engine: "+err.Error())
@@ -648,13 +654,20 @@ func validateReportFormats(formats []string) []string {
 }
 
 // validateCollectArtifacts checks that every collect_artifacts entry is a
-// non-empty, valid doublestar glob. field is the YAML path used in error
-// messages (e.g. "cases.defaults.collect_artifacts").
+// non-empty, valid doublestar glob relative to the workspace root. field is the
+// YAML path used in error messages (e.g. "cases.defaults.collect_artifacts").
 func validateCollectArtifacts(field string, patterns []string) []string {
 	var errs []string
 	for i, p := range patterns {
 		if strings.TrimSpace(p) == "" {
 			errs = append(errs, fmt.Sprintf("%s[%d] must not be empty", field, i))
+			continue
+		}
+		// Patterns match workspace-relative file paths, which never start with
+		// "/" or contain "..". The check is literal: a slash-delimited ".." segment
+		// rejects the pattern even when another brace alternative could match.
+		if !customengine.WorkspaceRelPathSafe(strings.TrimSpace(p)) {
+			errs = append(errs, fmt.Sprintf("%s[%d] %q must be relative to the workspace root (no leading / or ..)", field, i, p))
 			continue
 		}
 		if !doublestar.ValidatePattern(p) {
@@ -813,7 +826,8 @@ func (v *Validator) ValidateCasesWithEvalDefaults(eval *EvalConfig, cases []*Cas
 					return fmt.Errorf("case %s judges[%d]: %s", c.ID, i, strings.Join(errs, "; "))
 				}
 			}
-			if errs := validateJudgeTurnRules(plan.Judges, len(c.Input.Turns)); len(errs) > 0 {
+			errs := append(validateJudgeTurnRules(plan.Judges, len(c.Input.Turns)), judgesTurnResultRuleErrors(c, plan.Judges)...)
+			if len(errs) > 0 {
 				return fmt.Errorf("case %s: validation errors:\n  - %s", c.ID, strings.Join(errs, "\n  - "))
 			}
 			warnUncheckedCase(eval, c, plan.Judges)
@@ -826,11 +840,50 @@ func (v *Validator) ValidateCasesWithEvalDefaults(eval *EvalConfig, cases []*Cas
 			return fmt.Errorf("case %s: validation errors:\n  - %s", c.ID, strings.Join(errs, "\n  - "))
 		}
 		rules := append(append([]Rule(nil), effectiveJudge.Success...), effectiveJudge.Failure...)
-		if errs := validatePerTurnRules(rules, len(c.Input.Turns)); len(errs) > 0 {
+		errs := append(validatePerTurnRules(rules, len(c.Input.Turns)), turnResultRuleErrors(c, effectiveJudge)...)
+		if len(errs) > 0 {
 			return fmt.Errorf("case %s: validation errors:\n  - %s", c.ID, strings.Join(errs, "\n  - "))
 		}
 	}
 	return nil
+}
+
+func judgesTurnResultRuleErrors(c *CaseConfig, members []JudgeConfig) []string {
+	var errs []string
+	for i, member := range members {
+		for _, detail := range turnResultRuleErrors(c, member) {
+			errs = append(errs, fmt.Sprintf("judges[%d]: %s", i, detail))
+		}
+	}
+	return errs
+}
+
+// turnResultRuleErrors reports the per-turn rules a rule_based judge would run
+// on a case that records no turn results. Only the multi-turn engine records
+// them, so on a prompt-only case a per-turn failure rule never matches and the
+// case would pass whatever the agent did.
+func turnResultRuleErrors(c *CaseConfig, j JudgeConfig) []string {
+	if j.Type != judgeTypeRuleBased || len(c.Input.Turns) > 0 || c.UserSimulator != nil {
+		return nil
+	}
+	var errs []string
+	for _, rule := range append(append([]Rule(nil), j.Success...), j.Failure...) {
+		var name string
+		switch {
+		case rule.TurnResponseContains != nil:
+			name = "turn_response_contains"
+		case rule.TurnResponseNotContains != nil:
+			name = "turn_response_not_contains"
+		case rule.ToolCalledInTurn != nil:
+			name = "tool_called_in_turn"
+		case rule.ToolNotCalledInTurn != nil:
+			name = "tool_not_called_in_turn"
+		default:
+			continue
+		}
+		errs = append(errs, name+" requires input.turns or user_simulator.scenario; a case with only input.prompt records no turn results")
+	}
+	return errs
 }
 
 func warnIgnoredCaseJudge(c *CaseConfig) {
@@ -1055,10 +1108,19 @@ func duplicateCaseIDErrors(cases []*CaseConfig) []string {
 
 // validateEngine checks engine.custom against the Custom Engine contract.
 // A non-built-in engine.name requires an engine.custom block; a built-in
-// engine.name ignores engine.custom entirely.
+// engine.name ignores engine.custom except for reserved built-in names.
 func validateEngine(engine EngineConfig) []string {
 	if engine.Name == "" {
 		return nil
+	}
+	if agentkind.IsCopilot(engine.Name) && engine.Custom != nil {
+		return []string{agentkind.CopilotCustomConflict}
+	}
+	if agentkind.IsAntigravity(engine.Name) && engine.Custom != nil {
+		return []string{agentkind.AntigravityCustomConflict}
+	}
+	if agentkind.IsKiro(engine.Name) && engine.Custom != nil {
+		return []string{agentkind.KiroCustomConflict}
 	}
 	if IsBuiltinEngineName(engine.Name) {
 		return nil

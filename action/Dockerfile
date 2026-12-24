@@ -17,11 +17,12 @@ FROM node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c01
 # the image. Keep codex aligned with the codexDefaultVersion skill-up expects.
 ARG CLAUDE_VERSION=2.1.251
 ARG CODEX_VERSION=0.80.0
+ARG COPILOT_VERSION=1.0.126
 ARG OPENCODE_VERSION=1.18.33
 ARG QWEN_CODE_VERSION=0.20.1
 ARG QODER_VERSION=1.1.41
 ARG QODER_SHA256=1c2d174b098eb472a9ac19a80b89a664fdcb7d37dca09e64f44243faa4e3eca7
-ARG SKILL_UP_VERSION=0.7.0
+ARG SKILL_UP_VERSION=1.0.0
 ARG SKILL_UP_INSTALL_COMMIT=5ac7ce0467a164d07aacbbf7052bcffda68a446b
 ARG SKILL_UP_INSTALL_SHA256=2b7fbea303dc8b6feb09db6f9cc7307fb9263ff6cc4b0c68cdfe9c2897d109ef
 ARG VCS_REF=unknown
@@ -33,12 +34,13 @@ LABEL org.opencontainers.image.source="https://github.com/alibaba/skill-up" \
 # python3 (for main.py) + curl/bash/git/ca-certificates/unzip (installers).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        python3 python3-yaml curl bash git ca-certificates unzip \
+        python3 python3-yaml curl bash git ca-certificates unzip openssl \
     && rm -rf /var/lib/apt/lists/*
 
 # Agent engines.
 #   claude_code -> @anthropic-ai/claude-code (npm, CLI binary: claude)
 #   codex       -> @openai/codex             (npm, CLI binary: codex)
+#   copilot     -> @github/copilot           (npm, CLI binary: copilot; needs system OpenSSL)
 #   opencode    -> opencode-ai               (npm, CLI binary: opencode)
 #   qwen_code   -> @qwen-code/qwen-code       (npm, CLI binary: qwen)
 RUN npm install -g \
@@ -50,6 +52,17 @@ RUN npm install -g \
     && codex --version \
     && opencode --version \
     && qwen --version
+
+# Copilot ships its runtime as a platform optional dependency and extracts a
+# ~339M cache on the first invocation. Install it with --include=optional so
+# Linux release layers always carry the native binary, and verify the version
+# with a temporary home so the build image does not keep that extraction cache.
+RUN npm install -g --include=optional "@github/copilot@${COPILOT_VERSION}" \
+    && tmp_home="$(mktemp -d)" \
+    && HOME="${tmp_home}" COPILOT_HOME="${tmp_home}/.copilot" \
+        COPILOT_CACHE_HOME="${tmp_home}/.cache/copilot" \
+        copilot --version \
+    && rm -rf "${tmp_home}"
 
 # qodercli: download the same release validated by extended CI and verify the
 # vendor-published SHA-256 before extraction. Do not execute the mutable remote

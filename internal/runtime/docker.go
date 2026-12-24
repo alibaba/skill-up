@@ -20,6 +20,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/shellquote"
 )
 
@@ -451,6 +452,8 @@ func (r *DockerRuntime) DownloadDir(ctx context.Context, sourceDir, targetDir st
 
 // Exec runs a bash command inside the container.
 func (r *DockerRuntime) Exec(ctx context.Context, command string, opts ExecOptions) (ExecResult, error) {
+	redact.RegisterEnv(r.cfg.Env)
+	redact.RegisterEnv(opts.Env)
 	id, err := r.snapshotContainerID()
 	if err != nil {
 		return ExecResult{}, err
@@ -499,7 +502,7 @@ func (r *DockerRuntime) Exec(ctx context.Context, command string, opts ExecOptio
 	// itself bypassed `sh -c`. Pick a base image with a POSIX shell.
 	args = append(args, id, "sh", "-c", command)
 	span.SetAttributes(
-		attribute.String("process.command", command),
+		attribute.String("process.command", redact.Text(command)),
 		attribute.String("process.cwd", cwd),
 		attribute.String("runtime.type", "docker"),
 	)

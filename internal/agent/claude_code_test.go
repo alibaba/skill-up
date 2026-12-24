@@ -18,6 +18,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/platform"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -529,7 +530,7 @@ func TestStreamEventNilPayloadsStillMaintainTurnState(t *testing.T) {
 	applyStreamToolCallEvent(&state, &streamEvent{})
 	applyStreamToolResultEvent(&state, &streamEvent{})
 	applyStreamAssistantEvent(&state, &streamEvent{})
-	applyStreamResultEvent(&state, &streamEvent{Usage: &streamUsage{OutputTokens: 2}})
+	applyStreamResultEvent(&state, &streamEvent{Usage: &streamUsage{OutputTokens: tokenusage.Ptr(2)}})
 	if len(state.messages) != 0 {
 		t.Fatalf("nil payload events appended messages: %#v", state.messages)
 	}
@@ -598,7 +599,7 @@ func TestParseSessionFile_UserMessage(t *testing.T) {
 		t.Fatalf("failed to write session file: %v", err)
 	}
 
-	trans, finalMsg, _, _ := parseSessionFile(sessionFile)
+	trans, finalMsg, _, _ := parseSessionFile(context.Background(), sessionFile)
 
 	if len(trans) != 2 {
 		t.Errorf("expected 2 messages, got %d", len(trans))
@@ -637,7 +638,7 @@ func TestParseSessionFile_ToolCalls(t *testing.T) {
 		t.Fatalf("failed to write session file: %v", err)
 	}
 
-	trans, finalMsg, _, _ := parseSessionFile(sessionFile)
+	trans, finalMsg, _, _ := parseSessionFile(context.Background(), sessionFile)
 
 	if len(trans) != 5 {
 		t.Errorf("expected 5 messages, got %d", len(trans))
@@ -687,7 +688,7 @@ func TestParseSessionFile_ToolUseOnlyAssistantEventKeepsFinalTextAnswer(t *testi
 		t.Fatalf("failed to write session file: %v", err)
 	}
 
-	trans, finalMsg, _, _ := parseSessionFile(sessionFile)
+	trans, finalMsg, _, _ := parseSessionFile(context.Background(), sessionFile)
 
 	const wantAnswer = "Tier 1.1 applies. See alidocs.dingtalk.com/i/p/tiering"
 	if finalMsg != wantAnswer {
@@ -720,7 +721,7 @@ func TestParseSessionFile_EmptyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	trans, finalMsg, inputTokens, outputTokens := parseSessionFile(sessionFile)
+	trans, finalMsg, inputTokens, outputTokens := parseSessionFile(context.Background(), sessionFile)
 	if trans != nil {
 		t.Errorf("expected nil transcript for empty file, got %v", trans)
 	}
@@ -729,6 +730,49 @@ func TestParseSessionFile_EmptyFile(t *testing.T) {
 	}
 	if inputTokens != 0 || outputTokens != 0 {
 		t.Errorf("expected zero tokens, got %d/%d", inputTokens, outputTokens)
+	}
+}
+
+// TestParseSessionFile_LargeRecords uses the line shape Claude Code writes when
+// the Read tool returns an image: the whole base64 payload sits on one line.
+func TestParseSessionFile_LargeRecords(t *testing.T) {
+	t.Parallel()
+
+	const answer = "The screenshot shows a login form."
+	tests := []struct {
+		name         string
+		imageBytes   int
+		wantMessages int
+		wantFinal    string
+	}{
+		{"image tool result over 1 MiB", 2 << 20, 4, answer},
+		{"record over the size limit", defaultJSONLRecordBytes, 2, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			sessionFile := filepath.Join(t.TempDir(), "550e8400-e29b-41d4-a716-446655440002.jsonl")
+			lines := []string{
+				`{"type":"user","message":{"role":"user","content":"Describe the screenshot."}}`,
+				`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"shot.png"}}]}}`,
+				`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` +
+					strings.Repeat("A", tt.imageBytes) + `"}}]}]}}`,
+				`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + answer + `"}]}}`,
+			}
+			if err := os.WriteFile(sessionFile, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			trans, finalMsg, _, _ := parseSessionFile(context.Background(), sessionFile)
+
+			if len(trans) != tt.wantMessages {
+				t.Errorf("got %d messages, want %d", len(trans), tt.wantMessages)
+			}
+			if finalMsg != tt.wantFinal {
+				t.Errorf("final message = %q, want %q", finalMsg, tt.wantFinal)
+			}
+		})
 	}
 }
 
@@ -745,12 +789,85 @@ func TestParseSessionFile_MaxUsageIncludesCacheInputTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, inTok, outTok := parseSessionFile(sessionFile)
+	_, _, inTok, outTok := parseSessionFile(context.Background(), sessionFile)
 	if inTok != 910 {
 		t.Errorf("expected composite input max 910 (0+900+10), got %d", inTok)
 	}
 	if outTok != 3 {
 		t.Errorf("expected output tokens 3, got %d", outTok)
+	}
+}
+
+func TestParseSessionFileResult_CapturesUsageByCategoryAndModel(t *testing.T) {
+	t.Parallel()
+
+	sessionFile := filepath.Join(t.TempDir(), "session-usage.jsonl")
+	content := `{"type":"assistant","message":{"model":"claude-sonnet-4-5","content":"A","role":"assistant","usage":{"input_tokens":10,"output_tokens":3,"cache_read_input_tokens":900,"cache_creation_input_tokens":10}}}` + "\n"
+	if err := os.WriteFile(sessionFile, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	parsed := parseSessionFileResult(context.Background(), sessionFile)
+	if parsed.model != "claude-sonnet-4-5" {
+		t.Fatalf("model = %q, want claude-sonnet-4-5", parsed.model)
+	}
+	if parsed.usage == nil {
+		t.Fatal("expected reported usage")
+	}
+	if parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 920 {
+		t.Fatalf("input tokens = %v, want 920", parsed.usage.InputTokens)
+	}
+	if parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 3 {
+		t.Fatalf("output tokens = %v, want 3", parsed.usage.OutputTokens)
+	}
+	if parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 900 {
+		t.Fatalf("cache read tokens = %v, want 900", parsed.usage.CacheReadTokens)
+	}
+	if parsed.usage.CacheWriteTokens == nil || *parsed.usage.CacheWriteTokens != 10 {
+		t.Fatalf("cache write tokens = %v, want 10", parsed.usage.CacheWriteTokens)
+	}
+}
+
+func TestParseSessionFileResult_PreservesUnknownAndReportedZero(t *testing.T) {
+	t.Parallel()
+
+	reportedZero := filepath.Join(t.TempDir(), "zero.jsonl")
+	zeroContent := `{"type":"assistant","message":{"role":"assistant","content":"A","usage":{"input_tokens":0,"output_tokens":0}}}` + "\n"
+	if err := os.WriteFile(reportedZero, []byte(zeroContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zero := parseSessionFileResult(context.Background(), reportedZero)
+	if zero.usage == nil || zero.usage.InputTokens == nil || *zero.usage.InputTokens != 0 ||
+		zero.usage.OutputTokens == nil || *zero.usage.OutputTokens != 0 {
+		t.Fatalf("explicit zero usage = %#v", zero.usage)
+	}
+	if zero.usage.CacheReadTokens != nil || zero.usage.CacheWriteTokens != nil {
+		t.Fatalf("unreported cache counters must stay unknown: %#v", zero.usage)
+	}
+
+	unknown := filepath.Join(t.TempDir(), "unknown.jsonl")
+	unknownContent := `{"type":"assistant","message":{"role":"assistant","content":"A"}}` + "\n"
+	if err := os.WriteFile(unknown, []byte(unknownContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if parsed := parseSessionFileResult(context.Background(), unknown); parsed.usage != nil {
+		t.Fatalf("missing usage must stay unknown, got %#v", parsed.usage)
+	}
+}
+
+func TestParseStreamOutputResult_CapturesUsageAndModel(t *testing.T) {
+	t.Parallel()
+
+	output := `{"type":"assistant","message":{"model":"claude-sonnet-4-5","role":"assistant","content":"Answer","usage":{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":5,"cache_creation_input_tokens":2}}}`
+	parsed := parseStreamOutputResult(output)
+	if parsed.model != "claude-sonnet-4-5" {
+		t.Fatalf("model = %q", parsed.model)
+	}
+	if parsed.usage == nil || parsed.usage.InputTokens == nil || *parsed.usage.InputTokens != 17 ||
+		parsed.usage.OutputTokens == nil || *parsed.usage.OutputTokens != 4 ||
+		parsed.usage.CacheReadTokens == nil || *parsed.usage.CacheReadTokens != 5 ||
+		parsed.usage.CacheWriteTokens == nil || *parsed.usage.CacheWriteTokens != 2 {
+		t.Fatalf("stream usage = %#v", parsed.usage)
 	}
 }
 
@@ -768,7 +885,7 @@ func TestParseSessionFile_MaxUsageFromAssistantMessages(t *testing.T) {
 		t.Fatalf("failed to write session file: %v", err)
 	}
 
-	_, _, inTok, outTok := parseSessionFile(sessionFile)
+	_, _, inTok, outTok := parseSessionFile(context.Background(), sessionFile)
 	if inTok != 10 {
 		t.Errorf("expected max input tokens 10, got %d", inTok)
 	}
@@ -802,7 +919,7 @@ func TestApplyStreamEvent(t *testing.T) {
 		state := &streamParseState{}
 		event := &streamEvent{
 			Type:    "assistant",
-			Message: &streamMessage{Content: "Hi", Role: "assistant", Usage: streamUsage{InputTokens: 10, OutputTokens: 5}},
+			Message: &streamMessage{Content: "Hi", Role: "assistant", Usage: streamUsage{InputTokens: tokenusage.Ptr(10), OutputTokens: tokenusage.Ptr(5)}},
 		}
 		applyStreamEvent(state, event)
 		if state.totalInputTokens != 10 {
@@ -821,7 +938,7 @@ func TestApplyStreamEvent(t *testing.T) {
 		event := &streamEvent{
 			Type:         "result",
 			FinalMessage: "Final answer",
-			Usage:        &streamUsage{InputTokens: 100, OutputTokens: 50},
+			Usage:        &streamUsage{InputTokens: tokenusage.Ptr(100), OutputTokens: tokenusage.Ptr(50)},
 		}
 		applyStreamEvent(state, event)
 		if state.finalMsg != "Final answer" {
@@ -954,7 +1071,7 @@ func TestClaudeProviderSignals_SessionAPIError(t *testing.T) {
 	if err := os.WriteFile(sessionFile, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	trans, finalMsg, _, _ := parseSessionFile(sessionFile)
+	trans, finalMsg, _, _ := parseSessionFile(context.Background(), sessionFile)
 	session := &SessionResult{Transcript: trans, FinalMessage: finalMsg}
 
 	msg, ok := providerRateLimitSignal(ExecResult{Stdout: "Request rejected (429) · too many requests"}, session)

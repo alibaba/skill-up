@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/evaluator"
 	"github.com/alibaba/skill-up/internal/judge"
@@ -226,6 +227,7 @@ cases:
 		{name: "baseline and iterations", flags: map[string]string{"baseline": testFlagBoolTrue, "iteration": "5"}, want: "Planned case executions: 30 (3 case(s) x 2 configuration(s) [with_skill, without_skill] x 5 iteration(s))"},
 		{name: "filtered cases", flags: map[string]string{"include-case-name": "t*", "iteration": "2"}, want: "Planned case executions: 4 (2 case(s) x 1 configuration(s) [with_skill] x 2 iteration(s))"},
 		{name: "negative iteration", flags: map[string]string{"iteration": "-1"}, wantErr: "invalid --iteration -1: must be >= 0"},
+		{name: "unsupported format", flags: map[string]string{"format": "typo"}, wantErr: `unsupported --format "typo"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := newRunPhaseTestCommand(t)
@@ -1006,6 +1008,41 @@ func TestLoadAutoModeEvaluation_FallsBackToEvalsJSON(t *testing.T) {
 	}
 	if cases[0].ID != "case-1" {
 		t.Fatalf("case ID = %q, want case-1", cases[0].ID)
+	}
+}
+
+func TestRunAutoHonorsExplicitEvalFile(t *testing.T) {
+	root := t.TempDir()
+	writeAutoModeSkill(t, root)
+	writeAutoModeEvalYAML(t, root, "yaml-case")
+	writeAutoModeEvalsJSON(t, root)
+	if err := os.WriteFile(filepath.Join(root, "evals", "notes.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		arg    string
+		wantID string
+	}{
+		{"evals.json path", filepath.Join(root, "evals", "evals.json"), "case-1"},
+		{"eval.yaml path", filepath.Join(root, "evals", "eval.yaml"), "yaml-case"},
+		{"skill directory prefers eval.yaml", root, "yaml-case"},
+		{"other file keeps detection", filepath.Join(root, "evals", "notes.json"), "yaml-case"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newRunPhaseTestCommand(t)
+			cmd.RunE = runCmd.RunE
+			cmd.SetArgs([]string{"--auto", "--dry-run", "--output-dir", filepath.Join(t.TempDir(), "output"), tc.arg})
+
+			stdout, err := captureStdout(t, cmd.Execute)
+			if err != nil {
+				t.Fatalf("run --auto %s: %v", tc.arg, err)
+			}
+			if !strings.Contains(stdout, "Would run 1 case(s)") || !strings.Contains(stdout, "  - "+tc.wantID+"\n") {
+				t.Fatalf("run --auto plan = %q, want only %s", stdout, tc.wantID)
+			}
+		})
 	}
 }
 
@@ -1838,6 +1875,48 @@ func TestEvaluateOptionsFromFlags_RejectsNegativeIteration(t *testing.T) {
 	}
 }
 
+func TestKiroCustomNameCollision(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"kiro", "kiro-cli"} {
+		engine := config.EngineConfig{
+			Name: name, Model: config.ModelConfig{Provider: "example", Name: "example-model"},
+			Custom: &config.CustomEngineConfig{Transport: "local", Local: &config.CustomLocalConfig{Command: "wrapper"}},
+		}
+		cfg := &config.EvalConfig{Engine: engine}
+		if err := config.ResolveCustomEngineConfig(cfg); err == nil || !strings.Contains(err.Error(), "rename") {
+			t.Errorf("%s runner: %v", name, err)
+		}
+		if _, err := config.ResolveJudgeEngineConfig(config.JudgeConfig{Type: agentJudgeType, Engine: &engine}); err == nil || !strings.Contains(err.Error(), "rename") {
+			t.Errorf("%s judge: %v", name, err)
+		}
+		cfg.Engine.Name = "other-wrapper"
+		if err := config.ResolveCustomEngineConfig(resolveEvalConfig(cfg, name)); err != nil {
+			t.Errorf("%s override: %v", name, err)
+		}
+	}
+}
+
+func TestCopilotCustomNameCollision(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"copilot", "copilot-cli"} {
+		engine := config.EngineConfig{
+			Name: name, Model: config.ModelConfig{Provider: "example", Name: "example-model"},
+			Custom: &config.CustomEngineConfig{Transport: "local", Local: &config.CustomLocalConfig{Command: "wrapper"}},
+		}
+		cfg := &config.EvalConfig{Engine: engine}
+		if err := config.ResolveCustomEngineConfig(cfg); err == nil || !strings.Contains(err.Error(), agentkind.CopilotCustomConflict) {
+			t.Errorf("%s runner: got %v, want %q", name, err, agentkind.CopilotCustomConflict)
+		}
+		if _, err := config.ResolveJudgeEngineConfig(config.JudgeConfig{Type: agentJudgeType, Engine: &engine}); err == nil || !strings.Contains(err.Error(), agentkind.CopilotCustomConflict) {
+			t.Errorf("%s judge: got %v, want %q", name, err, agentkind.CopilotCustomConflict)
+		}
+		cfg.Engine.Name = "other-wrapper"
+		if err := config.ResolveCustomEngineConfig(resolveEvalConfig(cfg, name)); err != nil {
+			t.Errorf("%s override: %v", name, err)
+		}
+	}
+}
+
 func TestResolveEvalConfig_OnlyResolvesEngine(t *testing.T) {
 	t.Parallel()
 	cfg := config.DefaultEvalConfig()
@@ -2085,6 +2164,32 @@ func TestApplyRunConfigOverrides_RuntimeTypeRejectsInvalid(t *testing.T) {
 	cfg := config.DefaultEvalConfig()
 	if err := applyRunConfigOverrides(cfg, cmd); err == nil {
 		t.Fatal("applyRunConfigOverrides: want error for invalid --runtime, got nil")
+	}
+}
+
+func TestApplyRunConfigOverrides_RuntimeTypeRejectsTemporaryAgentHome(t *testing.T) {
+	t.Parallel()
+
+	for _, runtimeType := range []string{"docker", testRuntimeOpenSandbox, runtimeTypeNone} {
+		cmd := &cobra.Command{}
+		cmd.Flags().String(runtimeFlagName, "", "")
+		if err := cmd.Flags().Set(runtimeFlagName, runtimeType); err != nil {
+			t.Fatalf("set runtime: %v", err)
+		}
+		cfg := config.DefaultEvalConfig()
+		cfg.Environment.Type = runtimeTypeNone
+		cfg.Environment.AgentHome = "temporary"
+		cfg.Environment.Image = "alpine:latest"
+		err := applyRunConfigOverrides(cfg, cmd)
+		if runtimeType == runtimeTypeNone {
+			if err != nil {
+				t.Errorf("--runtime none with agent_home temporary: %v", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "agent_home: temporary") {
+			t.Errorf("--runtime %s with agent_home temporary: error = %v, want agent_home rejection", runtimeType, err)
+		}
 	}
 }
 

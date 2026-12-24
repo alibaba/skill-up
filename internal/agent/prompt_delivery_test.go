@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/platform"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/pkg/transcript"
@@ -75,6 +76,40 @@ func TestDeliverPrompt_FileAboveThreshold(t *testing.T) {
 	}
 	if rt.uploadedContent != instruction {
 		t.Fatalf("uploaded content mismatch")
+	}
+}
+
+func TestDeliverPrompt_InlineSizeHook(t *testing.T) {
+	t.Setenv(envPromptInlineMaxBytes, "64")
+	rt := &promptDeliveryTestRuntime{workspace: t.TempDir()}
+	inline := func(prompt string) string { return "run " + shellQuote(prompt) }
+	builder := promptCommandBuilder{
+		Inline:     inline,
+		InlineSize: func(prompt string) int { return len([]byte(inline(prompt))) },
+		StdinFile:  func(path string) string { return "cat " + shellQuote(path) + " | run" },
+	}
+
+	quoteHeavy := strings.Repeat("'", 32)
+	cmd, meta, err := deliverPrompt(context.Background(), rt, ExecOptions{}, quoteHeavy, builder)
+	if err != nil {
+		t.Fatalf("deliverPrompt returned error: %v", err)
+	}
+	if meta.Mode != promptDeliveryModeFile {
+		t.Fatalf("mode = %q, want file when quoted inline size exceeds threshold", meta.Mode)
+	}
+	if strings.Contains(cmd, quoteHeavy) || !strings.Contains(cmd, "cat ") {
+		t.Fatalf("quote-heavy prompt should use file delivery: %q", cmd)
+	}
+	if rt.uploadedContent != quoteHeavy {
+		t.Fatalf("uploaded prompt mismatch")
+	}
+
+	cmd, meta, err = deliverPrompt(context.Background(), rt, ExecOptions{}, "short", builder)
+	if err != nil {
+		t.Fatalf("deliverPrompt returned error: %v", err)
+	}
+	if meta.Mode != promptDeliveryModeInline || cmd != "run 'short'" {
+		t.Fatalf("small prompt should stay inline: mode=%q cmd=%q", meta.Mode, cmd)
 	}
 }
 
@@ -295,4 +330,118 @@ func (r *resumedPromptRuntime) Exec(_ context.Context, command string, _ runtime
 		return runtime.ExecResult{Stdout: `{"type":"result","result":"OK"}`}, nil
 	}
 	return runtime.ExecResult{}, nil
+}
+
+// symlinkPromptRuntime uploads through the host runtime while the embedded
+// fake answers the agent commands.
+type symlinkPromptRuntime struct {
+	Runtime
+
+	host     Runtime
+	commands []string
+}
+
+func (r *symlinkPromptRuntime) UploadFile(ctx context.Context, source, target string) error {
+	return r.host.UploadFile(ctx, source, target)
+}
+
+func (r *symlinkPromptRuntime) Exec(ctx context.Context, command string, opts runtime.ExecOptions) (runtime.ExecResult, error) {
+	r.commands = append(r.commands, command)
+	return r.Runtime.Exec(ctx, command, opts)
+}
+
+func TestResumedPromptDelivery_SymlinkLeftByPreviousTurn(t *testing.T) {
+	const hostContent = "host file\n"
+	for _, engine := range []string{agentkind.Codex, agentkind.ClaudeCode, agentkind.QoderCLI} {
+		for _, tc := range []struct {
+			name, link, target string
+			wantErr            bool
+		}{
+			{name: "prompt file", link: ".skill-up/prompts/prompt.txt", target: "prompt.txt"},
+			{name: "dangling prompt file", link: ".skill-up/prompts/prompt.txt", target: "missing.txt"},
+			{name: "prompts directory", link: ".skill-up/prompts", target: ".", wantErr: true},
+			{name: "skill-up directory", link: ".skill-up", target: ".", wantErr: true},
+		} {
+			t.Run(engine+"/"+tc.name, func(t *testing.T) {
+				t.Setenv(envPromptInlineMaxBytes, "0")
+				ag, rt := newSymlinkPromptRuntime(t, engine)
+				if _, err := ag.RunTurn(t.Context(), rt, ExecOptions{},
+					transcript.Message{Role: transcript.RoleUser, Content: "first"}, ""); err != nil {
+					t.Fatal(err)
+				}
+
+				outside := t.TempDir()
+				if err := os.WriteFile(filepath.Join(outside, "prompt.txt"), []byte(hostContent), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				link := filepath.Join(rt.Workspace(), filepath.FromSlash(tc.link))
+				replaceWithSymlink(t, filepath.Join(outside, tc.target), link)
+
+				rt.commands = nil
+				result, err := ag.RunTurn(t.Context(), rt, ExecOptions{},
+					transcript.Message{Role: transcript.RoleUser, Content: "follow up"}, "existing-session")
+
+				assertOnlyHostFile(t, outside, hostContent)
+				if tc.wantErr {
+					if err == nil || result == nil || result.ExitCode != 1 || containsCommand(rt.commands, "cat ") {
+						t.Fatalf("escaping directory link: result=%+v err=%v commands=%v", result, err, rt.commands)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(link)
+				if err != nil || string(data) != "follow up" {
+					t.Fatalf("delivered prompt = %q, %v", data, err)
+				}
+			})
+		}
+	}
+}
+
+func newSymlinkPromptRuntime(t *testing.T, engine string) (SessionResumer, *symlinkPromptRuntime) {
+	t.Helper()
+	host, err := runtime.NewRuntime(runtime.Config{Type: "none", WorkspaceDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Create(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if engine == agentkind.Codex {
+		return NewCodexAgent(Config{}), &symlinkPromptRuntime{host: host, Runtime: &codexTestRuntime{
+			workspace:  host.Workspace(),
+			execResult: runtime.ExecResult{Stdout: `{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}`},
+		}}
+	}
+	rt := &symlinkPromptRuntime{host: host, Runtime: &resumedPromptRuntime{
+		promptDeliveryTestRuntime: promptDeliveryTestRuntime{workspace: host.Workspace()},
+	}}
+	if engine == agentkind.ClaudeCode {
+		return NewClaudeCodeAgent(Config{}), rt
+	}
+	return NewQoderCLIAgent(Config{}), rt
+}
+
+func replaceWithSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.RemoveAll(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+func assertOnlyHostFile(t *testing.T, dir, content string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "prompt.txt"))
+	if err != nil || string(data) != content || len(entries) != 1 {
+		t.Fatalf("host directory changed: prompt.txt=%q entries=%v err=%v", data, entries, err)
+	}
 }

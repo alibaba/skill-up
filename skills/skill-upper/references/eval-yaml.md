@@ -5,7 +5,7 @@
 ## Full configuration example
 
 ```yaml
-schema_version: v1alpha1
+schema_version: v1
 
 environment:
   type: none                      # none | opensandbox | docker
@@ -25,7 +25,7 @@ skills:
     exclude: [".qoder/repowiki/**"]                     # Optional; exclude takes priority
 
 engine:
-  name: opencode                  # claude_code | codex | opencode | qodercli (qoder-cli also accepted) | qwen_code
+  name: opencode                  # claude_code | codex | copilot (copilot-cli) | antigravity (agy) | kiro (kiro-cli) | opencode | qodercli (qoder-cli) | qwen_code
   model:
     provider: dashscope
     name: qwen3.8-max
@@ -69,7 +69,7 @@ report:
 
 `skill-up run --parallelism N` temporarily overrides `cases.parallelism` (1–256). `skill-up run --baseline` temporarily sets `benchmark.enabled: true`.
 
-`collect_artifacts`, defined in `cases.defaults` or a case file, selects workspace files using [doublestar](https://github.com/bmatcuk/doublestar) globs (`*` within one directory; `**` across directories). Matching files are downloaded with relative paths to `<output-dir>/<case>/<config>/outputs/workspace/` even if the agent fails or times out. Default and case patterns form a deduplicated union. This is separate from `report.artifacts` (artifact types) and the git diff string passed to `agent_judge`.
+`collect_artifacts`, defined in `cases.defaults` or a case file, selects workspace files using [doublestar](https://github.com/bmatcuk/doublestar) globs (`*` within one directory; `**` across directories). Patterns are relative to the workspace root: a leading `./` is ignored, and validation rejects a pattern that starts with `/` or contains a `..` segment. Matching files are downloaded with relative paths to `<output-dir>/<case>/<config>/outputs/workspace/` even if the agent fails or times out. Default and case patterns form a deduplicated union. This is separate from `report.artifacts` (artifact types) and the git diff string passed to `agent_judge`.
 
 `skills[].include` and `skills[].exclude` use doublestar globs relative to `skills[].path`, with `/` separators. An empty `include` selects all files; `exclude` is applied afterward and takes priority. `evals/` is never installed. An explicit `include` must contain `SKILL.md`. `judge.skills` supports the same filters.
 
@@ -109,7 +109,7 @@ environment:
     file_transfer_parallelism: "8"
 ```
 
-Common `kwargs` include `base_url`, `extensions` (a JSON string), `request_timeout_seconds`, and `file_transfer_parallelism`. Authentication comes from `OPENSANDBOX_API_KEY`.
+Common `kwargs` include `base_url`, `extensions` (a JSON string), `request_timeout_seconds`, and `file_transfer_parallelism`. Write `request_timeout_seconds` as a whole number of seconds: a value such as `"15m"` logs a warning and the 30-second default applies. Authentication comes from `OPENSANDBOX_API_KEY`.
 
 ### Docker example
 
@@ -193,6 +193,8 @@ engine:
 | --- | --- | --- | --- |
 | `bypass_sandbox` | `codex` | Forces `--dangerously-bypass-approvals-and-sandbox`, overriding the runtime-derived sandbox flag. Useful where the host kernel lacks Landlock support, such as some CI containers. | `none` uses `--sandbox workspace-write`; other runtimes already bypass the sandbox. |
 | `bypass_sandbox` | `claude_code` | No-op; Claude already uses `--permission-mode=bypassPermissions`. | No-op. |
+| `bypass_sandbox` | `copilot` | No-op; Copilot already runs with `--allow-all-tools`. | No-op. |
+| `bypass_sandbox` | `antigravity` | No-op; Antigravity always runs with `--dangerously-skip-permissions`. Approval is not a sandbox boundary. | No-op. |
 | `bypass_sandbox` | `qodercli` | No-op; qoder CLI has no corresponding flag. | No-op. |
 
 ## Common errors

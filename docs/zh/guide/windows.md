@@ -83,6 +83,8 @@ go test -race ./...
 
 ## 已知限制
 
+- **Kiro CLI** 需要 Bash 作为目标 shell，并预先安装 `kiro-cli`。
+- **GitHub Copilot CLI** 需要 Bash 作为目标 shell，并预先安装 `copilot`。
 - **原生运行真实 agent** —— Claude Code / Codex / Qoder CLI 通过基于 bash 的
   Node/nvm 引导脚本启动，该脚本无法在 `cmd.exe` 下运行。要在 Windows 上运行
   完整的 agent 评测，请预先自行安装 Node.js 和对应的 agent CLI，或使用 WSL2。

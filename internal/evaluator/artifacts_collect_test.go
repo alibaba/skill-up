@@ -83,6 +83,35 @@ func TestCollectGlobArtifacts_PreservesRelativePaths(t *testing.T) {
 	assertFileAbsent(t, filepath.Join(base, "skip.txt")) // no matching pattern
 }
 
+func TestCollectGlobArtifacts_LeadingDotSlash(t *testing.T) {
+	rt := newNoneRuntimeWithFiles(t, map[string]string{
+		"out/report.md": "report",
+		"a.json":        "{}",
+		"skip.txt":      "nope",
+	})
+	outputDir := t.TempDir()
+	e := newTestEvaluator(EvalOptions{
+		OutputDir: outputDir,
+		EvalCfg: &config.EvalConfig{
+			Cases: config.CasesConfig{
+				Defaults: config.CaseDefaults{CollectArtifacts: []string{"./out/*.md", "out/*.md"}},
+			},
+		},
+	})
+	caseCfg := &config.CaseConfig{ID: "case-d", CollectArtifacts: []string{"./a.json"}}
+
+	if got, want := resolveCollectArtifacts(e.evalCfg, caseCfg), []string{"out/*.md", "a.json"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("resolveCollectArtifacts = %v, want %v", got, want)
+	}
+
+	e.collectGlobArtifacts(context.Background(), rt, "with_skill", caseCfg)
+
+	base := filepath.Join(outputDir, "case-d", "with_skill", "outputs", "workspace")
+	assertFileContent(t, filepath.Join(base, "out", "report.md"), "report")
+	assertFileContent(t, filepath.Join(base, "a.json"), "{}")
+	assertFileAbsent(t, filepath.Join(base, "skip.txt"))
+}
+
 func TestCollectGlobArtifacts_DownloadsEvenWhenContextCancelled(t *testing.T) {
 	rt := newNoneRuntimeWithFiles(t, map[string]string{"out/result.json": "{}"})
 	outputDir := t.TempDir()
@@ -128,6 +157,42 @@ func TestCollectGlobArtifacts_ClearsStaleArtifacts(t *testing.T) {
 	e.collectGlobArtifacts(context.Background(), rt2, "with_skill", caseCfg)
 	assertFileContent(t, filepath.Join(base, "new.json"), "2")
 	assertFileAbsent(t, filepath.Join(base, "old.json"))
+}
+
+func TestCollectGlobArtifacts_PartialListing(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "partial.json"), []byte("readable"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := &mockRuntime{workspace: workspace, execFunc: func(context.Context, string, runtime.ExecOptions) (runtime.ExecResult, error) {
+		return runtime.ExecResult{Stdout: "./partial.json\n", Stderr: "incomplete listing", ExitCode: 1}, nil
+	}}
+	caseCfg := &config.CaseConfig{ID: "case-a", CollectArtifacts: []string{"*.json"}}
+	for _, tt := range []struct {
+		name   string
+		reused bool
+	}{{"fresh_output", false}, {"reused_output", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			outputDir := t.TempDir()
+			base := filepath.Join(outputDir, caseCfg.ID, "with_skill", "outputs", "workspace")
+			saved := filepath.Join(base, "saved.json")
+			if tt.reused {
+				if err := os.MkdirAll(base, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(saved, []byte("previous"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e := newTestEvaluator(EvalOptions{OutputDir: outputDir})
+			e.collectGlobArtifacts(t.Context(), rt, "with_skill", caseCfg)
+
+			if tt.reused {
+				assertFileContent(t, saved, "previous")
+			}
+			assertFileContent(t, filepath.Join(base, "partial.json"), "readable")
+		})
+	}
 }
 
 func TestCollectGlobArtifacts_ExcludesGitDir(t *testing.T) {

@@ -22,8 +22,12 @@ const (
 	ProtocolAnthropic = credential.ProtocolAnthropic
 	// ProtocolOpenAI is the OpenAI-compatible protocol used by Codex and Qwen Code.
 	ProtocolOpenAI = credential.ProtocolOpenAI
+	// ProtocolGemini is Antigravity's native Gemini API protocol.
+	ProtocolGemini Protocol = "gemini"
 	// ProtocolQoder is Qoder CLI's managed local protocol and authentication flow.
 	ProtocolQoder = credential.ProtocolQoder
+	// ProtocolKiro uses Kiro CLI's native connection.
+	ProtocolKiro = credential.ProtocolKiro
 	// ProtocolCustom delegates protocol behavior to a custom engine definition.
 	ProtocolCustom = credential.ProtocolCustom
 )
@@ -73,6 +77,12 @@ func CapabilitiesForEngine(engineName string) Capabilities {
 			SupportsVersion: agentkind.SupportsVersion(engineName),
 			SupportedKwargs: slices.Clone(codexKwargs),
 		}
+	case agentkind.Copilot, agentkind.CopilotCLIAlias:
+		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
+	case agentkind.Antigravity, agentkind.AntigravityCLIAlias, agentkind.AgyAlias:
+		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
+	case agentkind.Kiro, agentkind.KiroCLIAlias:
+		return Capabilities{Protocol: ProtocolKiro, ModelPolicy: ModelPolicyPassthrough, SupportedKwargs: []string{KwargTrustTools}}
 	case agentkind.OpenCode:
 		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
 	case agentkind.QoderCLI, agentkind.QoderAlias, agentkind.QoderCLIAlias:
@@ -107,6 +117,9 @@ func ResolveAdapterConfig(params credential.ResolvedAgentConfig, resolver *crede
 	capabilities := CapabilitiesForEngine(params.Engine)
 	if params.Engine == agentkind.OpenCode && params.Provider == agentProviderAnthropic {
 		capabilities.Protocol = ProtocolAnthropic
+	}
+	if agentkind.IsAntigravity(params.Engine) && strings.EqualFold(strings.TrimSpace(params.Provider), "gemini") {
+		capabilities.Protocol = ProtocolGemini
 	}
 	params.Protocol = string(capabilities.Protocol)
 	connection := resolveModelConnection(params, resolver, capabilities.Protocol)
@@ -238,10 +251,11 @@ func appliedModelConnection(
 }
 
 func resolveAppliedProvider(params *credential.ResolvedAgentConfig, capabilities Capabilities) string {
-	if capabilities.Protocol == ProtocolQoder {
-		// Qoder owns provider routing and authentication. A provider namespace
-		// can participate in requested-value compatibility, but it is not sent
-		// to qodercli.
+	if capabilities.Protocol == ProtocolKiro && (params.Provider != "" || params.APIKey != "" || params.BaseURL != "") {
+		params.Warnings = appendUniqueWarning(params.Warnings, "Kiro ignores provider, API key and base URL overrides. Sign in to Kiro or set KIRO_API_KEY in the runtime.")
+	}
+	if capabilities.Protocol == ProtocolQoder || capabilities.Protocol == ProtocolKiro {
+		// These CLIs own routing and authentication.
 		params.AppliedAPIKey = ""
 		params.AppliedBaseURL = ""
 		return ""

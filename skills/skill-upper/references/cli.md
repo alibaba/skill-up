@@ -10,11 +10,11 @@ Run evaluation cases and generate reports:
 skill-up run [path] [flags]
 ```
 
-`path` points to `eval.yaml`. When omitted, skill-up looks for `evals/eval.yaml` in the current directory.
+`path` points to `eval.yaml`, or to a skill directory, which resolves to `<directory>/evals/eval.yaml`. When omitted, skill-up searches the current directory and its parents for `SKILL.md` together with `evals/eval.yaml`.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--auto` | `false` | Detect `evals/` automatically; can read Anthropic `evals.json` directly. |
+| `--auto` | `false` | Detect `evals/` automatically, preferring `eval.yaml` over `evals.json`; can read Anthropic `evals.json` directly. A path to `evals/evals.json` or `evals/eval.yaml` runs that file. |
 | `--include-case-name` | — | Run only matching case names (glob; repeatable). |
 | `--exclude-case-name` | — | Exclude matching case names (glob; repeatable). |
 | `--format` | — | Additional `junit` or `html` report (repeatable). `result.json` is always written; `junit` writes `report.xml` and `html` writes `report.html`. `json` is redundant. |
@@ -34,6 +34,7 @@ Exit code `0` means all cases passed; `1` means a case failed or execution error
 
 ```bash
 skill-up run ./evals/eval.yaml
+skill-up run ./my-skill  # loads ./my-skill/evals/eval.yaml
 skill-up run ./evals/eval.yaml --include-case-name "basic-*"
 skill-up run ./evals/eval.yaml --exclude-case-name "*-old"
 skill-up run ./evals/eval.yaml --engine codex --model openai/gpt-4
@@ -55,8 +56,10 @@ With standard OpenTelemetry environment variables, `skill-up run` can export tra
 Validate `eval.yaml` and its referenced case files:
 
 ```bash
-skill-up validate [path to eval.yaml]
+skill-up validate [path to eval.yaml or skill directory]
 ```
+
+A skill directory resolves to `<directory>/evals/eval.yaml`, so `skill-up validate ./my-skill` loads `./my-skill/evals/eval.yaml`. `run` and `list-cases` accept the same two forms.
 
 Example success message:
 
@@ -69,7 +72,7 @@ Example success message:
 List every case in a configuration:
 
 ```bash
-skill-up list-cases [path to eval.yaml]
+skill-up list-cases [path to eval.yaml or skill directory]
 ```
 
 ## skill-up report
@@ -82,7 +85,7 @@ skill-up report <path to result.json> [flags]
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--format` | `json` | `json`, `junit`, or `html` (repeatable). |
+| `--format` | `json` | `json`, `junit`, `html`, or `markdown` (repeatable). `markdown` writes `report.md`; `run --format` does not accept it. |
 | `--output-dir` | Directory containing `result.json` | Output directory. |
 
 ```bash
@@ -149,4 +152,4 @@ The workspace's `grading.json` usually contains only `expectations` and `summary
 
 ### benchmark.json
 
-Baseline comparisons add fields such as `without_skill` and `delta`.
+Baseline comparisons add fields such as `without_skill` and `delta`. `runs[].result.errors` is 1 when a run ended in ERROR and 0 otherwise.

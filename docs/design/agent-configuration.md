@@ -8,7 +8,7 @@ claim that every current precedence rule is ideal.
 
 | Term | Meaning |
 | --- | --- |
-| Engine | The CLI adapter skill-up executes, such as `claude_code`, `codex`, `qodercli`, `qwen_code`, or a custom engine. |
+| Engine | The CLI adapter skill-up executes, such as `claude_code`, `codex`, `copilot`, `kiro`, `qodercli`, `qwen_code`, or a custom engine. |
 | Protocol | The API protocol selected by the engine adapter. It is not selected by `provider`. |
 | Provider | The namespace used to look up model, credential, and endpoint configuration. |
 | Model name | The upstream model identifier. It may contain `/` when the upstream service uses an opaque slashed identifier. |
@@ -27,6 +27,9 @@ The engine determines the protocol. For example, `provider: dashscope` with a
 | --- | --- | --- | --- |
 | `claude_code` | Anthropic-compatible; `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` | Passes an explicit model through to Claude Code | Missing credentials delegate to Claude Code's local login. |
 | `codex` | OpenAI-compatible; `OPENAI_API_KEY` and `OPENAI_BASE_URL` | A non-OpenAI provider requires a base URL before skill-up emits a custom Codex provider and model override | Without the required custom-provider endpoint, the model override is omitted and Codex uses local settings. Missing credentials may delegate to local login. |
+| `copilot` | OpenAI-compatible BYOK through `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_TYPE=openai`, `COPILOT_PROVIDER_API_KEY`, and `COPILOT_MODEL` (alias `copilot-cli`) | Passes an explicit model via `COPILOT_MODEL` in BYOK mode and `--model` in login mode | Missing credentials delegate to the runtime's GitHub Copilot CLI login. No `providers.json` or user MCP config is written. Project skills use `.github/skills/`; MCP is per-run through `--additional-mcp-config`. |
+| `antigravity` | OpenAI-compatible BYOK through `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_API_KEY`, `AGY_LLM_GATEWAY_MODELS`, and `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai` (aliases `antigravity-cli` and `agy`); a `gemini` provider instead uses `GOOGLE_GEMINI_BASE_URL`, `GEMINI_API_KEY`, and `--settings '{"modelProvider":"gemini"}'` | Passes `--model` unchanged; the CLI accepts only known model slugs or `customModelsConfig` entries | Installs the pinned 1.6.0 native tarball and verifies its published SHA512 (no `install.sh`, `AGY_CLI_DISABLE_AUTO_UPDATE=true`). Missing credentials delegate to the runtime's Antigravity login. Project skills use `.agents/skills/`; MCP is per-runtime in the workspace `.agents/mcp_config.json`. Headless always passes `--dangerously-skip-permissions`, which approves every tool; that is not a sandbox boundary — run untrusted skills under an isolated runtime. |
+| `kiro` | Kiro CLI login or `KIRO_API_KEY` in the runtime | Passes `--model` unchanged | Requires an installed CLI with [headless JSON output](https://kiro.dev/docs/cli/headless/). |
 | `opencode` | OpenAI or Anthropic credentials through the runtime environment; custom endpoints through inline OpenCode config | Passes `provider/model` to `opencode run` | Missing credentials delegate to OpenCode's local login. |
 | `qodercli` | Qoder-managed auth; Global uses `QODER_PERSONAL_ACCESS_TOKEN`, CN uses `QODERCN_PERSONAL_ACCESS_TOKEN` (or the `QODER_CN_ACCESS_TOKEN` input alias), with local-login fallback | Passes through non-empty model names/IDs and historical tiers after trimming whitespace; Qoder validates availability | `engine.kwargs.edition` selects `global` (default) or `cn` and switches the CLI, installer, auth, and session root together. Provider routing and `base_url` are not forwarded. Explicit model failures never silently fall back to the default. |
 | `qwen_code` | OpenAI-compatible; `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` | Passes an explicit model to Qwen Code | Missing credentials may delegate to Qwen OAuth or another existing local login. |
@@ -40,10 +43,13 @@ Before each case, skill-up runs a static runtime preflight: the adapter's
 availability check followed by its `--version` command. With `environment.type:
 none`, the host installation is never modified; a configured concrete version
 is only validated against the host CLI. In an isolated runtime, supported npm
-adapters (`claude_code`, `codex`, `opencode`, and `qwen_code`) install the configured
+adapters (`claude_code`, `codex`, `copilot`, `opencode`, and `qwen_code`) install the configured
 exact semantic version before the same preflight. For compatibility, tags,
 ranges, and other non-exact selectors are retained as requested configuration
 but warned and ignored rather than passed to an installer.
+`antigravity` downloads a pinned 1.6.0 native tarball from its versioned GCS
+object and verifies the published SHA512; other exact versions have no pinned
+artifact.
 QoderCLI's installer does not support version
 selection, so `engine.version` remains unsupported there, while its detected
 version is still reported. These commands do not inspect login state or make a
@@ -171,11 +177,6 @@ Tagged Actions and historical commands therefore remain valid.
 
 - The legacy flattened credential lookup remains available to older internal
   callers, but adapter construction uses the protocol-aware connection.
-- `engine.entry` and `engine.model.params` are legacy no-op fields. They remain
-  accepted by the v1alpha1 loader for compatibility, emit migration warnings,
-  and are dropped before role resolution reaches an adapter. Custom executable
-  configuration belongs under `engine.custom.local`; adapter-specific options
-  belong under `engine.kwargs` or `engine.custom.kwargs`.
 - QoderCLI does not support selecting an installer version, so an explicit
   `engine.version` is warned and ignored for that adapter.
 

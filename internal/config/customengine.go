@@ -165,8 +165,7 @@ func IsBuiltinTemplateVar(name string) bool {
 // ResolveCustomEngineConfig runs environment-variable resolution and engine
 // validation for the current engine.Name. The loader intentionally defers
 // this: the final engine name is only known after CLI overrides (--engine),
-// so callers invoke this once that name is settled. It is a no-op for built-in
-// engines, which ignore any engine.custom block.
+// so callers invoke this once that name is settled.
 func ResolveCustomEngineConfig(cfg *EvalConfig) error {
 	return ResolveCustomEngineConfigWithOptions(cfg, ResolveCustomEngineOptions{})
 }
@@ -183,7 +182,6 @@ func ResolveJudgeEngineConfig(judge JudgeConfig) (JudgeConfig, error) {
 	engine := *judge.Engine
 	engine.Custom = customengine.CloneConfig(engine.Custom)
 	engine.Kwargs = maps.Clone(engine.Kwargs)
-	engine.Model.Params = maps.Clone(engine.Model.Params)
 	cfg := EvalConfig{Engine: engine}
 	if err := ResolveCustomEngineConfig(&cfg); err != nil {
 		return judge, fmt.Errorf("judge.engine: %w", err)
@@ -199,7 +197,7 @@ type ResolveCustomEngineOptions struct {
 	// CLI provider or legacy provider/model override supersedes it.
 	SkipModelProvider bool
 	// SkipModelName leaves engine.model.name untouched when an explicit CLI
-	// model supersedes it. BaseURL and Params remain active and are resolved.
+	// model supersedes it. BaseURL remains active and is resolved.
 	SkipModelName bool
 }
 

@@ -19,12 +19,14 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/alibaba/skill-up/internal/agent"
+	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/evaluator"
 	"github.com/alibaba/skill-up/internal/judge"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runner"
 	"github.com/alibaba/skill-up/internal/ui"
 	"github.com/alibaba/skill-up/internal/userconfig"
@@ -73,7 +75,7 @@ func (v *verbosityValue) Type() string {
 }
 
 var runCmd = &cobra.Command{
-	Use:   "run [path to eval.yaml]",
+	Use:   "run [path to eval.yaml or skill directory]",
 	Short: "Run evaluation cases",
 	Long: `Run evaluation cases against an Agent Engine and produce reports.
 
@@ -86,12 +88,15 @@ selected after --include-case-name / --exclude-case-name filters, so an invalid
 case that is filtered out does not block the run. Use 'skill-up validate' to
 validate the whole suite (every case) regardless of filters.
 
+The argument is a path to eval.yaml, or a skill directory, which resolves to
+<directory>/evals/eval.yaml. validate and list-cases accept the same two forms.
 If no path is given, the current directory and its parents are searched for
 SKILL.md together with evals/eval.yaml (skill layout); the first match wins.
 
 Examples:
   skill-up run
   skill-up run ./evals/eval.yaml
+  skill-up run ./my-skill  # loads ./my-skill/evals/eval.yaml
   skill-up run ./evals/eval.yaml --include-case-name "basic-*"
   skill-up run ./evals/eval.yaml --format json --format junit`,
 	Args: usageOnError(cobra.MaximumNArgs(1)),
@@ -101,7 +106,7 @@ Examples:
 func init() {
 	var verbose verbosityValue
 
-	runCmd.Flags().Bool("auto", false, "Auto-detect evals/ directory, preferring eval.yaml over evals.json")
+	runCmd.Flags().Bool("auto", false, "Auto-detect evals/ directory, preferring eval.yaml over evals.json; a path to evals.json or eval.yaml runs that file")
 	runCmd.Flags().StringArray("include-case-name", nil, "Include cases matching glob pattern (can be specified multiple times)")
 	runCmd.Flags().StringArray("exclude-case-name", nil, "Exclude cases matching glob pattern (can be specified multiple times)")
 	runCmd.Flags().StringArray("format", nil, "Report format (json, junit, html). Can be specified multiple times. Default: json")
@@ -110,7 +115,7 @@ func init() {
 	runCmd.Flags().String("engine", "", "Override engine name")
 	runCmd.Flags().String(runtimeFlagName, "", "Override environment.type (none, opensandbox, docker)")
 	runCmd.Flags().String("provider", "", "Override model provider; when set, --model is treated as an opaque model name")
-	runCmd.Flags().String("model", "", "Override model (opaque for opencode or when --provider is set; otherwise accepts legacy provider/name)")
+	runCmd.Flags().String("model", "", "Override model (opaque for opencode, kiro or when --provider is set; otherwise accepts legacy provider/name)")
 	runCmd.Flags().String("api-key", "", "API key for the model provider")
 	runCmd.Flags().Int("parallelism", 0, "Override cases.parallelism. Must be between 1 and 256 when specified")
 	runCmd.Flags().Bool("baseline", false, "Override benchmark.enabled to true for this run")
@@ -257,6 +262,9 @@ func maybeRunDryRun(cmd *cobra.Command, cases []*config.CaseConfig, evalCfg *con
 	if err != nil {
 		return true, err
 	}
+	if _, err := formatsFromFlags(cmd); err != nil {
+		return true, err
+	}
 	configurations := runner.PlanConfigurations(evalCfg)
 	// 0 appends one run after the latest existing iteration.
 	iterations := max(iteration, 1)
@@ -284,6 +292,21 @@ func iterationFromFlags(cmd *cobra.Command) (int, error) {
 		return 0, fmt.Errorf("invalid --iteration %d: must be >= 0", iteration)
 	}
 	return iteration, nil
+}
+
+func formatsFromFlags(cmd *cobra.Command) ([]string, error) {
+	formats, err := cmd.Flags().GetStringArray("format")
+	if err != nil {
+		return nil, fmt.Errorf("read --format: %w", err)
+	}
+	for _, f := range formats {
+		switch f {
+		case "json", "junit", "html":
+		default:
+			return nil, fmt.Errorf("unsupported --format %q (supported: json, junit, html)", f)
+		}
+	}
+	return formats, nil
 }
 
 // loadCredentialsAndAgent executes Phase 2: load resolver, derive runner init
@@ -440,7 +463,7 @@ func printCaseErrors(stderr io.Writer, results []evaluator.EvalResult) {
 			errMsg = result.Error.Error()
 		}
 
-		_, _ = fmt.Fprintf(stderr, "[ERROR] case %s: %s\n", caseID, errMsg) //nolint:forbidigo
+		_, _ = fmt.Fprintf(stderr, "[ERROR] case %s: %s\n", redact.Text(caseID), redact.Text(errMsg)) //nolint:forbidigo
 	}
 }
 
@@ -474,16 +497,9 @@ func evaluateOptionsFromFlags(cmd *cobra.Command) (runner.EvaluateOptions, error
 	if err != nil {
 		return runner.EvaluateOptions{}, err
 	}
-	formats, err := cmd.Flags().GetStringArray("format")
+	formats, err := formatsFromFlags(cmd)
 	if err != nil {
-		return runner.EvaluateOptions{}, fmt.Errorf("read --format: %w", err)
-	}
-	for _, f := range formats {
-		switch f {
-		case "json", "junit", "html":
-		default:
-			return runner.EvaluateOptions{}, fmt.Errorf("unsupported --format %q (supported: json, junit, html)", f)
-		}
+		return runner.EvaluateOptions{}, err
 	}
 
 	return runner.EvaluateOptions{
@@ -512,6 +528,18 @@ func resolveEvalConfig(evalCfg *config.EvalConfig, engineName string) *config.Ev
 		evalCfg = config.DefaultEvalConfig()
 	}
 
+	if agentkind.IsKiro(engineName) && !agentkind.IsKiro(evalCfg.Engine.Name) {
+		// An explicit override replaces an unrelated wrapper.
+		evalCfg.Engine.Custom = nil
+	}
+	if agentkind.IsCopilot(engineName) && !agentkind.IsCopilot(evalCfg.Engine.Name) {
+		// An explicit override replaces an unrelated wrapper.
+		evalCfg.Engine.Custom = nil
+	}
+	if agentkind.IsAntigravity(engineName) && !agentkind.IsAntigravity(evalCfg.Engine.Name) {
+		// An explicit override replaces an unrelated wrapper.
+		evalCfg.Engine.Custom = nil
+	}
 	evalCfg.Engine.Name = engineName
 
 	return evalCfg
@@ -672,6 +700,9 @@ func applyRuntimeTypeOverride(evalCfg *config.EvalConfig, cmd *cobra.Command) er
 	if !slices.Contains(validRuntimeTypes, value) {
 		return fmt.Errorf("invalid --runtime %q (supported: %s)", value, strings.Join(validRuntimeTypes, ", "))
 	}
+	if value != runtimeTypeNone && strings.TrimSpace(evalCfg.Environment.AgentHome) == "temporary" {
+		return fmt.Errorf("--runtime %s is incompatible with environment.agent_home: temporary (requires runtime none)", value)
+	}
 	if value == runtimeTypeNone && evalCfg.Environment.NetworkPolicy != "" {
 		return fmt.Errorf("--runtime none is incompatible with network_policy %q (none cannot enforce network isolation)", evalCfg.Environment.NetworkPolicy)
 	}
@@ -821,7 +852,14 @@ func discoverAutoEvalRootFromSkillTree() (string, error) {
 
 func resolveEvalPath(ctx context.Context, args []string) (string, error) {
 	if len(args) > 0 {
-		return args[0], nil
+		if !isDirectory(args[0]) {
+			return args[0], nil
+		}
+		evalPath := filepath.Join(args[0], "evals", "eval.yaml")
+		if !isRegularFile(evalPath) {
+			return "", fmt.Errorf("eval.yaml not found at %s", args[0])
+		}
+		return evalPath, nil
 	}
 
 	p, err := discoverEvalYAMLFromSkillTree()
@@ -847,11 +885,14 @@ func loadRunInputs(ctx context.Context, cmd *cobra.Command, args []string) ([]*c
 	}
 	autoMode, _ := cmd.Flags().GetBool("auto")
 	if autoMode {
-		autoRoot, err := resolveAutoEvalRoot(ctx, args)
+		autoTarget, err := resolveAutoEvalRoot(ctx, args)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		cases, evalCfg, loader, err := loadAutoModeEvaluation(ctx, autoRoot, selected)
+		if len(args) > 0 && isNamedAutoEvalFile(args[0]) {
+			autoTarget = args[0]
+		}
+		cases, evalCfg, loader, err := loadAutoModeEvaluation(ctx, autoTarget, selected)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -873,10 +914,18 @@ func loadRunInputs(ctx context.Context, cmd *cobra.Command, args []string) ([]*c
 }
 
 // loadAutoModeEvaluation handles the --auto mode for loading eval.yaml or evals.json.
+// targetPath is a skill root, where eval.yaml wins over evals.json, or the
+// evals.json or eval.yaml file the user named, which is loaded as given.
 func loadAutoModeEvaluation(ctx context.Context, targetPath string, selected func(caseID string) bool) ([]*config.CaseConfig, *config.EvalConfig, *config.Loader, error) {
 	evalsDir := filepath.Join(targetPath, "evals")
 	evalsJSONPath := filepath.Join(evalsDir, "evals.json")
 	evalYamlPath := filepath.Join(evalsDir, "eval.yaml")
+	if isNamedAutoEvalFile(targetPath) {
+		evalYamlPath, evalsJSONPath = targetPath, ""
+		if filepath.Base(targetPath) == "evals.json" {
+			evalYamlPath, evalsJSONPath = "", targetPath
+		}
+	}
 
 	switch {
 	case fileExists(evalYamlPath):
@@ -953,6 +1002,13 @@ func loadFromEvalYAML(evalPath string, selected func(string) bool) (string, []*c
 	}
 
 	return evalPath, cases, evalCfg, loader, nil
+}
+
+// isNamedAutoEvalFile reports whether pathname is an existing evals.json or
+// eval.yaml file, the two names auto mode detects.
+func isNamedAutoEvalFile(pathname string) bool {
+	base := filepath.Base(pathname)
+	return (base == "evals.json" || base == "eval.yaml") && isRegularFile(pathname)
 }
 
 func fileExists(pathname string) bool {

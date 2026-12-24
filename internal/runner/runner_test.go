@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -312,6 +313,61 @@ func TestRunner_WriteResults_WithBaseline(t *testing.T) {
 	}
 }
 
+func TestRunner_WriteResults_BenchmarkCountsErroredRuns(t *testing.T) {
+	r := NewRunner(&config.EvalConfig{Benchmark: config.BenchmarkConfig{Enabled: true}}, nil, nil, credential.ResolvedAgentConfig{})
+	if err := r.InitWorkspace(t.TempDir(), "test-skill", 1); err != nil {
+		t.Fatalf("InitWorkspace failed: %v", err)
+	}
+
+	tests := []struct {
+		name          string
+		configuration string
+		status        judge.Status
+		grading       *judge.Result
+		wantErrors    int
+	}{
+		{name: "passed", configuration: "with_skill", status: judge.StatusPass, grading: &judge.Result{Status: judge.StatusPass, Summary: judge.ResultSummary{Passed: 1, Total: 1, PassRate: 1}}},
+		{name: "failed", configuration: "with_skill", status: judge.StatusFail, grading: &judge.Result{Status: judge.StatusFail, Summary: judge.ResultSummary{Failed: 1, Total: 1}}},
+		{name: "skipped", configuration: "with_skill", status: judge.StatusSkip},
+		{name: "judge error", configuration: "with_skill", status: judge.StatusError, grading: &judge.Result{Status: judge.StatusError}, wantErrors: 1},
+		{name: "agent crash", configuration: "without_skill", status: judge.StatusError, wantErrors: 1},
+	}
+	results := make([]evaluator.EvalResult, 0, len(tests))
+	for _, tt := range tests {
+		results = append(results, evaluator.EvalResult{
+			CaseID:        tt.name,
+			CaseName:      tt.name,
+			Status:        tt.status,
+			SessionResult: &agent.SessionResult{},
+			Configuration: tt.configuration,
+			Grading:       tt.grading,
+		})
+	}
+
+	if err := r.WriteResults(context.Background(), results, "test-skill", "/path/to/skill", 1, nil, time.Time{}, time.Time{}); err != nil {
+		t.Fatalf("WriteResults failed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(r.workspace.IterationDir(), "benchmark.json"))
+	if err != nil {
+		t.Fatalf("read benchmark.json: %v", err)
+	}
+	var bm report.AnthropicBenchmark
+	if err := json.Unmarshal(data, &bm); err != nil {
+		t.Fatalf("unmarshal benchmark.json: %v", err)
+	}
+	got := make(map[string]int, len(bm.Runs))
+	for _, run := range bm.Runs {
+		got[run.EvalName] = run.Result.Errors
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if errorCount, ok := got[tt.name]; !ok || errorCount != tt.wantErrors {
+				t.Errorf("errors = %d (run present: %t), want %d", errorCount, ok, tt.wantErrors)
+			}
+		})
+	}
+}
+
 func TestRunner_WriteResults_UsesStderrWhenFinalMessageEmpty(t *testing.T) {
 	r := NewRunner(&config.EvalConfig{}, nil, nil, credential.ResolvedAgentConfig{})
 
@@ -368,6 +424,66 @@ func TestRunner_WriteResults_UsesStderrWhenFinalMessageEmpty(t *testing.T) {
 	}
 	if reportResult.CaseResults[0].Response != "agent failed: boom" {
 		t.Fatalf("unexpected report response: %q", reportResult.CaseResults[0].Response)
+	}
+}
+
+func TestRunner_WriteResults_EvalMetadataKeepsAssertionsWhenOneConfigurationErrors(t *testing.T) {
+	graded := func(configuration string) evaluator.EvalResult {
+		return evaluator.EvalResult{
+			CaseID:        "case-1",
+			CaseName:      "Test Case",
+			Prompt:        "Do something",
+			Status:        judge.StatusPass,
+			SessionResult: &agent.SessionResult{FinalMessage: "Done"},
+			Configuration: configuration,
+			Grading: &judge.Result{
+				Status:           judge.StatusPass,
+				AssertionResults: []judge.AssertionResult{{Text: "output correct", Passed: true, Evidence: "matched"}},
+				Summary:          judge.ResultSummary{Passed: 1, Total: 1, PassRate: 1.0},
+			},
+		}
+	}
+	errored := func(configuration string) evaluator.EvalResult {
+		return evaluator.EvalResult{
+			CaseID:        "case-1",
+			CaseName:      "Test Case",
+			Prompt:        "Do something",
+			Status:        judge.StatusError,
+			SessionResult: &agent.SessionResult{Stderr: "agent failed"},
+			Configuration: configuration,
+			Error:         errors.New("agent failed"),
+		}
+	}
+	tests := []struct {
+		name    string
+		results []evaluator.EvalResult
+	}{
+		{name: "baseline errors", results: []evaluator.EvalResult{graded("with_skill"), errored("without_skill")}},
+		{name: "with_skill errors", results: []evaluator.EvalResult{errored("with_skill"), graded("without_skill")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewRunner(&config.EvalConfig{Benchmark: config.BenchmarkConfig{Enabled: true}}, nil, nil, credential.ResolvedAgentConfig{})
+			if err := r.InitWorkspace(t.TempDir(), "test-skill", 1); err != nil {
+				t.Fatalf("InitWorkspace failed: %v", err)
+			}
+			if err := r.WriteResults(context.Background(), tt.results, "test-skill", "/path/to/skill", 1, nil, time.Time{}, time.Time{}); err != nil {
+				t.Fatalf("WriteResults failed: %v", err)
+			}
+
+			data, err := os.ReadFile(filepath.Join(r.workspace.CaseDir("case-1"), "eval_metadata.json"))
+			if err != nil {
+				t.Fatalf("read eval_metadata.json: %v", err)
+			}
+			var got report.EvalMetadata
+			if err := json.Unmarshal(data, &got); err != nil {
+				t.Fatalf("unmarshal eval_metadata.json: %v", err)
+			}
+			want := report.EvalMetadata{EvalName: "Test Case", Prompt: "Do something", Assertions: []string{"output correct"}}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("eval_metadata.json = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

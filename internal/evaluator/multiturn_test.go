@@ -244,6 +244,12 @@ func TestCaptureVariables(t *testing.T) {
 			want:     map[string]string{"id": "42"},
 		},
 		{
+			name:     "unnamed_group_after_named_group",
+			rules:    []config.CaptureRule{{Variable: "id", Pattern: `(?P<prefix>order)-([0-9]+)`}},
+			response: "order-742",
+			want:     map[string]string{"id": "742"},
+		},
+		{
 			name:     "first_capture_group",
 			rules:    []config.CaptureRule{{Variable: "version", Pattern: `v(\d+\.\d+\.\d+)`}},
 			response: "Version is v1.2.3",
@@ -1150,34 +1156,167 @@ type postConditionPolicyCase struct {
 	judgeText  string
 	wantStatus judge.Status
 	wantJudged bool
+	wantFinal  string
 }
 
 func TestExecuteMultiTurn_PostConditionJudgePolicy(t *testing.T) {
 	t.Parallel()
 
 	tests := []postConditionPolicyCase{
-		{"skip_first", 3, 1, "skip_remaining", "response to turn 1", judge.StatusPass, true},
-		{"skip_middle", 3, 2, "skip_remaining", "response to turn 1", judge.StatusPass, true},
-		{"skip_last", 2, 2, "skip_remaining", "response to turn 1", judge.StatusPass, true},
-		{"skip_only_turn", 1, 1, "skip_remaining", "response to turn 1", judge.StatusPass, true},
-		{"skip_last_judge_fails", 2, 2, "skip_remaining", "missing output", judge.StatusFail, true},
-		{"fail_first", 3, 1, "fail", "response", judge.StatusFail, false},
-		{"fail_last", 2, 2, "fail", "response", judge.StatusFail, false},
-		{"default_last", 2, 2, "", "response", judge.StatusFail, false},
+		{"skip_first", 3, 1, "skip_remaining", "response to turn 1", judge.StatusPass, true, "response to turn 1"},
+		{"skip_middle", 3, 2, "skip_remaining", "response to turn 2", judge.StatusPass, true, "response to turn 2"},
+		{"skip_middle_earlier_reply", 3, 2, "skip_remaining", "response to turn 1", judge.StatusFail, true, "response to turn 2"},
+		{"skip_last", 2, 2, "skip_remaining", "response to turn 2", judge.StatusPass, true, "response to turn 2"},
+		{"skip_third", 3, 3, "skip_remaining", "response to turn 3", judge.StatusPass, true, "response to turn 3"},
+		{"skip_only_turn", 1, 1, "skip_remaining", "response to turn 1", judge.StatusPass, true, "response to turn 1"},
+		{"skip_last_judge_fails", 2, 2, "skip_remaining", "missing output", judge.StatusFail, true, "response to turn 2"},
+		{"fail_first", 3, 1, "fail", "response", judge.StatusFail, false, ""},
+		{"fail_last", 2, 2, "fail", "response", judge.StatusFail, false, ""},
+		{"default_last", 2, 2, "", "response", judge.StatusFail, false, ""},
+	}
+	engines := []struct {
+		name    string
+		runTurn func(context.Context, runtime.Runtime, agent.ExecOptions, transcript.Message, string) (*agent.SessionResult, error)
+	}{
+		{"final_message_only", nil},
+		{"with_transcript", replyWithTurnTranscript},
+		{"reply_outside_transcript", replyOutsideTranscriptAfterTurnOne},
 	}
 	for _, tt := range tests {
 		for _, judgeCount := range []int{1, 2} {
-			t.Run(fmt.Sprintf("%s/judges=%d", tt.name, judgeCount), func(t *testing.T) {
-				t.Parallel()
-				runPostConditionPolicyCase(t, tt, judgeCount)
-			})
+			for _, engine := range engines {
+				t.Run(fmt.Sprintf("%s/judges=%d/%s", tt.name, judgeCount, engine.name), func(t *testing.T) {
+					t.Parallel()
+					ag := &mockResumerAgent{mockAgent: mockAgent{name: "test-resumer"}, runTurnFunc: engine.runTurn}
+					runPostConditionPolicyCase(t, tt, judgeCount, ag)
+				})
+			}
 		}
 	}
 }
 
-func runPostConditionPolicyCase(t *testing.T, tt postConditionPolicyCase, judgeCount int) {
-	t.Helper()
+func replyWithTurnTranscript(_ context.Context, _ runtime.Runtime, _ agent.ExecOptions, msg transcript.Message, _ string) (*agent.SessionResult, error) {
+	reply := fmt.Sprintf("response to turn %d", msg.Turn)
+	return &agent.SessionResult{
+		FinalMessage: reply,
+		SessionID:    "test-session-123",
+		Turns:        1,
+		Transcript: transcript.Transcript{
+			msg,
+			{Role: transcript.RoleAssistant, Content: reply, Turn: msg.Turn},
+		},
+	}, nil
+}
+
+// replyOutsideTranscriptAfterTurnOne answers turn 1 in the transcript and every
+// later turn only in FinalMessage, with a transcript that holds a tool call
+// and no assistant text.
+func replyOutsideTranscriptAfterTurnOne(ctx context.Context, rt runtime.Runtime, opts agent.ExecOptions, msg transcript.Message, sessionID string) (*agent.SessionResult, error) {
+	res, err := replyWithTurnTranscript(ctx, rt, opts, msg, sessionID)
+	if msg.Turn > 1 {
+		res.Transcript = transcript.Transcript{msg, {Role: transcript.RoleToolCall, Turn: msg.Turn}}
+	}
+	return res, err
+}
+
+// The failed turn's reply is graded even when it is empty: an earlier turn's
+// reply must not stand in for it.
+func TestExecuteMultiTurn_SkipRemainingGradesEmptyFailedReply(t *testing.T) {
+	t.Parallel()
+
+	ag := refundAgent("")
+	caseCfg := &config.CaseConfig{ID: "empty-failed", Input: config.Input{Turns: []config.Turn{
+		{Role: "user", Content: "turn 1"},
+		{Role: "user", Content: "turn 2", PostCondition: &config.PostCondition{
+			MustContainAll: []string{"refund issued"}, OnFail: "skip_remaining",
+		}},
+		{Role: "user", Content: "turn 3"},
+	}}}
+	evalCfg := &config.EvalConfig{Judge: config.JudgeConfig{Type: "rule_based", Success: []config.Rule{
+		{OutputContains: &config.OutputContainsRule{All: []string{"eligible for a refund"}}},
+	}}}
+	e := newTestEvaluator(EvalOptions{Agent: ag, EvalCfg: evalCfg})
+
+	result := e.executeCase(context.Background(), caseCfg, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, ag)
+
+	if result.Error != nil || result.Status != judge.StatusFail {
+		t.Fatalf("status=%s error=%v, want FAIL", result.Status, result.Error)
+	}
+	if result.Grading == nil {
+		t.Fatal("judge did not run")
+	}
+	if len(result.TurnResults) != 3 || result.TurnResults[1].Status != TurnFailed {
+		t.Fatalf("turn results=%+v, want turn 2 of 3 failed", result.TurnResults)
+	}
+	if result.FinalMessage != "" {
+		t.Fatalf("final message=%q, want the failed turn's empty reply", result.FinalMessage)
+	}
+}
+
+// refundAgent says "eligible for a refund" on turn 1, in the transcript. Later
+// turns answer laterReply in FinalMessage only, beside a tool-call transcript.
+func refundAgent(laterReply string) *mockResumerAgent {
 	ag := &mockResumerAgent{mockAgent: mockAgent{name: "test-resumer"}}
+	ag.runTurnFunc = func(ctx context.Context, rt runtime.Runtime, opts agent.ExecOptions, msg transcript.Message, sessionID string) (*agent.SessionResult, error) {
+		res, err := replyOutsideTranscriptAfterTurnOne(ctx, rt, opts, msg, sessionID)
+		if msg.Turn == 1 {
+			res.FinalMessage = "eligible for a refund"
+			res.Transcript[1].Content = res.FinalMessage
+		} else {
+			res.FinalMessage = laterReply
+		}
+		return res, err
+	}
+	return ag
+}
+
+// With every turn completed, the last turn's reply is graded even when it is
+// empty or absent from the transcript: an earlier turn's reply must not stand
+// in for it.
+func TestExecuteMultiTurn_AllCompletedGradesLastTurnReply(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, lastReply, judgeText string
+		want                       judge.Status
+	}{
+		{"last_reply", "refund issued", "refund issued", judge.StatusPass},
+		{"earlier_reply", "refund issued", "eligible for a refund", judge.StatusFail},
+		{"empty_last_reply", "", "eligible for a refund", judge.StatusFail},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ag := refundAgent(tt.lastReply)
+			caseCfg := &config.CaseConfig{ID: "all-completed", Input: config.Input{Turns: []config.Turn{
+				{Role: "user", Content: "turn 1"},
+				{Role: "user", Content: "turn 2"},
+			}}}
+			evalCfg := &config.EvalConfig{Judge: config.JudgeConfig{Type: "rule_based", Success: []config.Rule{
+				{OutputContains: &config.OutputContainsRule{All: []string{tt.judgeText}}},
+			}}}
+			e := newTestEvaluator(EvalOptions{Agent: ag, EvalCfg: evalCfg})
+
+			result := e.executeCase(context.Background(), caseCfg, ConfigurationWithSkill, &mockRuntime{workspace: t.TempDir()}, ag)
+
+			if result.Error != nil || result.Status != tt.want {
+				t.Fatalf("status=%s error=%v, want %s", result.Status, result.Error, tt.want)
+			}
+			if result.Grading == nil {
+				t.Fatal("judge did not run")
+			}
+			if len(result.TurnResults) != 2 || result.TurnResults[1].Status != TurnCompleted {
+				t.Fatalf("turn results=%+v, want 2 completed turns", result.TurnResults)
+			}
+			if result.FinalMessage != tt.lastReply {
+				t.Fatalf("final message=%q, want the last turn's reply %q", result.FinalMessage, tt.lastReply)
+			}
+		})
+	}
+}
+
+func runPostConditionPolicyCase(t *testing.T, tt postConditionPolicyCase, judgeCount int, ag *mockResumerAgent) {
+	t.Helper()
 	judgeCfg := config.JudgeConfig{Type: "rule_based", Success: []config.Rule{
 		{OutputContains: &config.OutputContainsRule{All: []string{tt.judgeText}}},
 	}}
@@ -1216,6 +1355,9 @@ func runPostConditionPolicyCase(t *testing.T, tt postConditionPolicyCase, judgeC
 	wantTurns := tt.gateTurn
 	if tt.onFail == "skip_remaining" {
 		wantTurns = tt.turnCount
+		if result.FinalMessage != tt.wantFinal {
+			t.Fatalf("final message=%q, want %q", result.FinalMessage, tt.wantFinal)
+		}
 	}
 	if len(result.TurnResults) != wantTurns {
 		t.Fatalf("turn results=%d, want %d", len(result.TurnResults), wantTurns)

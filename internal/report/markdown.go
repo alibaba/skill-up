@@ -5,10 +5,19 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"strconv"
 	"strings"
 
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/redact"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 )
+
+const markdownUnknown = "unknown"
 
 // MarkdownReporter writes concise human-readable Markdown summaries.
 type MarkdownReporter struct {
@@ -23,6 +32,7 @@ func (r *MarkdownReporter) Write(_ context.Context, in Input) error {
 
 	writeMarkdownHeader(&sb, in)
 	writeMarkdownSummary(&sb, in)
+	writeMarkdownTokenUsage(&sb, in)
 	writeMarkdownCases(&sb, in)
 	writeMarkdownJudgeDetails(&sb, in)
 	writeMarkdownFailureDetails(&sb, in)
@@ -36,11 +46,12 @@ func (r *MarkdownReporter) Write(_ context.Context, in Input) error {
 }
 
 func writeMarkdownJudgeDetails(sb *strings.Builder, in Input) {
-	for _, cr := range in.CaseResults {
+	headings := markdownCaseHeadings(in)
+	for i, cr := range in.CaseResults {
 		if len(cr.JudgeResults) == 0 {
 			continue
 		}
-		fmt.Fprintf(sb, "### %s: gates and judges\n\n", markdownText(cr.CaseID))
+		fmt.Fprintf(sb, "### %s: gates and judges\n\n", headings[i])
 		if cr.Gates != nil {
 			fmt.Fprintf(sb, "- Gates: %t\n", cr.Gates.Passed)
 			for _, failure := range cr.Gates.Failures {
@@ -108,7 +119,7 @@ func writeMarkdownHeader(sb *strings.Builder, in Input) {
 	}
 	observed := agentConfigurationModel(in.ObservedConfiguration)
 	if observed == "" {
-		observed = "unknown"
+		observed = markdownUnknown
 	}
 	fmt.Fprintf(sb, "- **Observed Model**: %s\n", markdownText(observed))
 	if requestedVersion := agentConfigurationVersion(in.RequestedConfiguration); requestedVersion != "" {
@@ -139,6 +150,94 @@ func writeMarkdownSummary(sb *strings.Builder, in Input) {
 	fmt.Fprintf(sb, "| Tested Agent Tokens | %d |\n", in.TotalTokens)
 	fmt.Fprintf(sb, "| Judge Tokens | %d |\n", in.JudgeTokens)
 	fmt.Fprintf(sb, "| Overall Tokens | %d |\n\n", in.TotalTokens+in.JudgeTokens)
+}
+
+func writeMarkdownTokenUsage(sb *strings.Builder, in Input) {
+	tokenUsage := resolveTokenUsageTotals(in.TokenUsage)
+	if tokenUsage == nil || tokenUsage.Empty() {
+		return
+	}
+	sb.WriteString("## Token Usage\n\n")
+	sb.WriteString("| Role | Configuration | Judge | Provider | Model | Input | Output | Cache Read | Cache Write | Total |\n")
+	sb.WriteString("|---|---|---|---|---|---:|---:|---:|---:|---:|\n")
+	for _, entry := range tokenUsage.EvaluatedAgent {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	for _, entry := range tokenUsage.Judges {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	for _, entry := range tokenUsage.UserSimulator {
+		writeMarkdownTokenUsageEntry(sb, entry)
+	}
+	sb.WriteString("\nNote: cache read/write are components of Input; Total is the reported total, or Input + Output when not reported.\n\n")
+}
+
+func writeMarkdownTokenUsageEntry(sb *strings.Builder, entry tokenusage.Entry) {
+	role := markdownTokenRole(entry.Role)
+	judgeLabel := ""
+	if entry.JudgeID != "" {
+		judgeLabel = entry.JudgeID
+		if entry.JudgeType != "" {
+			judgeLabel += " (" + entry.JudgeType + ")"
+		}
+	} else if entry.JudgeType != "" {
+		judgeLabel = entry.JudgeType
+	}
+	provider := entry.Provider
+	if provider == "" {
+		provider = markdownUnknown
+	}
+	model := entry.Model
+	if model == "" {
+		model = markdownUnknown
+	}
+	partialSuffix := ""
+	if entry.Partial {
+		partialSuffix = " (partial)"
+	}
+	fmt.Fprintf(sb, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+		markdownTableCell(role),
+		markdownTableCell(entry.Configuration),
+		markdownTableCell(judgeLabel),
+		markdownTableCell(provider),
+		markdownTableCell(model),
+		markdownTokenCount(entry.InputTokens, partialSuffix),
+		markdownTokenCount(entry.OutputTokens, partialSuffix),
+		markdownTokenCount(entry.CacheReadTokens, partialSuffix),
+		markdownTokenCount(entry.CacheWriteTokens, partialSuffix),
+		markdownTokenTotal(entry.Counts),
+	)
+}
+
+func markdownTokenRole(role string) string {
+	switch role {
+	case tokenusage.RoleEvaluatedAgent:
+		return "Evaluated agent"
+	case tokenusage.RoleJudge:
+		return "Judge"
+	case tokenusage.RoleUserSimulator:
+		return "User simulator"
+	default:
+		return role
+	}
+}
+
+func markdownTokenCount(value *int, partialSuffix string) string {
+	if value == nil {
+		return markdownUnknown
+	}
+	return strconv.Itoa(*value) + partialSuffix
+}
+
+func markdownTokenTotal(counts tokenusage.Counts) string {
+	total := markdownUnknown
+	if counts.TotalTokens != nil {
+		total = strconv.Itoa(*counts.TotalTokens)
+	}
+	if total != markdownUnknown && counts.Partial {
+		total += " (partial)"
+	}
+	return total
 }
 
 func writeMarkdownCases(sb *strings.Builder, in Input) {
@@ -197,11 +296,12 @@ func markdownHasJudgeMetrics(in Input) bool {
 
 func writeMarkdownFailureDetails(sb *strings.Builder, in Input) {
 	var details strings.Builder
-	for _, cr := range in.CaseResults {
+	headings := markdownCaseHeadings(in)
+	for i, cr := range in.CaseResults {
 		if cr.Status != judge.StatusFail && cr.Status != judge.StatusError {
 			continue
 		}
-		writeMarkdownCaseDetails(&details, cr)
+		writeMarkdownCaseDetails(&details, headings[i], cr)
 	}
 	if details.Len() == 0 {
 		return
@@ -210,8 +310,27 @@ func writeMarkdownFailureDetails(sb *strings.Builder, in Input) {
 	sb.WriteString(details.String())
 }
 
-func writeMarkdownCaseDetails(sb *strings.Builder, cr CaseResult) {
-	fmt.Fprintf(sb, "### %s\n\n", markdownText(cr.CaseID))
+// markdownCaseHeadings returns the heading text for each case result. When the
+// results hold more than one configuration, as a benchmark run's with_skill
+// and without_skill results do, each heading names its configuration so the
+// sections for one case can be told apart.
+func markdownCaseHeadings(in Input) []string {
+	configurations := make(map[string]struct{})
+	for _, cr := range in.CaseResults {
+		configurations[cr.Configuration] = struct{}{}
+	}
+	headings := make([]string, len(in.CaseResults))
+	for i, cr := range in.CaseResults {
+		headings[i] = markdownText(cr.CaseID)
+		if len(configurations) > 1 && cr.Configuration != "" {
+			headings[i] += " (" + markdownText(cr.Configuration) + ")"
+		}
+	}
+	return headings
+}
+
+func writeMarkdownCaseDetails(sb *strings.Builder, heading string, cr CaseResult) {
+	fmt.Fprintf(sb, "### %s\n\n", heading)
 	if cr.Error != "" {
 		fmt.Fprintf(sb, "- Error: %s\n", markdownText(cr.Error))
 	}
@@ -269,7 +388,70 @@ func markdownTableCell(s string) string {
 	return s
 }
 
+// markdownBenchmarkCell keeps s inside one GFM table cell and changes nothing
+// else: inline Markdown, links and HTML render as they would unescaped. Only
+// pipes are escaped. Outside code spans, the backslashes before a pipe are
+// doubled so a regex such as `a\|b` still shows its backslash; inside a code
+// span, the table's own escape is enough because the renderer removes it
+// before the span is read. GitHub and goldmark render both forms the same way.
+func markdownBenchmarkCell(s string) string {
+	s = redact.Text(s)
+	s = strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+	inCode := markdownCodeSpanBytes(s)
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		switch c := s[i]; c {
+		case '\\':
+			run := len(s[i:]) - len(strings.TrimLeft(s[i:], `\`))
+			if i+run < len(s) && s[i+run] == '|' && !inCode[i+run] {
+				b.WriteString(strings.Repeat(`\`, 2*run) + `\|`)
+				i += run + 1
+				continue
+			}
+			b.WriteString(s[i : i+run])
+			i += run
+		case '|':
+			b.WriteString(`\|`)
+			i++
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
+}
+
+// markdownCodeSpanBytes marks the bytes of s that a Markdown parser reads as
+// code span content. Parsing, rather than pairing backticks by hand, keeps a
+// backtick in a link destination or an escaped backtick from opening a span.
+func markdownCodeSpanBytes(s string) []bool {
+	inCode := make([]bool, len(s))
+	if !strings.Contains(s, "`") {
+		return inCode
+	}
+	// The leading letter keeps s in one paragraph, so indentation or a list
+	// marker at its start cannot turn it into another block.
+	const prefix = "a"
+	src := []byte(prefix + s)
+	doc := goldmark.New().Parser().Parse(text.NewReader(src))
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering || n.Kind() != ast.KindCodeSpan {
+			return ast.WalkContinue, nil
+		}
+		for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+			if t, ok := c.(*ast.Text); ok {
+				for i := t.Segment.Start; i < t.Segment.Stop; i++ {
+					inCode[i-len(prefix)] = true
+				}
+			}
+		}
+		return ast.WalkSkipChildren, nil
+	})
+	return inCode
+}
+
 func markdownText(s string) string {
+	s = redact.Text(s)
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	return html.EscapeString(strings.TrimSpace(s))

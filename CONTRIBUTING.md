@@ -108,7 +108,7 @@ skill-up/
 ### `internal/config/`
 
 - **Meaning**: Reads `evals/eval.yaml` and `cases/*.yaml`, performs schema alignment, default values, and reference checks; `cases.files` is relative to the directory containing `SKILL.md`, and fixture-style references are also relative to that directory.
-- **Relation to design**: Corresponds to the "Config Loader" and the `v1alpha1` configuration model.
+- **Relation to design**: Corresponds to the "Config Loader" and the `v1` configuration model (with `v1alpha1` compatibility).
 
 ### `internal/credential/`
 
@@ -169,7 +169,7 @@ skill-up/
 
 - **Meaning**: A **distributable Agent Skill** that teaches AI agents (Cursor, Claude Code, Qoder, etc.) how to scaffold, run, and interpret skill-up evaluations on behalf of a user. It is consumed at runtime by Agent Engines — not compiled into the Go binary.
 - **Contents**: `SKILL.md` (workflow and language policy), `assets/` (YAML templates for `eval.yaml` and `case.yaml`), `references/` (CLI, schema, judge, and migration docs), and `evals/` (the Skill's own evaluation suite).
-- **Maintenance advice**: This directory is the only editable source for `skill-upper`. When CLI flags, schema fields, judge types, or report formats change, update the corresponding `references/` docs and the workflow steps in `SKILL.md` in the same commit. Keep templates in `assets/` consistent with the latest `v1alpha1` schema, then run `make bundle-plugins` to prepare plugin build artifacts.
+- **Maintenance advice**: This directory is the only editable source for `skill-upper`. When CLI flags, schema fields, judge types, or report formats change, update the corresponding `references/` docs and the workflow steps in `SKILL.md` in the same commit. Keep templates in `assets/` consistent with the latest `v1` schema, then run `make bundle-plugins` to prepare plugin build artifacts.
 
 ### `plugins/`
 

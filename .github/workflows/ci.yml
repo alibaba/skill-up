@@ -96,7 +96,7 @@ jobs:
           python-version: '3.12'
 
       - name: Set up Node.js for plugins
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
@@ -144,13 +144,59 @@ jobs:
           # Reuse persistent runner caches without remote archive transfers.
           cache: false
 
+      # The Copilot engine test needs the pinned CLI; without it the test
+      # skips and the job would stay green without exercising the engine.
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install pinned GitHub Copilot CLI
+        run: |
+          set -euo pipefail
+          prefix=$(mktemp -d "$RUNNER_TEMP/copilot-e2e.XXXXXX")
+          cp ".github/copilot-e2e/"package*.json "$prefix/"
+          npm ci --prefix "$prefix" --include=optional --registry=https://registry.npmjs.org
+          echo "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "COPILOT_BIN=$prefix/node_modules/.bin/copilot" >> "$GITHUB_ENV"
+
+      - name: Prove GitHub Copilot CLI is runnable
+        run: |
+          set -euo pipefail
+          command -v copilot
+          copilot --version
+
+      # A skipped test is still a green job, which would hide a missing or
+      # unrunnable CLI. Run the Copilot engine test on its own and fail when it
+      # reports SKIP or runs zero tests.
+      - name: Prove the Copilot e2e actually runs
+        run: |
+          set -euo pipefail
+          go test -tags e2e -count=1 -v -timeout 600s -run '^TestCopilotMockEndpoint$' ./e2e | tee copilot-e2e.log
+          if grep -q -- '--- SKIP' copilot-e2e.log; then
+            echo "::error::TestCopilotMockEndpoint skipped; the pinned Copilot CLI is not usable"
+            exit 1
+          fi
+          if ! grep -q -- '--- PASS: TestCopilotMockEndpoint' copilot-e2e.log; then
+            echo "::error::TestCopilotMockEndpoint did not run"
+            exit 1
+          fi
+        env:
+          SKILL_UP_COPILOT_E2E: "1"
+
       - name: Run deterministic e2e suite
         run: go test -tags e2e -timeout 1200s -count=1 -v ./e2e
         env:
           SKILL_UP_E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts
+          SKILL_UP_COPILOT_E2E: "1"
+
+      - name: Sanitize e2e workspace artifacts
+        id: sanitize
+        if: always()
+        run: go run ./internal/redact/cmd e2e-artifacts
 
       - name: Upload e2e workspace artifacts
-        if: always() && hashFiles('e2e-artifacts/**') != ''
+        if: always() && steps.sanitize.outcome == 'success' && hashFiles('e2e-artifacts/**') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-smoke-workspaces
@@ -189,7 +235,7 @@ jobs:
           cache: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
 

@@ -10,11 +10,13 @@ import (
 
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 const (
 	defaultPromptInlineMaxBytes = 32 * 1024
 	envPromptInlineMaxBytes     = "SKILL_UP_PROMPT_INLINE_MAX_BYTES"
+	promptDeliveryModeInline    = "inline"
 	promptDeliveryModeFile      = "file"
 )
 
@@ -30,6 +32,9 @@ type PromptDeliveryMetadata struct {
 type promptCommandBuilder struct {
 	Inline    func(string) string
 	StdinFile func(string) string
+	// InlineSize optionally reports the byte size of the inline command.
+	// When nil, deliverPrompt compares len(instruction) with the threshold.
+	InlineSize func(string) int
 }
 
 func (r *SessionResult) recordPromptDelivery(delivery *PromptDeliveryMetadata) {
@@ -53,14 +58,18 @@ func deliverPrompt(ctx context.Context, rt Runtime, opts ExecOptions, instructio
 	}
 	promptBytes := len([]byte(instruction))
 	meta := &PromptDeliveryMetadata{
-		Mode:           "inline",
+		Mode:           promptDeliveryModeInline,
 		PromptBytes:    promptBytes,
 		InlineMaxBytes: threshold,
 	}
 	if builder.Inline == nil {
 		return "", meta, errors.New("prompt delivery requires inline command builder")
 	}
-	if promptBytes <= threshold {
+	inlineBytes := promptBytes
+	if builder.InlineSize != nil {
+		inlineBytes = builder.InlineSize(instruction)
+	}
+	if inlineBytes <= threshold {
 		return builder.Inline(instruction), meta, nil
 	}
 	if builder.StdinFile == nil {
@@ -105,7 +114,7 @@ func mirrorPromptArtifact(artifactDir, instruction string) (string, error) {
 		return "", fmt.Errorf("create prompt artifact dir: %w", err)
 	}
 	path := filepath.Join(artifactDir, "prompt.txt")
-	if err := os.WriteFile(path, []byte(instruction), 0o600); err != nil {
+	if err := os.WriteFile(path, redact.Bytes([]byte(instruction)), 0o600); err != nil {
 		return "", fmt.Errorf("write prompt artifact: %w", err)
 	}
 	return path, nil

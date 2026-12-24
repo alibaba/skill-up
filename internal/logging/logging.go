@@ -11,6 +11,8 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 const levelTrace = slog.Level(-8)
@@ -101,7 +103,7 @@ func logf(ctx context.Context, level slog.Level, format string, args ...any) {
 	if !logger.Enabled(ctx, level) {
 		return
 	}
-	msg := fmt.Sprintf(format, args...)
+	msg := redact.Text(fmt.Sprintf(format, args...))
 	recordSpanEvent(ctx, level, msg)
 	logger.Log(ctx, level, msg)
 }

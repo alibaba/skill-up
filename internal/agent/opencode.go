@@ -14,6 +14,7 @@ import (
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -273,7 +274,7 @@ func (*OpenCodeAgent) RequiresSessionIDForNextTurn() bool { return true }
 func (*OpenCodeAgent) ReturnsIncrementalSessionResults() bool { return true }
 
 func (a *OpenCodeAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, instruction, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	model := a.model()
 	if err := requireBashTargetShell(rt); err != nil {
 		return nil, fmt.Errorf("%s: %w", a.Name(), err)
@@ -384,17 +385,31 @@ type openCodeEvent struct {
 			Output string         `json:"output"`
 			Error  string         `json:"error"`
 		} `json:"state"`
-		Tokens struct {
-			Input  int `json:"input"`
-			Output int `json:"output"`
-		} `json:"tokens"`
+		Tokens openCodeTokens `json:"tokens"`
 	} `json:"part"`
 }
 
+type openCodeTokens struct {
+	Input     *int `json:"input"`
+	Output    *int `json:"output"`
+	Reasoning *int `json:"reasoning"`
+	Total     *int `json:"total"`
+	Cache     struct {
+		Read  *int `json:"read"`
+		Write *int `json:"write"`
+	} `json:"cache"`
+}
+
+type openCodeParseState struct {
+	session    *SessionResult
+	textParts  []string
+	eventError string
+}
+
 func parseOpenCodeEvents(output, instruction string) (*SessionResult, string) {
-	res := &SessionResult{Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: instruction, Turn: 1}}}
-	var textParts []string
-	var eventError string
+	state := &openCodeParseState{
+		session: &SessionResult{Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: instruction, Turn: 1}}},
+	}
 	for line := range strings.SplitSeq(output, "\n") {
 		decoder := json.NewDecoder(strings.NewReader(line))
 		for {
@@ -402,49 +417,115 @@ func parseOpenCodeEvents(output, instruction string) (*SessionResult, string) {
 			if decoder.Decode(&event) != nil {
 				break
 			}
-			if event.SessionID != "" {
-				res.SessionID = event.SessionID
-			}
-			switch event.Type {
-			case toolStatusError:
-				eventError = event.Error.Data.Message
-				if eventError == "" {
-					eventError = event.Error.Name
-				}
-				res.Transcript = append(res.Transcript, transcript.Message{Role: transcript.RoleError, Content: eventError, Turn: 1})
-			case customResponseText:
-				if event.Part.Text != "" {
-					textParts = append(textParts, event.Part.Text)
-					res.Transcript = append(res.Transcript, transcript.Message{Role: transcript.RoleAssistant, Content: event.Part.Text, Turn: 1})
-				}
-			case "tool_use":
-				res.Transcript = append(res.Transcript, transcript.Message{
-					Role: transcript.RoleToolCall, Turn: 1,
-					ToolCall: &transcript.ToolCallInfo{ID: event.Part.CallID, Name: event.Part.Tool, Arguments: event.Part.State.Input},
-				})
-				if event.Part.State.Status == "completed" || event.Part.State.Status == toolStatusError {
-					status := toolStatusSuccess
-					content := event.Part.State.Output
-					if event.Part.State.Status == toolStatusError {
-						status = toolStatusError
-						content = event.Part.State.Error
-					}
-					res.Transcript = append(res.Transcript, transcript.Message{
-						Role: transcript.RoleToolResult, Turn: 1,
-						ToolResult: &transcript.ToolResultInfo{CallID: event.Part.CallID, Status: status, Content: content},
-					})
-				}
-			case "step_finish":
-				res.InputTokens += event.Part.Tokens.Input
-				res.OutputTokens += event.Part.Tokens.Output
-			}
+			state.applyEvent(event)
 		}
 	}
-	res.FinalMessage = strings.Join(textParts, "\n")
-	if res.FinalMessage != "" {
-		res.Turns = 1
+	state.session.FinalMessage = strings.Join(state.textParts, "\n")
+	if state.session.FinalMessage != "" {
+		state.session.Turns = 1
 	}
-	return res, eventError
+	return state.session, state.eventError
+}
+
+func (s *openCodeParseState) applyEvent(event openCodeEvent) {
+	if event.SessionID != "" {
+		s.session.SessionID = event.SessionID
+	}
+	switch event.Type {
+	case toolStatusError:
+		s.applyErrorEvent(event)
+	case customResponseText:
+		s.applyTextEvent(event)
+	case "tool_use":
+		s.applyToolUseEvent(event)
+	case "step_finish":
+		s.applyStepFinishEvent(event)
+	}
+}
+
+func (s *openCodeParseState) applyErrorEvent(event openCodeEvent) {
+	s.eventError = event.Error.Data.Message
+	if s.eventError == "" {
+		s.eventError = event.Error.Name
+	}
+	s.session.Transcript = append(s.session.Transcript, transcript.Message{
+		Role:    transcript.RoleError,
+		Content: s.eventError,
+		Turn:    1,
+	})
+}
+
+func (s *openCodeParseState) applyTextEvent(event openCodeEvent) {
+	if event.Part.Text == "" {
+		return
+	}
+	s.textParts = append(s.textParts, event.Part.Text)
+	s.session.Transcript = append(s.session.Transcript, transcript.Message{
+		Role:    transcript.RoleAssistant,
+		Content: event.Part.Text,
+		Turn:    1,
+	})
+}
+
+func (s *openCodeParseState) applyToolUseEvent(event openCodeEvent) {
+	s.session.Transcript = append(s.session.Transcript, transcript.Message{
+		Role: transcript.RoleToolCall, Turn: 1,
+		ToolCall: &transcript.ToolCallInfo{ID: event.Part.CallID, Name: event.Part.Tool, Arguments: event.Part.State.Input},
+	})
+	if event.Part.State.Status != "completed" && event.Part.State.Status != toolStatusError {
+		return
+	}
+	status := toolStatusSuccess
+	content := event.Part.State.Output
+	if event.Part.State.Status == toolStatusError {
+		status = toolStatusError
+		content = event.Part.State.Error
+	}
+	s.session.Transcript = append(s.session.Transcript, transcript.Message{
+		Role: transcript.RoleToolResult, Turn: 1,
+		ToolResult: &transcript.ToolResultInfo{CallID: event.Part.CallID, Status: status, Content: content},
+	})
+}
+
+func (s *openCodeParseState) applyStepFinishEvent(event openCodeEvent) {
+	tokens := event.Part.Tokens
+	counts := openCodeStepTokenCounts(tokens)
+	s.session.Usage = tokenusage.Sum(s.session.Usage, &counts)
+	if tokens.Input != nil {
+		s.session.InputTokens += *tokens.Input
+	}
+	if tokens.Output != nil {
+		s.session.OutputTokens += *tokens.Output
+	}
+}
+
+func openCodeStepTokenCounts(tokens openCodeTokens) tokenusage.Counts {
+	counts := tokenusage.Counts{
+		CacheReadTokens:  tokens.Cache.Read,
+		CacheWriteTokens: tokens.Cache.Write,
+		TotalTokens:      tokens.Total,
+	}
+	if tokens.Input != nil {
+		inputTotal := *tokens.Input
+		if tokens.Cache.Read != nil {
+			inputTotal += *tokens.Cache.Read
+		}
+		if tokens.Cache.Write != nil {
+			inputTotal += *tokens.Cache.Write
+		}
+		counts.InputTokens = tokenusage.Ptr(inputTotal)
+	}
+	if tokens.Output != nil || tokens.Reasoning != nil {
+		outputTotal := 0
+		if tokens.Output != nil {
+			outputTotal += *tokens.Output
+		}
+		if tokens.Reasoning != nil {
+			outputTotal += *tokens.Reasoning
+		}
+		counts.OutputTokens = tokenusage.Ptr(outputTotal)
+	}
+	return counts
 }
 
 var (

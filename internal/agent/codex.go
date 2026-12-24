@@ -26,6 +26,7 @@ import (
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -98,7 +99,7 @@ const (
 	codexCommandToolName        = "command_execution"
 	codexStdoutArtifactPath     = "stdout.json"
 	codexRunArtifactPrefix      = "skill-up-codex."
-	codexDefaultRecordBytes     = 16 << 20
+	defaultJSONLRecordBytes     = 16 << 20
 	codexDefaultOutputBytes     = 256 << 20
 )
 
@@ -109,7 +110,7 @@ type codexJSONLLimits struct {
 
 func (a *CodexAgent) jsonlLimits(ctx context.Context) codexJSONLLimits {
 	return codexJSONLLimits{
-		recordBytes: positiveCodexByteKwarg(ctx, a.Cfg.Kwargs, KwargMaxJSONLRecordBytes, codexDefaultRecordBytes),
+		recordBytes: positiveCodexByteKwarg(ctx, a.Cfg.Kwargs, KwargMaxJSONLRecordBytes, defaultJSONLRecordBytes),
 		outputBytes: int64(positiveCodexByteKwarg(ctx, a.Cfg.Kwargs, KwargMaxJSONLOutputBytes, codexDefaultOutputBytes)),
 	}
 }
@@ -490,7 +491,7 @@ func (a *CodexAgent) CheckCredentials(ctx context.Context) error {
 // First turn (sessionID=="") delegates to Run; subsequent turns use
 // `codex resume <sessionID>` to continue the existing session.
 func (a *CodexAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, message transcript.Message, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if sessionID == "" {
 		// First turn — delegate to Run which creates a new session.
 		return a.Run(ctx, rt, opts, []transcript.Message{message})
@@ -529,12 +530,22 @@ func (a *CodexAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, 
 	if a.usesProcessSandbox(rt) {
 		sandboxFlag, approvalFlags = codexProcessSandbox, a.mcpApprovalFlags(rt)
 	}
-	cmd := buildCodexResumeCmdWithLastMessage(sessionID, instruction, a.appliedModelName(ctx), a.runProviderConfig(ctx), lastMessagePath, sandboxFlag, approvalFlags+mcpFlags) +
-		" >" + shellQuote(stdoutPath)
+	resumeCmd, promptDelivery, err := deliverPrompt(ctx, rt, opts, instruction, codexResumePromptBuilder(func(prompt string) string {
+		return buildCodexResumeCmdWithLastMessage(sessionID, prompt, a.appliedModelName(ctx), a.runProviderConfig(ctx), lastMessagePath, sandboxFlag, approvalFlags+mcpFlags)
+	}))
+	if err != nil {
+		cleanupCodexRunArtifacts(ctx, rt, runArtifactDir)
+		return &SessionResult{
+			Engine: a.Name(), SessionID: sessionID, ExitCode: 1,
+			DurationMs: time.Since(start).Milliseconds(), Artifacts: &SessionArtifacts{},
+		}, err
+	}
+	cmd := resumeCmd + " >" + shellQuote(stdoutPath)
 
 	result, err := rt.Exec(ctx, cmd, opts)
 	sessionResult, parseErr := a.buildSessionResult(ctx, rt, opts, instruction, start, result, runArtifactDir, lastMessagePath, stdoutPath)
 	if sessionResult != nil {
+		sessionResult.recordPromptDelivery(promptDelivery)
 		sessionResult.SessionID = sessionID
 	}
 	if err != nil {
@@ -565,7 +576,7 @@ func (a *CodexAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, 
 //
 //nolint:dupl
 func (a *CodexAgent) Run(ctx context.Context, rt Runtime, opts ExecOptions, messages []transcript.Message) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if err := errors.Join(a.checkWireAPI(), requireBashTargetShell(rt)); err != nil {
 		return nil, fmt.Errorf("%s: %w", a.Name(), err)
 	}
@@ -744,6 +755,7 @@ func (a *CodexAgent) buildSessionResult(
 	defer stdoutCleanup()
 	trans, finalMsg := streamParsed.transcript, streamParsed.finalMsg
 	inputTokens, outputTokens := streamParsed.inputTokens, streamParsed.outputTokens
+	usage := streamParsed.usage
 
 	var cleanupSession func()
 	var sessionParseErr error
@@ -765,6 +777,7 @@ func (a *CodexAgent) buildSessionResult(
 					trans, finalMsg = sessionParsed.transcript, sessionParsed.finalMsg
 					inputTokens = sessionParsed.inputTokens
 					outputTokens = sessionParsed.outputTokens
+					usage = tokenusage.Max(usage, sessionParsed.usage)
 				}
 			},
 		)
@@ -788,6 +801,7 @@ func (a *CodexAgent) buildSessionResult(
 		Turns:        codexTurns(trans),
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		Usage:        usage,
 		FinalMessage: finalMsg,
 		Stderr:       result.Stderr,
 		Transcript:   trans,
@@ -1038,6 +1052,17 @@ func buildCodexResumeCmdWithLastMessage(sessionID, instruction, model string, pr
 	return cmd
 }
 
+// codexResumePromptBuilder pipes a prompt file into the resume command.
+// The "-" prompt argument makes codex exec resume read the prompt from stdin.
+func codexResumePromptBuilder(build func(prompt string) string) promptCommandBuilder {
+	return promptCommandBuilder{
+		Inline: build,
+		StdinFile: func(path string) string {
+			return "cat " + shellQuote(path) + " | " + build("-")
+		},
+	}
+}
+
 func codexProviderFlags(provider codexProviderConfig) string {
 	if provider.Name == "" {
 		return ""
@@ -1108,8 +1133,9 @@ type codexItemErr struct {
 }
 
 type codexUsage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens       *int `json:"input_tokens"`
+	OutputTokens      *int `json:"output_tokens"`
+	CachedInputTokens *int `json:"cached_input_tokens"`
 }
 
 type codexCommandState struct {
@@ -1124,6 +1150,7 @@ type codexParseState struct {
 	messages          transcript.Transcript
 	inputTokens       int
 	outputTokens      int
+	usage             *tokenusage.Counts
 	commandExecutions map[string]codexCommandState
 	mcpToolCalls      map[string]int
 }
@@ -1134,11 +1161,12 @@ type codexOutputParseResult struct {
 	finalMsg     string
 	inputTokens  int
 	outputTokens int
+	usage        *tokenusage.Counts
 	err          error
 }
 
 func parseCodexOutput(ctx context.Context, output string) codexOutputParseResult {
-	return parseCodexOutputWithLimit(ctx, strings.NewReader(output), codexDefaultRecordBytes)
+	return parseCodexOutputWithLimit(ctx, strings.NewReader(output), defaultJSONLRecordBytes)
 }
 
 func parseCodexOutputFile(ctx context.Context, outputPath string, maxRecordBytes int) codexOutputParseResult {
@@ -1156,7 +1184,7 @@ func parseCodexOutputWithLimit(ctx context.Context, reader io.Reader, maxRecordB
 		mcpToolCalls:      make(map[string]int),
 	}
 
-	err := readCodexJSONLRecords(reader, "Codex stdout", maxRecordBytes, func(rawLine []byte) {
+	err := readJSONLRecords(reader, "Codex stdout", maxRecordBytes, func(rawLine []byte) {
 		line := strings.TrimSpace(string(rawLine))
 		if line == "" || !strings.HasPrefix(line, "{") {
 			return
@@ -1171,11 +1199,12 @@ func parseCodexOutputWithLimit(ctx context.Context, reader io.Reader, maxRecordB
 		finalMsg:     state.finalMsg,
 		inputTokens:  state.inputTokens,
 		outputTokens: state.outputTokens,
+		usage:        state.usage,
 		err:          err,
 	}
 }
 
-func readCodexJSONLRecords(reader io.Reader, source string, maxRecordBytes int, apply func([]byte)) error {
+func readJSONLRecords(reader io.Reader, source string, maxRecordBytes int, apply func([]byte)) error {
 	if maxRecordBytes <= 0 {
 		return fmt.Errorf("%s JSONL record limit must be positive", source)
 	}
@@ -1240,7 +1269,10 @@ func applyCodexEvent(state *codexParseState, event codexEvent) {
 			return
 		}
 		state.inputTokens = max(state.inputTokens, codexUsageInputTotal(*event.Usage))
-		state.outputTokens = max(state.outputTokens, event.Usage.OutputTokens)
+		state.outputTokens = max(state.outputTokens, codexUsageOutputTotal(*event.Usage))
+		if counts := event.Usage.counts(); counts != nil {
+			state.usage = tokenusage.Max(state.usage, counts)
+		}
 	case "item.started":
 		applyCodexItemStarted(state, event)
 	case "item.completed":
@@ -1439,6 +1471,7 @@ type codexSessionParseResult struct {
 	finalMsg     string
 	inputTokens  int
 	outputTokens int
+	usage        *tokenusage.Counts
 	err          error
 	// functionCallIDs maps the call ID of each function_call item to its
 	// transcript index. Codex also writes an item_completed event for a direct
@@ -1468,7 +1501,7 @@ type codexSessionItem struct {
 }
 
 func parseCodexSessionFile(sessionFile string) codexSessionParseResult {
-	return parseCodexSessionFileWithLimit(sessionFile, codexDefaultRecordBytes)
+	return parseCodexSessionFileWithLimit(sessionFile, defaultJSONLRecordBytes)
 }
 
 func parseCodexSessionFileWithLimit(sessionFile string, maxRecordBytes int) codexSessionParseResult {
@@ -1481,7 +1514,7 @@ func parseCodexSessionFileWithLimit(sessionFile string, maxRecordBytes int) code
 	parsed := codexSessionParseResult{}
 	currentTurn := 0
 
-	readErr := readCodexJSONLRecords(file, "Codex session", maxRecordBytes, func(rawLine []byte) {
+	readErr := readJSONLRecords(file, "Codex session", maxRecordBytes, func(rawLine []byte) {
 		line := bytes.TrimSpace(rawLine)
 		if len(line) == 0 || bytes.Equal(line, []byte("[]")) || bytes.Equal(line, []byte("{}")) {
 			return
@@ -1522,6 +1555,11 @@ func applyCodexSessionFileEvent(parsed *codexSessionParseResult, currentTurn *in
 		}
 		parsed.inputTokens = max(parsed.inputTokens, inputTokens)
 		parsed.outputTokens = max(parsed.outputTokens, outputTokens)
+		if event.Payload.Info != nil && event.Payload.Info.TotalTokenUsage != nil {
+			if counts := event.Payload.Info.TotalTokenUsage.counts(); counts != nil {
+				parsed.usage = tokenusage.Max(parsed.usage, counts)
+			}
+		}
 	}
 }
 
@@ -1597,7 +1635,7 @@ func applyCodexSessionEventMsg(payload codexSessionPayload, currentTurn int) (ms
 	case codexTokenCount:
 		if payload.Info != nil && payload.Info.TotalTokenUsage != nil {
 			inputTokens = codexUsageInputTotal(*payload.Info.TotalTokenUsage)
-			outputTokens = payload.Info.TotalTokenUsage.OutputTokens
+			outputTokens = codexUsageOutputTotal(*payload.Info.TotalTokenUsage)
 		}
 	}
 	return msgs, finalMsg, inputTokens, outputTokens
@@ -1727,7 +1765,36 @@ func codexJoinCommand(argv []string) string {
 // uncached part as input_tokens - cached_input_tokens), so adding them again
 // would count every cache hit twice.
 func codexUsageInputTotal(u codexUsage) int {
-	return u.InputTokens
+	if u.InputTokens == nil {
+		return 0
+	}
+	return *u.InputTokens
+}
+
+func codexUsageOutputTotal(u codexUsage) int {
+	if u.OutputTokens == nil {
+		return 0
+	}
+	return *u.OutputTokens
+}
+
+// counts keeps Codex's reported input total as-is. cached_input_tokens is a
+// component of input_tokens, not an additional input bucket.
+func (u codexUsage) counts() *tokenusage.Counts {
+	counts := &tokenusage.Counts{}
+	if u.InputTokens != nil {
+		counts.InputTokens = tokenusage.Ptr(*u.InputTokens)
+	}
+	if u.OutputTokens != nil {
+		counts.OutputTokens = tokenusage.Ptr(*u.OutputTokens)
+	}
+	if u.CachedInputTokens != nil {
+		counts.CacheReadTokens = tokenusage.Ptr(*u.CachedInputTokens)
+	}
+	if !counts.Known() {
+		return nil
+	}
+	return counts
 }
 
 func codexToolResultStatus(output string) string {

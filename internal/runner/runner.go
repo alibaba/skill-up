@@ -33,6 +33,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/report"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/internal/ui"
 )
 
@@ -570,6 +571,9 @@ func (r *Runner) writeGroupedCaseArtifacts(ws *report.IterationWorkspace, groupe
 			}
 			withoutSkillRuns = append(withoutSkillRuns, resultToBenchmarkRun(cr.withoutSkill, runNumber))
 		}
+		if writeErr := ws.WriteEvalMeta(caseID, caseEvalMetadata(cr)); writeErr != nil {
+			return nil, nil, fmt.Errorf("failed to write eval metadata for %s: %w", caseID, writeErr)
+		}
 	}
 	return withSkillRuns, withoutSkillRuns, nil
 }
@@ -636,24 +640,44 @@ func (r *Runner) writeCaseArtifacts(ws *report.IterationWorkspace, res *evaluato
 		}
 	}
 
+	return nil
+}
+
+// caseEvalMetadata returns the metadata for a case's shared eval_metadata.json.
+// A run that errors before grading has no assertions, so the baseline must not
+// replace the ones the with_skill run recorded.
+func caseEvalMetadata(cr *caseResults) *report.EvalMetadata {
+	if cr.withoutSkill != nil {
+		meta := resultEvalMetadata(cr.withoutSkill)
+		if len(meta.Assertions) > 0 || cr.withSkill == nil {
+			return meta
+		}
+	}
+	return resultEvalMetadata(cr.withSkill)
+}
+
+func resultEvalMetadata(res *evaluator.EvalResult) *report.EvalMetadata {
 	var assertions []string
 	if res.Grading != nil {
 		for _, a := range res.Grading.AssertionResults {
 			assertions = append(assertions, a.Text)
 		}
 	}
-	meta := &report.EvalMetadata{
+	return &report.EvalMetadata{
 		EvalName:   res.CaseName,
 		Prompt:     res.Prompt,
 		Assertions: assertions,
 	}
-	return ws.WriteEvalMeta(res.CaseID, meta)
 }
 
 func resultToBenchmarkRun(res *evaluator.EvalResult, runNumber int) report.BenchmarkRun {
 	var passRate float64
-	var passed, failed, total int
+	var passed, failed, total, runErrors int
 	var expectations []report.AnthropicExpectation
+
+	if res.Status == judge.StatusError {
+		runErrors = 1
+	}
 
 	if res.Grading != nil {
 		passRate = res.Grading.Summary.PassRate
@@ -673,6 +697,7 @@ func resultToBenchmarkRun(res *evaluator.EvalResult, runNumber int) report.Bench
 
 	return report.BenchmarkRun{
 		EvalName:      res.CaseName,
+		CaseID:        res.CaseID,
 		Configuration: res.Configuration,
 		RunNumber:     runNumber,
 		Result: report.BenchmarkRunResult{
@@ -682,6 +707,7 @@ func resultToBenchmarkRun(res *evaluator.EvalResult, runNumber int) report.Bench
 			Total:       total,
 			TimeSeconds: float64(res.DurationMs) / 1000.0,
 			Tokens:      res.InputTokens + res.OutputTokens,
+			Errors:      runErrors,
 		},
 		Expectations: expectations,
 	}
@@ -741,6 +767,7 @@ func buildReportInput(
 		StartTime:              startTime,
 		EndTime:                endTime,
 	}
+	var tokenUsage *tokenusage.Report
 
 	for _, caseID := range caseIDs {
 		cr := grouped[caseID]
@@ -749,15 +776,18 @@ func buildReportInput(
 			input.CaseResults = append(input.CaseResults, caseResult)
 			input.TotalTokens += caseResult.InputTokens + caseResult.OutputTokens
 			input.JudgeTokens += caseResult.JudgeInputTokens + caseResult.JudgeOutputTokens
+			tokenUsage = tokenusage.MergeReports(tokenUsage, caseResult.TokenUsage)
 		}
 		if cr.withoutSkill != nil {
 			caseResult := evalResultToCaseResult(cr.withoutSkill)
 			input.CaseResults = append(input.CaseResults, caseResult)
 			input.TotalTokens += caseResult.InputTokens + caseResult.OutputTokens
 			input.JudgeTokens += caseResult.JudgeInputTokens + caseResult.JudgeOutputTokens
+			tokenUsage = tokenusage.MergeReports(tokenUsage, caseResult.TokenUsage)
 		}
 	}
 	input.OverallTokens = input.TotalTokens + input.JudgeTokens
+	input.TokenUsage = tokenUsage
 	input.ObservedConfiguration = observedRunnerConfiguration(grouped, caseIDs)
 
 	return input
@@ -830,6 +860,7 @@ func evalResultToCaseResult(res *evaluator.EvalResult) report.CaseResult {
 		ObservedModel:   res.Model,
 		ObservedVersion: res.Version,
 		TurnResults:     evalTurnResultsToReport(res.TurnResults),
+		TokenUsage:      res.TokenUsage,
 	}
 	// A multi-turn case keeps engine measurements on the turn that reported
 	// them; only a single-turn case carries them on the case itself.

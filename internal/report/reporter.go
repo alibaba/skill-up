@@ -8,6 +8,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/judge"
 	"github.com/alibaba/skill-up/internal/measurement"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
 // Reporter writes evaluation output to a chosen format.
@@ -30,6 +31,7 @@ type Input struct {
 	TotalTokens            int                 `json:"total_tokens"` // tested-agent tokens across all configurations
 	JudgeTokens            int                 `json:"judge_tokens"`
 	OverallTokens          int                 `json:"overall_tokens"`
+	TokenUsage             *tokenusage.Report  `json:"token_usage,omitempty"`
 	Benchmark              *BenchmarkResult    `json:"benchmark,omitempty"`
 }
 
@@ -77,6 +79,25 @@ func (in Input) TotalDuration() time.Duration {
 		total += time.Duration(cr.DurationMs) * time.Millisecond
 	}
 	return total
+}
+
+func resolveTokenUsageTotals(report *tokenusage.Report) *tokenusage.Report {
+	if report == nil {
+		return nil
+	}
+	resolved := report.Clone()
+	for _, entries := range [][]tokenusage.Entry{
+		resolved.EvaluatedAgent,
+		resolved.Judges,
+		resolved.UserSimulator,
+	} {
+		for i := range entries {
+			if total := entries[i].EffectiveTotal(); total != nil {
+				entries[i].TotalTokens = total
+			}
+		}
+	}
+	return resolved
 }
 
 // OverallPassRate calculates the overall pass rate across all cases.
@@ -163,6 +184,7 @@ type CaseResult struct {
 	ObservedModel     string                   `json:"observed_model,omitempty"`   // model explicitly reported by the agent
 	ObservedVersion   string                   `json:"observed_version,omitempty"` // CLI version reported by static runtime inspection
 	TurnResults       []CaseTurnResult         `json:"turn_results,omitempty"`     // per-turn outcomes; nil for single-turn
+	TokenUsage        *tokenusage.Report       `json:"token_usage,omitempty"`      // per-role usage for this case and configuration
 
 	// EngineMeasurements holds the runtime measurements a custom engine
 	// reported for this case, and EngineMeasurementDiagnostics every rejection

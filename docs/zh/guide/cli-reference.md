@@ -14,15 +14,15 @@ skill-up run [path] [flags]
 
 ### 参数
 
-| 参数   | 说明                                                                |
-| :----: | :-----------------------------------------------------------------: |
-| `path` | `eval.yaml` 的路径。省略时默认在当前目录下查找 `evals/eval.yaml`     |
+| 参数   | 说明                                                                                                                                              |
+| :----: | :-----------------------------------------------------------------------------------------------------------------------------------------------: |
+| `path` | `eval.yaml` 的路径，或 skill 目录（解析为 `<目录>/evals/eval.yaml`）。省略时从当前目录逐级向上查找同时包含 `SKILL.md` 和 `evals/eval.yaml` 的目录 |
 
 ### Flags
 
 | Flag                  | 默认值                       | 说明                                                                                                                                                     |
 | :-------------------: | :--------------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------: |
-| `--auto`              | `false`                      | 自动检测 `evals/` 目录，支持直接消费 Anthropic `evals.json`                                                                                                 |
+| `--auto`              | `false`                      | 自动检测 `evals/` 目录，`eval.yaml` 优先于 `evals.json`；支持直接消费 Anthropic `evals.json`。传入 `evals/evals.json` 或 `evals/eval.yaml` 的路径时运行该文件 |
 | `--include-case-name` | —                            | 只运行匹配的用例（支持 glob，可多次指定）                                                                                                                  |
 | `--exclude-case-name` | —                            | 排除匹配的用例（支持 glob，可多次指定）                                                                                                                    |
 | `--format`            | —                            | 附加报告格式：`junit` / `html`（可多次指定）。`result.json` 始终写入；`--format junit` 生成 `report.xml`，`--format html` 生成 `report.html`；`--format json` 为空操作 |
@@ -31,7 +31,7 @@ skill-up run [path] [flags]
 | `--iteration`         | `0`（auto）                  | 重复运行已选用例，用于稳定性/flaky 采样。`0` 表示在最新 `iteration-N/` 后自动追加一轮，但不汇总历史结果；正整数 `N` 表示运行 N 次采样，产物写入 `iteration-1/` 到 `iteration-N/`；当 `N > 1` 时，终端摘要只覆盖本次命令执行的采样 |
 | `--engine`            | 配置文件中的值                | 覆盖 Engine 名称                                                                                                                                          |
 | `--provider`          | 配置文件中的值                | 覆盖 `engine.model.provider`。指定后，完整的 `--model` 值将作为不透明模型 ID 透传。                                                                        |
-| `--model`             | 配置文件中的值                | 覆盖模型。未指定 `--provider` 时兼容历史 `provider/name` 写法：前缀是已配置 provider 时拆分，否则完整透传。`qwen_code` 始终拿到完整值：前缀只用于选择 provider 作用域凭据，adapter 自己把拆开的引用重新拼合，供 `-m`、`OPENAI_MODEL` 和报告里的实际模型共同使用，因为 Qwen Code 按完整 ID 解析模型。被 `ZCODE_MODEL` 等 provider 环境变量整体替换的模型按替换值原样转发。 |
+| `--model`             | 配置文件中的值                | 覆盖模型。`kiro` 和 `opencode` 始终透传完整模型 ID。其他引擎未指定 `--provider` 时兼容历史 `provider/name` 写法：前缀是已配置 provider 时拆分，否则完整透传。`qwen_code` 始终拿到完整值：前缀只用于选择 provider 作用域凭据，adapter 自己把拆开的引用重新拼合，供 `-m`、`OPENAI_MODEL` 和报告里的实际模型共同使用，因为 Qwen Code 按完整 ID 解析模型。被 `ZCODE_MODEL` 等 provider 环境变量整体替换的模型按替换值原样转发。 |
 | `--parallelism`       | 配置文件中的值                | 覆盖 `cases.parallelism`，用于临时调整用例并行数，取值范围为 1 到 256                                                                                       |
 | `--baseline`          | 配置文件中的值                | 为本次运行覆盖 `benchmark.enabled` 为 `true`                                                                                                                |
 | `--api-key`           | —                            | 传入 API Key（优先级高于环境变量）                                                                                                                          |
@@ -60,6 +60,9 @@ YAML 配置加载会拒绝未知字段，包括嵌套结构中的字段以及通
 ```bash
 # 运行所有用例
 skill-up run ./evals/eval.yaml
+
+# 也可以传入 skill 目录，此时加载 ./my-skill/evals/eval.yaml
+skill-up run ./my-skill
 
 # 只运行匹配的用例
 skill-up run ./evals/eval.yaml --include-case-name "basic-*"
@@ -132,17 +135,26 @@ skill-up run ./evals/eval.yaml -v
 
 同时读取 eval 和所有 case 声明的 mocked MCP fixture，并使用与 `run` 相同的检查。
 文件缺失、YAML 错误或工具定义无效时校验失败，不会启动服务器。
-不检查真实服务器的凭据或连接状态。
+对于用例会安装的每个真实 MCP Server，按 `run` 的传输检查校验 `eval.yaml` 中的取值：
+`transport` 无法识别，或 HTTP 缺少 `endpoint`、stdio 缺少 `command` 时校验失败。
+不检查 `config_ref` 文件提供的取值，也不检查真实服务器的凭据或连接状态。
 
 ```bash
-skill-up validate [path to eval.yaml]
+skill-up validate [path to eval.yaml or skill directory]
 ```
+
+参数与 `run`、`list-cases` 接受相同的两种形式：`eval.yaml` 的路径，或 skill 目录（解析为
+`<目录>/evals/eval.yaml`）。省略参数时，从当前目录逐级向上查找同时包含 `SKILL.md` 和
+`evals/eval.yaml` 的目录。
 
 ### 示例
 
 ```bash
 skill-up validate
 skill-up validate ./evals/eval.yaml
+
+# 也可以传入 skill 目录，此时加载 ./my-skill/evals/eval.yaml
+skill-up validate ./my-skill
 ```
 
 成功输出：
@@ -197,7 +209,7 @@ SKILL.md 从未直接点名。点文件（`.DS_Store`、`.gitkeep`、点目录�
 通过 `--skill` 传入的目录若没有 SKILL.md，本身即为一条告警。
 传入 `--strict` 可将 warning 提升为失败（退出码 1），同时传入 `--uncited` 时
 也包括未引用附件；不传则仅打印 warning、退出码为 0。`--skill` 不能与
-eval.yaml 路径参数同时使用，`--uncited` 和 `--strict` 只对 `--skill` 生效。
+位置参数同时使用，`--uncited` 和 `--strict` 只对 `--skill` 生效。
 
 成功输出：
 
@@ -215,14 +227,21 @@ eval.yaml 路径参数同时使用，`--uncited` 和 `--strict` 只对 `--skill`
 它不执行语义校验，也不运行 judge。检查配置语义请使用 `validate`。
 
 ```bash
-skill-up list-cases [path to eval.yaml]
+skill-up list-cases [path to eval.yaml or skill directory]
 ```
+
+参数与 `run`、`validate` 接受相同的两种形式：`eval.yaml` 的路径，或 skill 目录（解析为
+`<目录>/evals/eval.yaml`）。省略参数时，从当前目录逐级向上查找同时包含 `SKILL.md` 和
+`evals/eval.yaml` 的目录。
 
 ### 示例
 
 ```bash
 skill-up list-cases
 skill-up list-cases ./evals/eval.yaml
+
+# 也可以传入 skill 目录，此时加载 ./my-skill/evals/eval.yaml
+skill-up list-cases ./my-skill
 ```
 
 输出示例：
@@ -248,7 +267,7 @@ skill-up report <path to result.json> [flags]
 
 | Flag           | 默认值                  | 说明                                                |
 | :------------: | :---------------------: | :-------------------------------------------------: |
-| `--format`     | `json`                  | 报告格式：`json` / `junit` / `html`（可多次指定）    |
+| `--format`     | `json`                  | 报告格式：`json` / `junit` / `html` / `markdown`（可多次指定） |
 | `--output-dir` | report.json 同级目录    | 报告输出目录（不存在时自动创建）                     |
 
 ### 示例
@@ -258,7 +277,10 @@ skill-up report <path to result.json> [flags]
 skill-up report result.json --format html
 
 # 同时生成多种格式
-skill-up report result.json --format json --format junit --format html
+skill-up report result.json --format json --format junit --format html --format markdown
+
+# 生成用于 CI 或 PR 评论的 Markdown 摘要
+skill-up report result.json --format markdown
 
 # 指定输出目录
 skill-up report result.json --format html --output-dir ./reports
@@ -271,6 +293,9 @@ skill-up report result.json --format html --output-dir ./reports
 | `json`  | `report.json` | 机器可读的结构化数据，可被其他工具消费                                |
 | `junit` | `report.xml`  | JUnit XML 格式，可被 CI 系统（Jenkins、GitHub Actions 等）解析        |
 | `html`  | `report.html` | 人类可读的可视化报告，用浏览器打开查看                                |
+| `markdown` | `report.md` | 简洁的 Markdown 摘要，适用于 CI 日志和 GitHub PR 评论                |
+
+对于单次运行的报告，`markdown` 仅可用于 `skill-up report`，即对已有的 `result.json` 做离线格式转换。`skill-up run --format`、`skill-up debug report --format`、`skill-up debug judge --report` 以及 `eval.yaml` 的 `report.formats` 目前均不接受该格式。
 
 ---
 
@@ -438,3 +463,5 @@ API key 等凭据值
   }
 }
 ```
+
+该文件还在 `runs` 中列出每次运行。运行以 ERROR 结束时（例如 Agent 崩溃或 judge 执行出错），`runs[].result.errors` 为 1，否则为 0。

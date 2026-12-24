@@ -14,15 +14,15 @@ skill-up run [path] [flags]
 
 ### Argument
 
-| Argument | Description                                                           |
-| :------: | :-------------------------------------------------------------------: |
-| `path`   | Path to `eval.yaml`. Defaults to `evals/eval.yaml` in the current dir |
+| Argument | Description                                                                                                                                                                                                 |
+| :------: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| `path`   | Path to `eval.yaml`, or a skill directory, which resolves to `<directory>/evals/eval.yaml`. When omitted, the current directory and its parents are searched for `SKILL.md` together with `evals/eval.yaml` |
 
 ### Flags
 
 | Flag                   | Default                       | Description                                                                                                                                                |
 | :--------------------: | :---------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------------: |
-| `--auto`               | `false`                       | Auto-detect the `evals/` directory; can directly consume an Anthropic `evals.json`                                                                          |
+| `--auto`               | `false`                       | Auto-detect the `evals/` directory, preferring `eval.yaml` over `evals.json`; can directly consume an Anthropic `evals.json`. A path to `evals/evals.json` or `evals/eval.yaml` runs that file |
 | `--include-case-name`  | —                             | Run only matching cases (glob; can be repeated)                                                                                                            |
 | `--exclude-case-name`  | —                             | Exclude matching cases (glob; can be repeated)                                                                                                             |
 | `--format`             | —                             | Extra report formats: `junit` / `html` (repeatable). `result.json` is always written; `--format junit` produces `report.xml`, `--format html` produces `report.html`; `--format json` is a no-op |
@@ -31,7 +31,7 @@ skill-up run [path] [flags]
 | `--iteration`          | `0` (auto)                    | Repeat selected cases for stability/flakiness sampling. `0` auto-appends one run after the latest `iteration-N/` without summarizing history; positive `N` runs N samples and writes `iteration-1/` … `iteration-N/`; when `N > 1`, the terminal summary covers only samples from the current command |
 | `--engine`             | From config                   | Override engine name                                                                                                                                       |
 | `--provider`           | From config                   | Override `engine.model.provider`. When set, the complete `--model` value is preserved as an opaque model ID.                                               |
-| `--model`              | From config                   | Override model. Without `--provider`, the legacy `provider/name` form is split when the prefix is configured; otherwise the complete value is preserved. `qwen_code` keeps the complete value: the prefix only selects provider-scoped credentials, and the adapter rejoins the split reference itself, for `-m`, `OPENAI_MODEL` and the reported applied model, because Qwen Code resolves models by full id. A model replaced wholesale by a provider env such as `ZCODE_MODEL` is forwarded as written. |
+| `--model`              | From config                   | Override model. `kiro` and `opencode` always preserve the full model ID. For other engines without `--provider`, the legacy `provider/name` form is split when the prefix is configured; otherwise the complete value is preserved. `qwen_code` keeps the complete value: the prefix only selects provider-scoped credentials, and the adapter rejoins the split reference itself, for `-m`, `OPENAI_MODEL` and the reported applied model, because Qwen Code resolves models by full id. A model replaced wholesale by a provider env such as `ZCODE_MODEL` is forwarded as written. |
 | `--parallelism`        | From config                   | Override `cases.parallelism`. Allowed range: 1–256                                                                                                          |
 | `--baseline`           | From config                   | Override `benchmark.enabled` to `true` for this run                                                                                                         |
 | `--api-key`            | —                             | Pass an API key (higher precedence than env vars)                                                                                                          |
@@ -70,6 +70,9 @@ counts as present for explicit-null and mutual-exclusion checks.
 ```bash
 # Run all cases
 skill-up run ./evals/eval.yaml
+
+# Pass the skill directory instead; this loads ./my-skill/evals/eval.yaml
+skill-up run ./my-skill
 
 # Run a subset
 skill-up run ./evals/eval.yaml --include-case-name "basic-*"
@@ -156,18 +159,29 @@ ignoring any case-name filters.
 
 It also loads every mocked MCP fixture declared by the eval or its cases and
 applies the same fixture checks as `run`. Missing files, invalid YAML and invalid
-tool definitions fail validation before any server starts. Real-server credentials
-and connectivity are not checked.
+tool definitions fail validation before any server starts. For each real MCP
+server a case installs, it applies the transport checks of `run` to the values in
+`eval.yaml`: an unknown `transport`, or no `endpoint` for HTTP or `command` for
+stdio, fails validation. Values a `config_ref` file supplies, real-server
+credentials and connectivity are not checked.
 
 ```bash
-skill-up validate [path to eval.yaml]
+skill-up validate [path to eval.yaml or skill directory]
 ```
+
+The argument takes the same two forms as `run` and `list-cases`: a path to
+`eval.yaml`, or a skill directory, which resolves to
+`<directory>/evals/eval.yaml`. With no argument, the current directory and its
+parents are searched for `SKILL.md` together with `evals/eval.yaml`.
 
 ### Examples
 
 ```bash
 skill-up validate
 skill-up validate ./evals/eval.yaml
+
+# Pass the skill directory instead; this loads ./my-skill/evals/eval.yaml
+skill-up validate ./my-skill
 ```
 
 On success:
@@ -234,7 +248,7 @@ A directory passed via `--skill` that has no SKILL.md is itself a finding.
 Pass `--strict` to promote warnings to failures (exit 1), including the
 `--uncited` report when both flags are set; without it the command exits 0
 and only prints warnings. `--skill` cannot be combined with a positional
-eval.yaml path, and `--uncited` and `--strict` apply only to `--skill`.
+argument, and `--uncited` and `--strict` apply only to `--skill`.
 
 On success:
 
@@ -253,14 +267,22 @@ field-type errors fail loading. It does not perform semantic validation or run
 judges. Use `validate` to check configuration semantics.
 
 ```bash
-skill-up list-cases [path to eval.yaml]
+skill-up list-cases [path to eval.yaml or skill directory]
 ```
+
+The argument takes the same two forms as `run` and `validate`: a path to
+`eval.yaml`, or a skill directory, which resolves to
+`<directory>/evals/eval.yaml`. With no argument, the current directory and its
+parents are searched for `SKILL.md` together with `evals/eval.yaml`.
 
 ### Examples
 
 ```bash
 skill-up list-cases
 skill-up list-cases ./evals/eval.yaml
+
+# Pass the skill directory instead; this loads ./my-skill/evals/eval.yaml
+skill-up list-cases ./my-skill
 ```
 
 Sample output:
@@ -618,3 +640,6 @@ Aggregated statistics across all cases:
   }
 }
 ```
+
+The file also lists each run under `runs`. `runs[].result.errors` is 1 when the
+run ended in ERROR, such as an agent crash or a judge error, and 0 otherwise.

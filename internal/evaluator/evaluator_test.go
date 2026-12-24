@@ -4463,7 +4463,7 @@ func TestIsolatedHomeRejectsUnsupportedJudgeBeforeSetup(t *testing.T) {
 	}
 	e := newTestEvaluator(EvalOptions{EvalCfg: cfg, WorkspaceDir: workspace, DeleteWorkspace: true})
 	_, _, err := e.prepareRuntimeForCase(context.Background(), &config.CaseConfig{ID: "isolated"}, ConfigurationWithSkill, agent.NewClaudeCodeAgent(agent.Config{APIKey: "test-key"}))
-	if err == nil || !strings.Contains(err.Error(), "supports only claude_code and codex") {
+	if err == nil || !strings.Contains(err.Error(), "supports only claude_code, codex, and copilot") {
 		t.Fatalf("error = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "setup-ran")); !os.IsNotExist(err) {

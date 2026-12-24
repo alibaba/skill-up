@@ -32,7 +32,9 @@ import (
 	"github.com/alibaba/skill-up/internal/mcp"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/internal/usersimulator"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -148,6 +150,14 @@ type EvalResult struct {
 
 	// Configuration is "with_skill" or "without_skill".
 	Configuration string
+
+	// TokenUsage records reported token usage by role for this case attempt,
+	// including usage from failed and retried attempts.
+	TokenUsage *tokenusage.Report `json:"token_usage,omitempty"`
+
+	// userSimulatorUsage carries simulator usage from the multi-turn engine to
+	// the case-level token usage report.
+	userSimulatorUsage []tokenusage.Entry
 }
 
 // CaseResult is an alias for EvalResult for backward compatibility with runner.
@@ -379,9 +389,14 @@ func (e *defaultEvaluator) executeCase(ctx context.Context, caseCfg *config.Case
 	maxAttempts := max(e.evalCfg.Cases.RetryPolicy.MaxRetries+1, 1)
 
 	var result EvalResult
+	var retriedUsage *tokenusage.Report
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		attemptCtx, cancel, timeoutSource, timeoutSec := withCaseTimeout(ctx, e.evalCfg.Cases.Defaults.TimeoutSeconds, caseCfg.Constraints.TimeoutSeconds)
 		result = e.executeCaseOnce(attemptCtx, caseCfg, configName, overrideRT, overrideAgent)
+		e.attachCaseTokenUsage(&result, caseCfg, configName)
+		if retriedUsage != nil {
+			result.TokenUsage = tokenusage.MergeReports(retriedUsage, result.TokenUsage)
+		}
 		if errors.Is(attemptCtx.Err(), context.DeadlineExceeded) && timeoutSource != "" {
 			annotateCaseTimeoutError(&result, timeoutSource, timeoutSec)
 		}
@@ -405,6 +420,7 @@ func (e *defaultEvaluator) executeCase(ctx context.Context, caseCfg *config.Case
 		if err := sleepWithContext(ctx, retryBackoffDelay(attempt)); err != nil {
 			return result
 		}
+		retriedUsage = result.TokenUsage
 	}
 
 	return result
@@ -1752,7 +1768,7 @@ func (e *defaultEvaluator) prepareWorkspaceArtifacts(ctx context.Context, rt run
 			logging.WarnContextf(ctx, "Judge: failed to collect workspace diff for case %s: %v", caseCfg.ID, diffErr)
 			return
 		}
-		ensureArtifacts(sessionResult).WorkspaceDiff = workspaceDiff
+		ensureArtifacts(sessionResult).WorkspaceDiff = redact.Text(workspaceDiff)
 	}
 
 	return func() {
@@ -2126,7 +2142,7 @@ func serializeTranscript(t transcript.Transcript) (string, func(), error) {
 		_ = os.Remove(f.Name())
 		return "", noop, fmt.Errorf("marshal transcript: %w", err)
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := f.Write(redact.Bytes(data)); err != nil {
 		_ = f.Close()
 		_ = os.Remove(f.Name())
 		return "", noop, fmt.Errorf("write transcript: %w", err)

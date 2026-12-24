@@ -217,12 +217,6 @@ engine:
 | `custom.http.files` | no | Declares the set of workspace files uploaded with the HTTP request |
 | `custom.http.request_body` | no | HTTP JSON body template |
 
-The v1alpha1 loader still accepts `engine.entry` and `engine.model.params` so
-older files continue to parse, but both fields are ignored with migration
-warnings. Use `custom.local.command` and `custom.local.args` instead of
-`engine.entry`; use `engine.kwargs` or `custom.kwargs` instead of
-`engine.model.params`.
-
 ## Transport consistency principle
 
 `local` and `http` are two carriers of the same Custom Engine contract. They should
@@ -308,8 +302,7 @@ Supported forms:
 Variable substitution applies only to string fields inside `engine.custom`, and
 to `engine.model.provider`, `engine.model.name`, and `engine.model.base_url`. It
 must not apply globally to the case prompt, judge criteria, or the whole YAML,
-to avoid accidentally substituting user input. The legacy no-op
-`engine.model.params` map is not expanded.
+to avoid accidentally substituting user input.
 
 Log output must hide sensitive values. Field names matching `KEY`, `TOKEN`, `SECRET`,
 `PASSWORD`, `AUTHORIZATION`, or values in a URL query that look like tokens, should all
@@ -845,8 +838,11 @@ The standard result of a Custom Engine is `SessionResult` JSON:
 | `session_id` | string | Opaque continuation ID. Required in stateful mode when another turn remains; it may rotate on every result. |
 | `duration_ms` | integer | Engine-side elapsed time; filled by `skill-up` with the call duration when unset |
 | `turns` | integer | Number of agent interaction turns |
-| `input_tokens` | integer | Number of input tokens |
+| `input_tokens` | integer | Total input tokens, including cache tokens when the engine folds them into input |
 | `output_tokens` | integer | Number of output tokens |
+| `cache_read_input_tokens` | integer | Reported cache-read input tokens |
+| `cache_write_input_tokens` | integer | Reported cache-write input tokens |
+| `total_tokens` | integer | Reported total tokens |
 | `stderr` | string | Error output or diagnostic information |
 | `transcript` | array | Unified transcript |
 | `artifacts` | object | Artifacts, logs, and workspace diff |

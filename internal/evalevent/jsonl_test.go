@@ -3,6 +3,7 @@ package evalevent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -39,6 +40,25 @@ func TestJSONLSinkHandlesShortWritesAndTerminatesRecord(t *testing.T) {
 	}
 	if writer.closeCount != 1 {
 		t.Fatalf("writer close count after repeated close = %d, want 1", writer.closeCount)
+	}
+}
+
+func TestJSONLSinkPreservesNumericMetricsDuringRedaction(t *testing.T) {
+	const value = "12345678"
+	t.Setenv("PASSWORD", value)
+	var writer chunkWriteCloser
+	writer.maxWrite = 4096
+	sink := NewJSONLSink(&writer)
+	payload := CaseCompletedPayload{TaskFields: TaskFields{TaskID: "task", CaseID: "case", Title: "provider key " + value, Configuration: ConfigurationWithSkill, Iteration: 1, TaskIndex: 1, TaskTotal: 1}, CompletedTasks: 1, Status: CaseStatusPass, DurationMS: 12345678}
+	if err := sink.Publish(t.Context(), testEvent(payload)); err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(writer.Bytes(), &decoded); err != nil {
+		t.Fatalf("invalid event JSON: %v", err)
+	}
+	if !bytes.Contains(writer.Bytes(), []byte(`"duration_ms":12345678`)) || !bytes.Contains(writer.Bytes(), []byte(`"title":"provider key ***REDACTED***"`)) {
+		t.Fatal("event numeric fields or redaction changed")
 	}
 }
 

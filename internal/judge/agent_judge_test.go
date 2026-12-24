@@ -14,6 +14,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/agent"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
 
@@ -211,6 +212,23 @@ func TestAgentJudge_RecoveryLogsWarning(t *testing.T) {
 	})
 	if !strings.Contains(captured, "recovering judge output despite agent error") {
 		t.Fatalf("expected recovery warning log, got %q", captured)
+	}
+}
+
+func TestAgentJudge_RecoveryOmitsAgentErrorText(t *testing.T) {
+	for _, label := range []string{"agent call", "correction call"} {
+		t.Run(label, func(t *testing.T) {
+			j := &AgentJudge{TimeoutSeconds: 17}
+			session := &agent.SessionResult{FinalMessage: "available"}
+			logs := captureLogOutput(t, func() {
+				_, err := j.agentCallError(context.Background(), errors.New("private-agent-detail"), session, nil, label, true)
+				assertNoError(t, err)
+			})
+			if strings.Contains(logs, "private-agent-detail") || !strings.Contains(logs, "judge.timeout_seconds=17") ||
+				!strings.Contains(logs, "reason="+agentJudgeRecoveryReason(label)) {
+				t.Fatalf("unexpected recovery warning: %q", logs)
+			}
+		})
 	}
 }
 
@@ -1444,6 +1462,316 @@ func TestAggregateAgentJudgeSessionsMetrics(t *testing.T) { //nolint:cyclop,gocy
 			t.Fatalf("independent prefix-shaped transcript must sum metrics: %#v", got)
 		}
 	})
+}
+
+func TestAggregateAgentJudgeSessionsUsage(t *testing.T) {
+	t.Parallel()
+
+	first := &agent.SessionResult{
+		InputTokens:  20,
+		OutputTokens: 5,
+		Model:        "judge-model",
+		Usage: &tokenusage.Counts{
+			InputTokens:      tokenusage.Ptr(20),
+			OutputTokens:     tokenusage.Ptr(5),
+			CacheReadTokens:  tokenusage.Ptr(10),
+			CacheWriteTokens: tokenusage.Ptr(2),
+		},
+	}
+	second := &agent.SessionResult{
+		InputTokens:     35,
+		OutputTokens:    9,
+		AppliedProvider: "openai",
+		Usage: &tokenusage.Counts{
+			InputTokens:     tokenusage.Ptr(35),
+			OutputTokens:    tokenusage.Ptr(9),
+			CacheReadTokens: tokenusage.Ptr(4),
+		},
+	}
+
+	got := aggregateAgentJudgeSessions(first, second, agentJudgeCorrectionIndependent)
+	if got.Usage == nil || got.Usage.InputTokens == nil || *got.Usage.InputTokens != 55 ||
+		got.Usage.OutputTokens == nil || *got.Usage.OutputTokens != 14 ||
+		got.Usage.CacheReadTokens == nil || *got.Usage.CacheReadTokens != 14 ||
+		got.Usage.CacheWriteTokens == nil || *got.Usage.CacheWriteTokens != 2 {
+		t.Fatalf("aggregated usage = %#v", got.Usage)
+	}
+	if got.Model != "judge-model" || got.AppliedProvider != "openai" {
+		t.Fatalf("identity was not retained: model=%q provider=%q", got.Model, got.AppliedProvider)
+	}
+}
+
+func TestAggregateAgentJudgeSessionsUsageByModel(t *testing.T) {
+	t.Parallel()
+
+	first := &agent.SessionResult{
+		Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: "original", Turn: 1}},
+		UsageByModel: []tokenusage.ModelUsage{
+			{Model: "model-a", Counts: tokenusage.Counts{InputTokens: tokenusage.Ptr(100), OutputTokens: tokenusage.Ptr(10)}},
+			{Model: "model-first-only", Counts: tokenusage.Counts{InputTokens: tokenusage.Ptr(7)}},
+		},
+	}
+
+	t.Run("independent sums matching models and keeps first-only models", func(t *testing.T) {
+		t.Parallel()
+		assertUsageByModelIndependentSum(t, first)
+	})
+
+	t.Run("missing second attempt marks per-model rows partial without mutating first", func(t *testing.T) {
+		t.Parallel()
+		assertUsageByModelMissingSecondAttempt(t, first)
+	})
+
+	t.Run("second attempt without usage marks per-model rows partial without mutating first", func(t *testing.T) {
+		t.Parallel()
+		assertUsageByModelSecondAttemptWithoutUsage(t)
+	})
+
+	t.Run("first attempt without per-model breakdown marks merged rows partial", func(t *testing.T) {
+		t.Parallel()
+		assertUsageByModelFirstAttemptWithoutBreakdown(t)
+	})
+
+	t.Run("resumed cumulative transcript takes per-model max and keeps first-only models", func(t *testing.T) {
+		t.Parallel()
+		assertUsageByModelResumedCumulative(t, first)
+	})
+}
+
+func assertUsageByModelIndependentSum(t *testing.T, first *agent.SessionResult) {
+	t.Helper()
+
+	second := &agent.SessionResult{
+		Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: "correction", Turn: 1}},
+		UsageByModel: []tokenusage.ModelUsage{
+			{Model: "model-a", Counts: tokenusage.Counts{InputTokens: tokenusage.Ptr(50), OutputTokens: tokenusage.Ptr(5)}},
+		},
+	}
+	got := aggregateAgentJudgeSessions(first, second, agentJudgeCorrectionIndependent)
+	assertModelUsage(t, got.UsageByModel, map[string]int{
+		"model-a":          150,
+		"model-first-only": 7,
+	})
+	if got.UsageByModel[0].OutputTotal() != 15 {
+		t.Fatalf("model-a output = %d, want 15", got.UsageByModel[0].OutputTotal())
+	}
+	for _, entry := range got.UsageByModel {
+		if entry.Partial {
+			t.Fatalf("both attempts broke usage down by model, row must stay complete: %#v", entry)
+		}
+	}
+}
+
+func assertUsageByModelMissingSecondAttempt(t *testing.T, first *agent.SessionResult) {
+	t.Helper()
+
+	got := aggregateAgentJudgeSessions(first, nil, agentJudgeCorrectionIndependent)
+	if len(got.UsageByModel) != 2 {
+		t.Fatalf("per-model rows = %#v, want 2", got.UsageByModel)
+	}
+	for _, entry := range got.UsageByModel {
+		if !entry.Partial {
+			t.Fatalf("per-model row must be partial: %#v", entry)
+		}
+	}
+	if got.UsageByModel[0].InputTotal() != 100 || got.UsageByModel[1].InputTotal() != 7 {
+		t.Fatalf("per-model counts changed: %#v", got.UsageByModel)
+	}
+	if first.UsageByModel[0].Partial {
+		t.Fatal("aggregation must not mutate the first attempt's per-model usage")
+	}
+}
+
+func assertUsageByModelSecondAttemptWithoutUsage(t *testing.T) {
+	t.Helper()
+
+	firstWithUsage := &agent.SessionResult{
+		Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: "original", Turn: 1}},
+		Usage: &tokenusage.Counts{
+			InputTokens: tokenusage.Ptr(100),
+		},
+		UsageByModel: []tokenusage.ModelUsage{
+			{Model: "model-a", Counts: tokenusage.Counts{InputTokens: tokenusage.Ptr(100)}},
+		},
+	}
+	second := &agent.SessionResult{
+		Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: "correction", Turn: 1}},
+	}
+	got := aggregateAgentJudgeSessions(firstWithUsage, second, agentJudgeCorrectionIndependent)
+	if got.Usage == nil || !got.Usage.Partial {
+		t.Fatalf("combined usage must stay partial: %#v", got.Usage)
+	}
+	if got.Usage.InputTokens == nil || *got.Usage.InputTokens != 100 {
+		t.Fatalf("combined usage input = %#v, want 100", got.Usage)
+	}
+	if len(got.UsageByModel) != 1 {
+		t.Fatalf("per-model rows = %#v, want 1", got.UsageByModel)
+	}
+	for _, entry := range got.UsageByModel {
+		if !entry.Partial {
+			t.Fatalf("per-model row must be partial: %#v", entry)
+		}
+	}
+	if got.UsageByModel[0].InputTotal() != 100 {
+		t.Fatalf("per-model counts changed: %#v", got.UsageByModel)
+	}
+	if firstWithUsage.Usage.Partial || firstWithUsage.UsageByModel[0].Partial {
+		t.Fatal("aggregation must not mutate the first attempt's per-model usage")
+	}
+}
+
+func assertUsageByModelFirstAttemptWithoutBreakdown(t *testing.T) {
+	t.Helper()
+
+	withoutBreakdown := &agent.SessionResult{
+		Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: "original", Turn: 1}},
+		Usage: &tokenusage.Counts{
+			InputTokens: tokenusage.Ptr(100),
+		},
+	}
+	second := &agent.SessionResult{
+		Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: "correction", Turn: 1}},
+		Usage: &tokenusage.Counts{
+			InputTokens: tokenusage.Ptr(50),
+		},
+		UsageByModel: []tokenusage.ModelUsage{
+			{Model: "model-a", Counts: tokenusage.Counts{InputTokens: tokenusage.Ptr(50)}},
+		},
+	}
+	got := aggregateAgentJudgeSessions(withoutBreakdown, second, agentJudgeCorrectionIndependent)
+	row, ok := modelUsageEntry(got.UsageByModel, "model-a")
+	if !ok {
+		t.Fatalf("per-model rows = %#v, want model-a", got.UsageByModel)
+	}
+	if !row.Partial {
+		t.Fatalf("per-model row must be partial: %#v", row)
+	}
+	if row.InputTotal() != 50 {
+		t.Fatalf("per-model counts changed: %#v", row)
+	}
+}
+
+func assertUsageByModelResumedCumulative(t *testing.T, first *agent.SessionResult) {
+	t.Helper()
+
+	cumulative := &agent.SessionResult{
+		Transcript: append(append(transcript.Transcript(nil), first.Transcript...),
+			transcript.Message{Role: transcript.RoleAssistant, Content: "valid", Turn: 2}),
+		UsageByModel: []tokenusage.ModelUsage{
+			{Model: "model-a", Counts: tokenusage.Counts{InputTokens: tokenusage.Ptr(150), OutputTokens: tokenusage.Ptr(12)}},
+			{Model: "model-second-only", Counts: tokenusage.Counts{InputTokens: tokenusage.Ptr(9)}},
+		},
+	}
+	got := aggregateAgentJudgeSessions(first, cumulative, agentJudgeCorrectionResumed)
+	assertModelUsage(t, got.UsageByModel, map[string]int{
+		"model-a":           150,
+		"model-first-only":  7,
+		"model-second-only": 9,
+	})
+	if got.UsageByModel[0].OutputTotal() != 12 {
+		t.Fatalf("model-a output = %d, want cumulative max 12", got.UsageByModel[0].OutputTotal())
+	}
+	for _, entry := range got.UsageByModel {
+		if entry.Partial {
+			t.Fatalf("both attempts broke usage down by model, row must stay complete: %#v", entry)
+		}
+	}
+}
+
+func modelUsageEntry(entries []tokenusage.ModelUsage, model string) (tokenusage.ModelUsage, bool) {
+	for _, entry := range entries {
+		if entry.Model == model {
+			return entry, true
+		}
+	}
+	return tokenusage.ModelUsage{}, false
+}
+
+func assertModelUsage(t *testing.T, entries []tokenusage.ModelUsage, wantInput map[string]int) {
+	t.Helper()
+	if len(entries) != len(wantInput) {
+		t.Fatalf("per-model rows = %#v, want %d rows", entries, len(wantInput))
+	}
+	for _, entry := range entries {
+		want, ok := wantInput[entry.Model]
+		if !ok || entry.InputTotal() != want {
+			t.Fatalf("per-model entry = %#v, want input %d for model %q", entry, want, entry.Model)
+		}
+	}
+}
+
+func TestAgentJudgeRetryFailurePreservesAttemptUsage(t *testing.T) {
+	t.Parallel()
+
+	first := &agent.SessionResult{
+		FinalMessage: `{"results":null}`,
+		Usage: &tokenusage.Counts{
+			InputTokens:     tokenusage.Ptr(10),
+			OutputTokens:    tokenusage.Ptr(2),
+			CacheReadTokens: tokenusage.Ptr(4),
+		},
+	}
+	second := &agent.SessionResult{
+		FinalMessage: "still invalid",
+		Usage: &tokenusage.Counts{
+			InputTokens:      tokenusage.Ptr(7),
+			OutputTokens:     tokenusage.Ptr(1),
+			CacheWriteTokens: tokenusage.Ptr(3),
+		},
+	}
+	ag := &mockJudgeTestAgent{scriptedResults: []*agent.SessionResult{first, second}}
+	j := NewAgentJudge(ag, &mockJudgeTestRuntime{}, "test-model", []string{"quality"}, nil, 0)
+
+	_, err := j.Evaluate(context.Background(), Input{FinalMessage: "test"})
+	if err == nil {
+		t.Fatal("expected the failed correction retry to return an error")
+	}
+	session := SessionResultFromError(err)
+	if session == nil || session.Usage == nil {
+		t.Fatalf("failed retry lost session usage: %#v", session)
+	}
+	if session.Usage.InputTokens == nil || *session.Usage.InputTokens != 17 ||
+		session.Usage.OutputTokens == nil || *session.Usage.OutputTokens != 3 ||
+		session.Usage.CacheReadTokens == nil || *session.Usage.CacheReadTokens != 4 ||
+		session.Usage.CacheWriteTokens == nil || *session.Usage.CacheWriteTokens != 3 {
+		t.Fatalf("failed retry usage = %#v", session.Usage)
+	}
+}
+
+func TestAgentJudgeCorrectionWithoutSessionMarksKnownUsagePartial(t *testing.T) {
+	t.Parallel()
+
+	first := &agent.SessionResult{
+		FinalMessage: `{"results":null}`,
+		Usage: &tokenusage.Counts{
+			InputTokens:  tokenusage.Ptr(12),
+			OutputTokens: tokenusage.Ptr(3),
+			TotalTokens:  tokenusage.Ptr(15),
+		},
+	}
+	ag := &mockJudgeTestAgent{
+		scriptedResults: []*agent.SessionResult{first, nil},
+		scriptedErrors:  []error{nil, errors.New("correction timed out")},
+	}
+	j := NewAgentJudge(ag, &mockJudgeTestRuntime{}, "test-model", []string{"quality"}, nil, 0)
+
+	_, err := j.Evaluate(context.Background(), Input{FinalMessage: "test"})
+	if err == nil {
+		t.Fatal("expected correction failure")
+	}
+	session := SessionResultFromError(err)
+	if session == nil || session.Usage == nil {
+		t.Fatalf("failed correction lost first-attempt usage: %#v", session)
+	}
+	if !session.Usage.Partial ||
+		session.Usage.InputTokens == nil || *session.Usage.InputTokens != 12 ||
+		session.Usage.OutputTokens == nil || *session.Usage.OutputTokens != 3 ||
+		session.Usage.TotalTokens == nil || *session.Usage.TotalTokens != 15 {
+		t.Fatalf("partial usage = %#v", session.Usage)
+	}
+	if first.Usage.Partial {
+		t.Fatal("aggregation must not mutate the first attempt's usage")
+	}
 }
 
 func TestBuildAgentJudgeCorrectionPromptEscapesValidationError(t *testing.T) {

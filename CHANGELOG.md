@@ -24,10 +24,264 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Take the `benchmark.json` pass-rate delta over the cases graded in both
+  configurations. A `without_skill` run that errored or was skipped before
+  grading counted as 0%, which credited the skill with the baseline's failure;
+  the delta is `n/a` when no case was graded in both. When the delta covers
+  fewer runs than the with-skill summary, `benchmark.json` `notes` and
+  `benchmark.md` say how many.
+
+### Changed
+
+- Correct the writing-evals guide (English and Chinese): an omitted
+  `cases.defaults.max_turns` defaults to 10, not 12.
+
+### Security
+
+- Redact resolved credentials and common token formats from Agent session
+  artifacts, transcripts, diagnostics, judge context and evaluation reports.
+  Evaluation CI workflows now sanitize artifacts before uploading and block
+  uploads when sanitization fails.
+
+- Keep prompt files and the other files skill-up uploads to the workspace's
+  `.skill-up/` directory inside the workspace with the `none` runtime. A link
+  left there by an earlier agent turn could redirect the next upload and
+  overwrite a host file. A linked file is now replaced, and a linked directory
+  that leads out of the workspace fails the upload.
+
+### Documentation
+
+- The Chinese CLI reference and the `skill-upper` CLI reference now list the
+  `markdown` format of `skill-up report`, as the English page already did.
+
+### Fixed
+
+- An OpenSandbox `request_timeout_seconds` that is negative or not a whole
+  number, such as `"15m"`, now logs a warning that names the key, the ignored
+  value and the 30-second default used instead. The default used to apply
+  without a message.
+
+- Use prompt-file delivery for resumed Codex turns when the message exceeds
+  the inline limit or the target is Windows, as the first turn and the other
+  resumable engines already do. Follow-up messages were always inline, so on
+  Windows targets they could be truncated near 8 KiB, and the turn recorded no
+  prompt delivery metadata.
+
+- `benchmark.json` now records `errors: 1` for a run that ended in ERROR, such
+  as an agent crash or a judge error. The field was always 0, so the file did
+  not say that a run had errored. Pass rates and deltas are unchanged.
+
+- Reject `turn_response_contains`, `turn_response_not_contains`,
+  `tool_called_in_turn` and `tool_not_called_in_turn` on a case with only
+  `input.prompt`. Such a case records no turn results, so in `success` the rule
+  always failed and in `failure` it never matched: a forbidden response or tool
+  call passed silently. `validate` and `run` now name the rule and ask for
+  `input.turns` or `user_simulator.scenario`, including when the rule comes
+  from a judge in `eval.yaml`.
+
+- `agent_judge` is now told when `judge.context.limits.workspace_diff_max_lines`
+  drops lines from the workspace diff, and the context manifest records
+  `truncated: true` with the full diff size in `original_bytes`. The cut diff
+  used to be presented as complete. The lines that are kept are unchanged.
+
+- `collect_artifacts` patterns with a leading `./`, such as `./out/*.md`, now
+  match workspace files; they used to collect nothing. `skill-up validate` now
+  rejects a pattern that starts with `/` or contains a `..` segment. Such a
+  pattern usually collected nothing, but one with brace alternatives, such as
+  `{out,tmp/../out}/*.md`, could still match through its other alternative;
+  it is now rejected as a whole and should be written as `out/*.md`.
+
+- A case's `eval_metadata.json` keeps its assertions when the `without_skill`
+  run of a benchmark ends in an error before grading. It used to record
+  `"assertions": null` even though the `with_skill` run had been graded.
+
+## [1.0.0] - 2026-12-22
+
+### Security
+
+- Omit potentially sensitive agent error text from `agent_judge` recovery
+  warnings while retaining the recovery reason and timeout details.
+- Bump the documentation site's `vite` override to `6.4.6` to address
+  GHSA-p4f5-76q4-ffq7 while retaining VitePress 1.x.
+
+### Added
+
+- Support `schema_version: v1` as the current evaluation configuration schema
+  and default output for `skill-up init`, `skill-up import`, and embedded
+  defaults. Existing `schema_version: v1alpha1` files remain accepted with a
+  deprecation warning.
+
+- Report token usage by role and configuration, including the evaluated agent,
+  each judge, and the multi-turn user simulator.
+- Run skills with an installed Kiro CLI using `--engine kiro`, including
+  multi-turn conversations that resume by session ID. Use the optional
+  `trust_tools` engine kwarg to approve selected tools in headless mode.
+  Existing custom wrappers named `kiro` or `kiro-cli` must use a different name.
+
+- Run skills with an installed GitHub Copilot CLI using `--engine copilot`
+  (alias `copilot-cli`), including multi-turn session resume, workspace skills
+  under `.github/skills/`, per-run MCP configuration, BYOK through
+  `COPILOT_PROVIDER_*` environment variables, and token totals from
+  `--usage-output-file`. Existing custom wrappers named `copilot` or
+  `copilot-cli` must use a different name. Prompts over 120 KiB are rejected
+  because the CLI only accepts a prompt as one `-p` argument, including when it
+  is read from a file.
+- Run skills with an installed Antigravity CLI using `--engine antigravity`
+  (aliases `antigravity-cli` and `agy`), including the pinned 1.6.0 build,
+  multi-turn conversation resume, workspace skills under `.agents/skills/`,
+  per-runtime MCP configuration, OpenAI-compatible gateway and Gemini
+  credentials, and cumulative-to-per-turn usage deltas. Existing custom
+  wrappers named `antigravity`, `antigravity-cli`, or `agy` must use a
+  different name. Windows is not supported.
+- Mocked MCP tool responses accept a `| json` filter on a `params` placeholder:
+  `{{params.tags | json}}` inserts the argument as JSON text, such as
+  `["bug","p1"]`, where the plain placeholder inserts `bug,p1` and shows an
+  object as `[object Object]`. Plain placeholders render as before.
+
+### Changed
+
+- Graduate the `codex-skill-up` and `@alibaba/dsh-skill-up` host plugins and the
+  `schemas/skill-observation` contract to `1.0.0` / `v1`, while retaining
+  backward-compatible reading of legacy `v1alpha1` local observations. Update
+  the DSH plugin host peer set to `@deepseek-ai/dsh-*` `0.3.0-rc.3` and
+  `@deepseek-ai/cordis` `4.2.1`.
+
+- `skill-up run --dry-run` now rejects an unsupported `--format`, as a real
+  run already did. It used to print the plan and exit 0.
+- Migrate repository examples, `skills/skill-upper`, `e2e/testdata`, and
+  documentation guides to `schema_version: v1`.
+- Update the OpenAI Go SDK to `3.111.0` and OpenTelemetry packages to `1.48.0`.
+
+### Removed
+
+- Remove the unused legacy `engine.entry` and `engine.model.params` YAML fields
+  (including under `judge.engine`). Both fields were previously accepted as
+  no-ops with migration warnings and are now rejected by strict config decoding.
+  Use `engine.custom.local.command` and `args` for custom executables, and
+  `engine.kwargs` or `engine.custom.kwargs` for adapter-specific options.
+
+### Fixed
+
+- Use the sole unnamed regex group for a multi-turn capture when another named
+  group precedes it and no group is named `value`.
+
+- `skill-up validate <skill dir>` and `skill-up list-cases <skill dir>` now
+  read `<skill dir>/evals/eval.yaml`, as `skill-up run <skill dir>` already
+  does, instead of failing with "is a directory".
+
+- `skill-up validate` now rejects a real MCP server with an unknown
+  `transport` (such as `htpp`), or with no `endpoint` for HTTP or no `command`
+  for stdio, which `run` rejected in every case that installs it. Values a
+  `config_ref` file or an environment variable supplies are still checked only
+  at run time, and a real server that every case replaces is not checked.
+
 - Show input and output token statistics in the HTML benchmark table, including
   the delta when a baseline is present.
 
+- A multi-turn case is now judged on the reply of the last turn that ran,
+  whatever the engine returned: the turn that failed its `post_condition`
+  under `on_fail: skip_remaining`, or the final turn when every turn
+  completed. When that turn's reply was missing from the transcript, an
+  earlier turn's reply could be judged instead, so a case could pass or fail
+  on the wrong reply.
+
+- The Codex plugin now appends a case on its own line when `eval.yaml`
+  ends with a case path and has no final newline.
+
+- Reject empty Anthropic imports before creating output directories or replacing `eval.yaml`.
+
+- Claude Code, Qoder and Qwen Code session files no longer stop parsing at
+  the first line over 1 MiB, such as an image returned by a tool. Everything
+  after that line used to be dropped without a warning, so a Claude Code run
+  could be graded on an empty final answer. Session lines up to 16 MiB, the
+  Codex default, are now read. A longer line stops parsing with a warning that
+  names the file and the line number.
+
+- `skill-up run --auto <skill>/evals/evals.json` now runs that `evals.json`
+  when `evals/eval.yaml` also exists, as it does after `skill-up import`. It
+  used to run `eval.yaml` instead. A path to `evals.json` or `eval.yaml` given
+  to `--auto` now runs that file; `eval.yaml` is still preferred when the
+  argument is a skill directory or is omitted.
+
+- The HTML report no longer says feedback was saved when the server rejects
+  it. Opened from a plain static file server, both the autosave and the
+  final submit got an HTTP error, yet the page showed "Saved" and downloaded
+  no copy. Any non-2xx response now takes the existing download fallback, and
+  the closing dialog says the server couldn't save the feedback and that a
+  download of `feedback.json` was requested. The comparison view, which only
+  downloads feedback, names its download instead of saying it was saved.
+
 - Show the recorded reason for a skipped case in the HTML report's grading details.
+
+- The Markdown report from `skill-up report --format markdown` now names the
+  configuration after the case ID in each case heading when the results hold
+  more than one, such as `### c1 (with_skill)` and `### c1 (without_skill)`
+  for a benchmark run, where both runs of a case had the same heading. A
+  report with a single configuration is unchanged.
+
+- `skill-up compare` no longer reports identical start and end times as
+  changed. Timestamps whose UTC offset is not a whole number of hours, such
+  as `+05:30` or `+05:45`, could be marked `"changed": true` even when a
+  result file was compared with itself. Timestamps are now compared as
+  instants in every output format.
+
+- MCP endpoints can now start with a braced environment variable followed
+  by a path, such as `${MCP_BASE}/tools`.
+
+- `skill-up compare --max-token-increase-percent` no longer fails a token
+  increase that equals the limit. Going from 100 to 107 tokens with a limit
+  of 7 was reported as "7.00% exceeds limit 7.00%" because of floating-point
+  rounding.
+
+- Keep multiline evidence and literal pipes inside their cells in the
+  `benchmark.md` expectations table. Regex assertions keep a visible `\|`,
+  inline code such as `` `make 2>&1` `` shows its characters as written, and
+  existing Markdown escapes such as `\*` keep working.
+
+- Show `prompt changed` in text comparisons when a shared case's recorded
+  prompts differ, even if its pass/fail status stayed the same.
+
+- `skill-up run --runtime docker` or `--runtime opensandbox` now rejects
+  `environment.agent_home: temporary`, as the same setting in `eval.yaml`
+  already did. A dry run with the override used to accept it, and the real
+  run failed later in the runtime.
+
+- `skill-up init` now rejects positional arguments. `skill-up init team.yaml`
+  used to ignore the file name and write the default template; the source
+  file is selected with `--config`.
+
+- A truncated judge context excerpt no longer ends in the middle of a UTF-8
+  character. With a byte limit that fell inside a multibyte character, the
+  judge prompt carried an invalid byte sequence that showed up as `�`.
+
+- `skill-up debug judge` now applies a script judge's `timeout_seconds`. The
+  debug command dropped it, so a script that ran past its deadline still
+  passed.
+
+- Keep previously collected artifacts and download readable matches when the
+  workspace file listing is incomplete.
+
+### Upgrade notes and known limitations
+
+- **Schema version (`v1`):** `schema_version: v1` is now the current evaluation
+  configuration schema and default output for `skill-up init`, `skill-up import`,
+  and embedded defaults. Existing `schema_version: v1alpha1` files remain
+  accepted with a deprecation warning.
+- **Removed legacy YAML fields (breaking):** `engine.entry` and
+  `engine.model.params` (including under `judge.engine`), which were previously
+  accepted as no-ops with migration warnings, are removed and now rejected by
+  strict YAML decoding. Migrate to `engine.custom.local.command` / `args` and
+  `engine.kwargs` / `engine.custom.kwargs`, and run `skill-up validate` on each
+  suite before upgrading.
+- **New built-in engine names:** `kiro` / `kiro-cli` and `copilot` /
+  `copilot-cli` are now reserved built-in engines. Existing custom engine
+  wrappers using those names must be renamed.
+- **Host plugins (`1.0.0` / `v1`):** `codex-skill-up` and
+  `@alibaba/dsh-skill-up` now emit `schema_version: v1` observations while
+  continuing to load legacy `v1alpha1` local observations without data loss.
+- **GitHub Action availability:** the official Action's pinned runner image
+  (`action.yml`) is synchronized in a follow-up PR after the `v1.0.0` CLI
+  release artifacts are published.
 
 ## [0.17.0] - 2026-12-08
 
@@ -161,6 +415,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--dangerously-bypass-approvals-and-sandbox`, on the host. Resumed turns now
   use the first turn's choice, including `bypass_sandbox`, and keep the
   approvals for the MCP servers skill-up installed.
+- Preserve text and tool event order within a Qwen session message. Judges see
+  the last visible assistant text fragment rather than concatenated fragments.
+  If the transcript ends with a tool event, the final message is the last
+  visible text before it. Splitting text around a tool call still counts as
+  one turn.
 - Use prompt-file delivery for resumed Claude Code and Qoder turns when the
   prompt exceeds the inline limit or the target is Windows, preserving prompt
   delivery metadata and failing before execution if the file cannot be uploaded.
@@ -1211,7 +1470,8 @@ The `v0.5.0` release tag is available at
   project and delivers the end-to-end capability to declare eval environments,
   run cases and emit structured reports as described in [README.md](README.md).
 
-[Unreleased]: https://github.com/alibaba/skill-up/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/alibaba/skill-up/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/alibaba/skill-up/releases/tag/v1.0.0
 [0.17.0]: https://github.com/alibaba/skill-up/releases/tag/v0.17.0
 [0.16.0]: https://github.com/alibaba/skill-up/releases/tag/v0.16.0
 [0.15.0]: https://github.com/alibaba/skill-up/releases/tag/v0.15.0

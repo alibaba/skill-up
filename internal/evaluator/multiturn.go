@@ -18,6 +18,7 @@ import (
 	"github.com/alibaba/skill-up/internal/judge"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/internal/usersimulator"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -72,6 +73,8 @@ type multiTurnState struct {
 	sessionTranscript transcript.Transcript
 	inputTokens       int
 	outputTokens      int
+	usage             *tokenusage.Counts
+	usageBase         *tokenusage.Counts
 	tokenBaseIn       int
 	tokenBaseOut      int
 	durationMs        int64
@@ -88,16 +91,61 @@ func (e *defaultEvaluator) executeMultiTurn(
 	runAgent agent.Agent,
 	agentExecOpts agent.ExecOptions,
 ) ([]TurnResult, *agent.SessionResult, error) {
+	turns, aggregate, _, err := e.executeMultiTurnWithUsage(ctx, rt, caseCfg, runAgent, agentExecOpts)
+	return turns, aggregate, err
+}
+
+type simulatorUsageCollector struct {
+	used    bool
+	entries []tokenusage.Entry
+}
+
+func (c *simulatorUsageCollector) record(entry *tokenusage.Entry) {
+	c.used = true
+	var copied tokenusage.Entry
+	if entry == nil {
+		copied = tokenusage.Entry{Role: tokenusage.RoleUserSimulator}
+	} else {
+		copied = *entry
+		if copied.Role == "" {
+			copied.Role = tokenusage.RoleUserSimulator
+		}
+	}
+	merged := tokenusage.MergeReports(
+		&tokenusage.Report{UserSimulator: c.entries},
+		&tokenusage.Report{UserSimulator: []tokenusage.Entry{copied}},
+	)
+	c.entries = merged.UserSimulator
+}
+
+func (c *simulatorUsageCollector) result() []tokenusage.Entry {
+	if !c.used {
+		return nil
+	}
+	if len(c.entries) > 0 {
+		return c.entries
+	}
+	return []tokenusage.Entry{{Role: tokenusage.RoleUserSimulator}}
+}
+
+func (e *defaultEvaluator) executeMultiTurnWithUsage(
+	ctx context.Context,
+	rt runtime.Runtime,
+	caseCfg *config.CaseConfig,
+	runAgent agent.Agent,
+	agentExecOpts agent.ExecOptions,
+) ([]TurnResult, *agent.SessionResult, []tokenusage.Entry, error) {
 	turns, maxTurns, autonomous, simulator, err := e.prepareConversation(caseCfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	resumer, state, requireSessionID, resultsAreIncremental, err := prepareMultiTurnExecution(runAgent, len(turns))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	var lastSessionResult *agent.SessionResult
+	var simUsage simulatorUsageCollector
 
 	for i := 0; i < len(turns); i++ {
 		turn := turns[i]
@@ -107,9 +155,9 @@ func (e *defaultEvaluator) executeMultiTurn(
 		if autonomous && i > 0 {
 			origin = "simulated"
 		}
-		content, source, err := resolveTurnMessage(ctx, state, turn, turnNum, origin, simulator, caseCfg.UserSimulator)
+		content, source, err := resolveTurnMessage(ctx, state, turn, turnNum, origin, simulator, caseCfg.UserSimulator, &simUsage)
 		if err != nil {
-			return state.turnResults, buildAggregateResult(state, lastSessionResult), err
+			return state.turnResults, buildAggregateResult(state, lastSessionResult), simUsage.result(), err
 		}
 
 		step := configuredTurn{
@@ -121,31 +169,32 @@ func (e *defaultEvaluator) executeMultiTurn(
 		var stepErr error
 		lastSessionResult, stop, stepErr = e.executeConfiguredTurn(ctx, rt, resumer, agentExecOpts, state, step)
 		if stepErr != nil || stop {
-			return state.turnResults, buildAggregateResult(state, lastSessionResult), stepErr
+			return state.turnResults, buildAggregateResult(state, lastSessionResult), simUsage.result(), stepErr
 		}
 		if autonomous {
-			decision, simErr := simulator.Next(ctx, caseCfg.UserSimulator.Scenario, "Generate the next user message or stop.", simulatorHistory(state.turnResults), usersimulator.MayStop)
+			decision, entry, simErr := simulator.Next(ctx, caseCfg.UserSimulator.Scenario, "Generate the next user message or stop.", simulatorHistory(state.turnResults), usersimulator.MayStop)
+			simUsage.record(entry)
 			if simErr != nil {
-				return state.turnResults, buildAggregateResult(state, lastSessionResult), fmt.Errorf("turn %d user simulation: %w", turnNum, simErr)
+				return state.turnResults, buildAggregateResult(state, lastSessionResult), simUsage.result(), fmt.Errorf("turn %d user simulation: %w", turnNum, simErr)
 			}
 			if decision.Action == "stop" {
 				state.turnResults[len(state.turnResults)-1].StopReason = decision.Reason
 				break
 			}
 			if turnNum >= maxTurns {
-				return state.turnResults, buildAggregateResult(state, lastSessionResult), fmt.Errorf("user simulation reached max_turns=%d", maxTurns)
+				return state.turnResults, buildAggregateResult(state, lastSessionResult), simUsage.result(), fmt.Errorf("user simulation reached max_turns=%d", maxTurns)
 			}
 			if state.sessionID == "" {
 				err := fmt.Errorf("case %s turn %d: engine returned no session_id; turn %d cannot resume", caseCfg.ID, turnNum, turnNum+1)
 				state.turnResults[len(state.turnResults)-1].Status = TurnError
 				state.turnResults[len(state.turnResults)-1].Reason = err.Error()
-				return state.turnResults, buildAggregateResult(state, lastSessionResult), err
+				return state.turnResults, buildAggregateResult(state, lastSessionResult), simUsage.result(), err
 			}
 			turns = append(turns, config.Turn{Role: "user", Content: decision.Message})
 		}
 	}
 
-	return state.turnResults, buildAggregateResult(state, lastSessionResult), nil
+	return state.turnResults, buildAggregateResult(state, lastSessionResult), simUsage.result(), nil
 }
 
 func (e *defaultEvaluator) prepareConversation(caseCfg *config.CaseConfig) ([]config.Turn, int, bool, usersimulator.Simulator, error) {
@@ -233,7 +282,7 @@ func (e *defaultEvaluator) executeConfiguredTurn(ctx context.Context, rt runtime
 	return lastResult, false, nil
 }
 
-func resolveTurnMessage(ctx context.Context, state *multiTurnState, turn config.Turn, turnNum int, origin string, simulator usersimulator.Simulator, scenario *config.UserSimulatorScenario) (content string, source string, err error) {
+func resolveTurnMessage(ctx context.Context, state *multiTurnState, turn config.Turn, turnNum int, origin string, simulator usersimulator.Simulator, scenario *config.UserSimulatorScenario, simUsage *simulatorUsageCollector) (content string, source string, err error) {
 	if scenario != nil && turnNum > 1 && state.sessionID == "" {
 		return "", "", fmt.Errorf("turn %d: engine returned no session_id; simulator-backed follow-up cannot resume", turnNum)
 	}
@@ -252,7 +301,8 @@ func resolveTurnMessage(ctx context.Context, state *multiTurnState, turn config.
 	if err != nil {
 		return "", "", err
 	}
-	decision, err := simulator.Next(ctx, scenario.Scenario, instruction, simulatorHistory(state.turnResults), usersimulator.MustReply)
+	decision, entry, err := simulator.Next(ctx, scenario.Scenario, instruction, simulatorHistory(state.turnResults), usersimulator.MustReply)
+	simUsage.record(entry)
 	if err != nil {
 		return "", "", fmt.Errorf("turn %d user simulation: %w", turnNum, err)
 	}
@@ -351,6 +401,8 @@ func recordTurnExecutionError(
 	rawResult := sessionResult
 	if sessionResult != nil {
 		sessionResult = absorbTurnSession(ctx, state, sessionResult, meta)
+	} else if state.usage != nil {
+		state.usage.Partial = true
 	}
 	tr := buildTurnResult(meta.turnNum, content, sessionResult)
 	tr.Source = source
@@ -795,42 +847,26 @@ func jsonPathValueString(value any) (string, error) {
 }
 
 // extractCaptureValue retrieves the captured value from a regex match.
-// It prefers a named group "value"; if absent, requires exactly one capture
-// group (ambiguity from multiple unnamed groups is an error).
+// It prefers a named group "value"; otherwise it uses the sole unnamed group.
 func extractCaptureValue(re *regexp.Regexp, match []string) (string, error) {
-	// Try named group "value" first.
-	for i, name := range re.SubexpNames() {
-		if name == "value" && i < len(match) {
-			return match[i], nil
+	var unnamedCount, unnamedIndex int
+	for i, name := range re.SubexpNames()[1:] {
+		switch name {
+		case "value":
+			return match[i+1], nil
+		case "":
+			unnamedCount++
+			unnamedIndex = i + 1
 		}
 	}
-	// Count unnamed capture groups (SubexpNames()[0] is always the full match, skip it).
-	unnamedCount := countUnnamedGroups(re)
-	if unnamedCount == 0 {
+	switch unnamedCount {
+	case 0:
 		return "", errors.New("pattern has no capture groups; use (?P<value>...) or a single (...)")
-	}
-	if unnamedCount > 1 {
+	case 1:
+		return match[unnamedIndex], nil
+	default:
 		return "", fmt.Errorf("pattern has %d unnamed capture groups; use (?P<value>...) to disambiguate", unnamedCount)
 	}
-	// Exactly one unnamed group — use first non-empty submatch.
-	if len(match) > 1 {
-		return match[1], nil
-	}
-	return "", nil
-}
-
-// countUnnamedGroups counts capture groups that do not have a name.
-func countUnnamedGroups(re *regexp.Regexp) int {
-	count := 0
-	for i, name := range re.SubexpNames() {
-		if i == 0 {
-			continue // skip full match
-		}
-		if name == "" {
-			count++
-		}
-	}
-	return count
 }
 
 // handlePostCondition evaluates a turn's post_condition and handles failure.
@@ -883,6 +919,7 @@ func accumulatePerTurnMetrics(state *multiTurnState, result *agent.SessionResult
 	}
 	state.inputTokens += result.InputTokens
 	state.outputTokens += result.OutputTokens
+	state.usage = tokenusage.Sum(state.usage, contributorUsage(result.ReportedUsage()))
 	state.tokenBaseIn += result.InputTokens
 	state.tokenBaseOut += result.OutputTokens
 	state.durationMs += result.DurationMs
@@ -895,9 +932,54 @@ func accumulateCumulativeMetrics(state *multiTurnState, result *agent.SessionRes
 	}
 	state.inputTokens += max(result.InputTokens-state.tokenBaseIn, 0)
 	state.outputTokens += max(result.OutputTokens-state.tokenBaseOut, 0)
+	current := result.ReportedUsage()
+	state.usage = tokenusage.Sum(state.usage, contributorUsage(usageDelta(current, state.usageBase)))
+	state.usageBase = tokenusage.Max(state.usageBase, current)
 	state.tokenBaseIn = max(state.tokenBaseIn, result.InputTokens)
 	state.tokenBaseOut = max(state.tokenBaseOut, result.OutputTokens)
 	state.durationMs += result.DurationMs
+}
+
+func contributorUsage(counts *tokenusage.Counts) *tokenusage.Counts {
+	if counts == nil {
+		return &tokenusage.Counts{}
+	}
+	return counts
+}
+
+func usageDelta(current, base *tokenusage.Counts) *tokenusage.Counts {
+	if current == nil {
+		return nil
+	}
+	var baseInput, baseOutput, baseCacheRead, baseCacheWrite, baseTotal *int
+	if base != nil {
+		baseInput, baseOutput = base.InputTokens, base.OutputTokens
+		baseCacheRead, baseCacheWrite, baseTotal = base.CacheReadTokens, base.CacheWriteTokens, base.TotalTokens
+	}
+	delta := tokenusage.Counts{
+		InputTokens:      deltaPtr(current.InputTokens, baseInput),
+		OutputTokens:     deltaPtr(current.OutputTokens, baseOutput),
+		CacheReadTokens:  deltaPtr(current.CacheReadTokens, baseCacheRead),
+		CacheWriteTokens: deltaPtr(current.CacheWriteTokens, baseCacheWrite),
+		TotalTokens:      deltaPtr(current.TotalTokens, baseTotal),
+		Partial:          current.Partial || (base != nil && base.Partial),
+		Aggregate:        current.Aggregate || (base != nil && base.Aggregate),
+	}
+	if !delta.Known() {
+		return nil
+	}
+	return &delta
+}
+
+func deltaPtr(current, base *int) *int {
+	if current == nil {
+		return nil
+	}
+	baseValue := 0
+	if base != nil {
+		baseValue = *base
+	}
+	return tokenusage.Ptr(max(*current-baseValue, 0))
 }
 
 func mergeTurnArtifacts(state *multiTurnState, result *agent.SessionResult) {
@@ -959,6 +1041,7 @@ func buildAggregateResult(state *multiTurnState, lastResult *agent.SessionResult
 			Transcript:   state.transcript,
 			InputTokens:  state.inputTokens,
 			OutputTokens: state.outputTokens,
+			Usage:        state.usage,
 			DurationMs:   state.durationMs,
 			Turns:        countCompletedTurns(state.turnResults),
 			Artifacts:    state.artifacts,
@@ -972,6 +1055,7 @@ func buildAggregateResult(state *multiTurnState, lastResult *agent.SessionResult
 	agg.Transcript = state.transcript
 	agg.InputTokens = state.inputTokens
 	agg.OutputTokens = state.outputTokens
+	agg.Usage = state.usage
 	agg.DurationMs = state.durationMs
 	agg.Turns = countCompletedTurns(state.turnResults)
 	if state.artifacts != nil {
@@ -1003,6 +1087,16 @@ func lastCompletedResponse(results []TurnResult) string {
 		}
 	}
 	return ""
+}
+
+// lastExecutedTurn returns the last turn that was not skipped, or nil.
+func lastExecutedTurn(results []TurnResult) *TurnResult {
+	for i := len(results) - 1; i >= 0; i-- {
+		if results[i].Status != TurnSkipped {
+			return &results[i]
+		}
+	}
+	return nil
 }
 
 // multiTurnStatus determines the overall case status from turn results.
@@ -1083,9 +1177,10 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 		defer cleanupArtifacts()
 	}
 
-	turnResults, aggregateSession, execErr := e.executeMultiTurn(ctx, rt, caseCfg, runAgent, agentExecOpts)
+	turnResults, aggregateSession, simulatorUsage, execErr := e.executeMultiTurnWithUsage(ctx, rt, caseCfg, runAgent, agentExecOpts)
 	result.TurnResults = turnResults
 	result.TurnsTotal = len(turnResults)
+	result.userSimulatorUsage = simulatorUsage
 	if len(turnResults) > 0 && turnResults[0].Content != "" {
 		result.Prompt = turnResults[0].Content
 	}
@@ -1133,6 +1228,13 @@ func (e *defaultEvaluator) executeMultiTurnCase(
 
 	// All turns completed (or completed + skipped with on_fail=skip_remaining
 	// that still produced judgeable data) — proceed to judge evaluation.
+	// Grade the last executed turn's reply, empty or not. That is the turn
+	// skip_remaining stopped on, or the final turn when all completed.
+	// Normalization keeps an earlier turn's reply when the last executed turn
+	// left no assistant text in the transcript.
+	if last := lastExecutedTurn(turnResults); last != nil {
+		result.FinalMessage = last.Response
+	}
 	turnsTotal := len(turnResults)
 	return e.evaluateCaseSession(ctx, rt, caseCfg, configName, judgeCfg, turnsTotal, runAgent, aggregateSession, result)
 }

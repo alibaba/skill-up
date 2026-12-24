@@ -41,6 +41,24 @@ Both are parsed by **`parseSessionFile`** in `internal/agent/claude_code.go` (`c
 - **Concurrent processes**: QoderCLI 1.1.21 has raced while extracting the fixed `/tmp/qodercli-natives-<version>-<platform>` directory; a root-owned remnant in an image can also cause `EPERM`. Three runs with QoderCLI 1.1.41 in the Aone component image completed two simultaneous cases on September 24, 2026. This is evidence for that image and version, not a general QoderCLI concurrency limit. Verify the case results and event log in each image before raising `cases.parallelism`; keep serial execution on an image that still shows native-extraction errors. `skill-up` does not add an agent-layer lock, so configured case parallelism remains effective.
 - **Artifacts**: `GeneratedFiles` includes the workspace `stdout.json`; when a session is found, its **absolute path** is appended. If no session is parsed, a minimal transcript is constructed from the JSON result's final message.
 
+#### GitHub Copilot CLI
+
+- **Engine and install**: `copilot` (alias `copilot-cli`), backed by the npm package `@github/copilot`. The default pinned version is `1.0.126`; installs use `--include=optional` after bootstrapping Node.js, and every run passes `--no-auto-update`. `installedCopilotVersionGuard` matches Copilot's trailing-period version banner (`GitHub Copilot CLI 1.0.126.`), which the generic version guard does not.
+- **Credentials**: BYOK uses `COPILOT_PROVIDER_BASE_URL`, `COPILOT_PROVIDER_TYPE=openai`, `COPILOT_PROVIDER_API_KEY`, and `COPILOT_MODEL`. The adapter deliberately writes no `providers.json`, so no API key is stored on disk; `--secret-env-vars COPILOT_PROVIDER_API_KEY` removes the key from tool and MCP child environments, and stdout/stderr are masked. Without BYOK variables, Copilot relies on the runtime-local GitHub login and receives `--model` when configured.
+- **Output and parsing**: `--output-format json` streams JSONL, while `--usage-output-file` supplies aggregate token totals. Tool status comes from `tool.execution_complete` (`success` and `error`), not the process exit code, because denied tools still exit 0. A resumed run emits `session.resume` instead of `session.start`, and `session.mcp_servers_loaded` may report `pending` for a connected server.
+- **Skills, MCP, and resume**: project skills install under `.github/skills/`. MCP servers are registered per-runtime and written only to a `0600` file inside a per-run `0700` `.skill-up-copilot-<uuid>/` directory passed with `--additional-mcp-config @file`; that directory is removed after the run. Multi-turn conversation uses `--resume <session-id>`.
+- **Tool policy**: runs pass `--allow-all-tools`, consistent with the other headless adapters. This is not a sandbox boundary: Copilot executes shell commands it classifies as read-only without approval even without allow rules. Run untrusted skills inside Docker or OpenSandbox.
+- **Artifacts**: `stdout.jsonl` in the output directory when configured, plus `usage.json` when `--usage-output-file` was produced.
+
+#### Antigravity CLI
+
+- **Engine and install**: `antigravity` (aliases `antigravity-cli` and `agy`), backed by the `agy` binary. The pinned version is `1.6.0` (build `1.6.0-6289397793030144`): installs download the versioned GCS tarball, verify its SHA512, and never run `install.sh`; every install and run sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Darwin/Linux only (`linux_amd64`, `linux_arm64`, `linux_amd64_musl`, `linux_arm64_musl`, `darwin_amd64`, `darwin_arm64`); Windows is unsupported and other `engine.version` values have no pinned artifact.
+- **Credentials**: uses `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_API_KEY`, `AGY_LLM_GATEWAY_MODELS`, and `AGY_LLM_GATEWAY_WIRE_PROTOCOL=openai` for OpenAI-compatible endpoints (or `GOOGLE_GEMINI_BASE_URL` and `GEMINI_API_KEY` with `--settings '{"modelProvider":"gemini"}'` for Gemini). Without credentials it delegates to the runtime's Antigravity login. Runtime baseline credentials from `environment.env` are read inside the target shell and fail closed on probe errors; captured stdout/stderr are masked.
+- **Output and parsing**: `--output-format stream-json` emits JSONL, and usage totals are cumulative and converted to per-turn deltas. Tool calls come from `step_update` events, and denied actions emit a warning.
+- **Skills, MCP, and resume**: project skills install under `.agents/skills/<name>/SKILL.md`. MCP servers are per-runtime in `<workspace>/.agents/mcp_config.json` (`0600`, directory `0700`), backed up before writing and restored or deleted after the run; restore failures delete the secret-bearing file and add a warning. MCP config containing a resolved model credential is rejected. Multi-turn conversation uses `--conversation <conversation-id>`.
+- **Tool policy**: every headless run passes `--dangerously-skip-permissions`, which approves every tool and is not a sandbox boundary. Run untrusted skills inside Docker or OpenSandbox.
+- **Limitations**: `environment.agent_home: temporary` is not supported, and the GitHub Action's `ENGINE_PROTOCOL` map does not include Antigravity.
+
 ## Architecture
 
 ```
@@ -50,6 +68,9 @@ internal/agent/
 ├── factory.go         # DetectAgent / DetectAgentWithResolvedConfig factory functions
 ├── claude_code.go     # ClaudeCodeAgent implementation
 ├── qodercli.go        # QoderCLIAgent implementation
+├── copilot.go         # GitHub Copilot CLI adapter and JSONL parser
+├── antigravity.go     # Antigravity CLI adapter and stream parser
+├── kiro.go            # Kiro CLI adapter and stream parser
 ├── codex.go           # CodexAgent implementation (OpenAI Codex CLI)
 ├── qwen_code.go       # QwenCodeAgent implementation (Qwen Code CLI, OpenAI-compatible)
 ├── cli.go             # CLIAgent base implementation (for generic CLI tools)
@@ -143,20 +164,20 @@ rejected Codex provider cannot leak its key or endpoint into local fallback.
 |---------|----------|----------------|----------|------------------|
 | Claude Code | `anthropic` | pass through | yes | none |
 | Codex | `openai` | requires a usable Codex provider configuration | yes | `bypass_sandbox`, `wire_api` (`chat` default; `responses` for newer CLIs and Responses-capable endpoints), JSONL size limits |
+| Copilot | `openai` | pass through (`COPILOT_MODEL` for BYOK, `--model` for login) | yes | none |
+| Antigravity | `openai` | pass through (`--model`; CLI validates slugs) | yes | none |
 | QoderCLI | `qoder` | trimmed model name/ID passthrough, including historical tiers; availability validated by Qoder | no | `edition` |
 | Qwen Code | `openai` | pass through | yes | none |
 | Custom Engine | `custom` | pass through | no; use `engine.custom.http.url` | none; use `engine.custom.kwargs` |
 
 Unsupported kwargs and invalid supported-kwarg values are removed from the
-adapter input after producing an actionable warning. The legacy no-op fields
-`engine.entry` and `engine.model.params` are dropped before adapter construction
-and produce migration warnings.
+adapter input after producing an actionable warning.
 
 Before a case runs, `Preflight` invokes the adapter's availability check and,
 for built-in CLI agents, a static `--version` command. It never checks login
 state or makes a model request. A `none` runtime only validates the existing
 host binary and never installs or upgrades it. Isolated runtimes install a
-configured version first for Claude Code, Codex, and Qwen Code, then validate
+configured version first for Claude Code, Codex, Copilot, and Qwen Code, then validate
 and record the detected version. Non-exact selectors remain accepted for
 compatibility, but the capability layer warns and omits them from applied
 configuration. QoderCLI still reports its detected version,
