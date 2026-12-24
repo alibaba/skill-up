@@ -37,8 +37,11 @@ type BenchmarkMetadata struct {
 
 // BenchmarkRun holds per-eval, per-configuration run details.
 type BenchmarkRun struct {
-	EvalID        int                    `json:"eval_id"`
-	EvalName      string                 `json:"eval_name"`
+	EvalID   int    `json:"eval_id"`
+	EvalName string `json:"eval_name"`
+	// CaseID is the case's unique ID. Titles may repeat or be empty, so runs
+	// are paired across configurations by CaseID; it is not part of the schema.
+	CaseID        string                 `json:"-"`
 	Configuration string                 `json:"configuration"`
 	RunNumber     int                    `json:"run_number"`
 	Result        BenchmarkRunResult     `json:"result"`
@@ -222,24 +225,34 @@ func pairedPassRateDelta(withRuns, withoutRuns []BenchmarkRun) (string, int) {
 	without := make(map[string][]float64)
 	for _, run := range withoutRuns {
 		if rate, ok := gradedPassRate(run); ok {
-			without[run.EvalName] = append(without[run.EvalName], rate)
+			without[runCaseKey(run)] = append(without[runCaseKey(run)], rate)
 		}
 	}
 	var withRates, withoutRates []float64
 	for _, run := range withRuns {
 		rate, ok := gradedPassRate(run)
-		rates := without[run.EvalName]
+		key := runCaseKey(run)
+		rates := without[key]
 		if !ok || len(rates) == 0 {
 			continue
 		}
 		withRates = append(withRates, rate)
 		withoutRates = append(withoutRates, rates[0])
-		without[run.EvalName] = rates[1:]
+		without[key] = rates[1:]
 	}
 	if len(withRates) == 0 {
 		return "n/a", 0
 	}
 	return fmt.Sprintf("%+.2f", mean(withRates)-mean(withoutRates)), len(withRates)
+}
+
+// runCaseKey identifies a run's case: its CaseID, or its EvalName when the
+// caller did not set one.
+func runCaseKey(run BenchmarkRun) string {
+	if run.CaseID != "" {
+		return run.CaseID
+	}
+	return run.EvalName
 }
 
 func computeAnthropicRunSummary(runs []BenchmarkRun) AnthropicStatSummary {

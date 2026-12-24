@@ -697,6 +697,7 @@ func resultToBenchmarkRun(res *evaluator.EvalResult, runNumber int) report.Bench
 
 	return report.BenchmarkRun{
 		EvalName:      res.CaseName,
+		CaseID:        res.CaseID,
 		Configuration: res.Configuration,
 		RunNumber:     runNumber,
 		Result: report.BenchmarkRunResult{

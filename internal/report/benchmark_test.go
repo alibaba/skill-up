@@ -557,3 +557,23 @@ func TestComputeAnthropicBenchmark_DeltaWithoutGradedPairsIsNotAvailable(t *test
 		t.Errorf("delta pass_rate = %q, want n/a (no case was graded in both configurations)", got)
 	}
 }
+
+// Titles may be empty or repeated, so runs are paired by case ID: here the
+// only case graded in both configurations is b, and it passes in both.
+func TestComputeAnthropicBenchmark_DeltaPairsByCaseID(t *testing.T) {
+	t.Parallel()
+	withRuns := []BenchmarkRun{
+		{CaseID: "a", Configuration: "with_skill", Result: BenchmarkRunResult{PassRate: 0, Failed: 1, Total: 1}},
+		{CaseID: "b", Configuration: "with_skill", Result: BenchmarkRunResult{PassRate: 1.0, Passed: 1, Total: 1}},
+	}
+	withoutRuns := []BenchmarkRun{
+		{CaseID: "a", Configuration: "without_skill", Result: BenchmarkRunResult{Errors: 1}},
+		{CaseID: "b", Configuration: "without_skill", Result: BenchmarkRunResult{PassRate: 1.0, Passed: 1, Total: 1}},
+	}
+
+	bm := ComputeAnthropicBenchmark("s", "/p", withRuns, withoutRuns)
+
+	if got := bm.RunSummary.Delta.PassRate; got != "+0.00" {
+		t.Errorf("delta pass_rate = %q, want +0.00 (case b passes in both)", got)
+	}
+}
