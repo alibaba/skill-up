@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Take the `benchmark.json` pass-rate delta over the cases graded in both
+  configurations. A `without_skill` run that errored or was skipped before
+  grading counted as 0%, which credited the skill with the baseline's failure;
+  the delta is `n/a` when no case was graded in both. When the delta covers
+  fewer runs than the with-skill summary, `benchmark.json` `notes` and
+  `benchmark.md` say how many.
+
 ### Changed
 
 - Correct the writing-evals guide (English and Chinese): an omitted
