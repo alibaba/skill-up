@@ -20,6 +20,7 @@ import (
 	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -877,7 +878,7 @@ func copilotRuntimeBaseURL(ctx context.Context, rt Runtime) (string, error) {
 }
 
 func (a *CopilotAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	if err := checkCopilotPromptSize(prompt); err != nil {
 		return nil, err
 	}
@@ -1078,17 +1079,8 @@ func cleanupCopilotRunDir(ctx context.Context, rt Runtime, dir string) {
 }
 
 func (a *CopilotAgent) maskAPIKey(value string, extraSecrets ...string) string {
-	if value == "" {
-		return value
-	}
-	const redacted = "***REDACTED***"
 	secrets := append([]string{a.Cfg.APIKey, a.Cfg.EnvVars[copilotProviderAPIKey], os.Getenv(copilotProviderAPIKey)}, extraSecrets...)
-	for _, secret := range secrets {
-		if secret != "" {
-			value = strings.ReplaceAll(value, secret, redacted)
-		}
-	}
-	return value
+	return redact.Content(value, secrets...)
 }
 
 type copilotJSONEvent struct {

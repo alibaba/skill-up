@@ -1,6 +1,10 @@
 package credential
 
-import "maps"
+import (
+	"maps"
+
+	"github.com/alibaba/skill-up/internal/redact"
+)
 
 // Protocol identifies the wire protocol selected by an agent adapter.
 type Protocol string
@@ -131,6 +135,7 @@ func (r *Resolver) ResolveModelConnection(spec ModelConnectionSpec) ResolvedMode
 		providerEnvironmentValue(spec.Provider, valueAPIKey),
 		providerConfigValue(providerConfig, spec.Protocol, valueAPIKey),
 	)
+	redact.Register(resolved.APIKey)
 	resolved.BaseURL, resolved.BaseURLSet, resolved.BaseURLSource = resolveConnectionValue(
 		spec.BaseURL,
 		providerEnvironmentValue(spec.Provider, valueBaseURL),

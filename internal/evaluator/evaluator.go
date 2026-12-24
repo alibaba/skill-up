@@ -32,6 +32,7 @@ import (
 	"github.com/alibaba/skill-up/internal/mcp"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/internal/usersimulator"
@@ -1767,7 +1768,7 @@ func (e *defaultEvaluator) prepareWorkspaceArtifacts(ctx context.Context, rt run
 			logging.WarnContextf(ctx, "Judge: failed to collect workspace diff for case %s: %v", caseCfg.ID, diffErr)
 			return
 		}
-		ensureArtifacts(sessionResult).WorkspaceDiff = workspaceDiff
+		ensureArtifacts(sessionResult).WorkspaceDiff = redact.Text(workspaceDiff)
 	}
 
 	return func() {
@@ -2141,7 +2142,7 @@ func serializeTranscript(t transcript.Transcript) (string, func(), error) {
 		_ = os.Remove(f.Name())
 		return "", noop, fmt.Errorf("marshal transcript: %w", err)
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := f.Write(redact.Bytes(data)); err != nil {
 		_ = f.Close()
 		_ = os.Remove(f.Name())
 		return "", noop, fmt.Errorf("write transcript: %w", err)

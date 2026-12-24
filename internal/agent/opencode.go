@@ -274,7 +274,7 @@ func (*OpenCodeAgent) RequiresSessionIDForNextTurn() bool { return true }
 func (*OpenCodeAgent) ReturnsIncrementalSessionResults() bool { return true }
 
 func (a *OpenCodeAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, instruction, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	defer a.finishSession(&finalResult, &finalErr)
 	model := a.model()
 	if err := requireBashTargetShell(rt); err != nil {
 		return nil, fmt.Errorf("%s: %w", a.Name(), err)

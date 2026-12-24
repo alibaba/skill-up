@@ -34,6 +34,7 @@ const REDACTION_RULES = [
     /\b(?:[A-Za-z_][A-Za-z0-9_-]*)?(?:api[_-]?key|token|secret|password|passwd|pwd)[A-Za-z0-9_-]*\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,;'"`]+)/giu,
   ],
 ]
+const SECRET_ENV_NAME = /(?:^|_)(?:API_?KEY|ACCESS_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTHORIZATION)(?:_|$)/iu
 
 function utcNow() {
   return new Date().toISOString()
@@ -90,6 +91,15 @@ function textContent(content) {
 export function redact(value) {
   let text = value == null ? '' : String(value)
   const categories = []
+  const credentials = [...new Set(Object.entries(process.env)
+    .filter(([name, secret]) => SECRET_ENV_NAME.test(name) && secret.length >= 8)
+    .map(([, secret]) => secret))].sort((a, b) => b.length - a.length)
+  for (const secret of credentials) {
+    if (text.includes(secret)) {
+      text = text.replaceAll(secret, '[REDACTED]')
+      if (!categories.includes('credential_value')) categories.push('credential_value')
+    }
+  }
   for (const [name, pattern] of REDACTION_RULES) {
     pattern.lastIndex = 0
     if (pattern.test(text)) {

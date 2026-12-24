@@ -145,6 +145,81 @@ func TestJSONReporter_Write(t *testing.T) {
 	}
 }
 
+func TestReportFormatsRedactCredentials(t *testing.T) {
+	secret := "synthetic-report-key-1234567890"
+	t.Setenv("OPENAI_API_KEY", secret)
+	input := sampleInput()
+	input.CaseResults[3].Error = "provider error " + secret
+	input.CaseResults[0].Grading.AssertionResults[0].Evidence = secret
+	dir := t.TempDir()
+	for _, format := range []string{"json", "html", "xml", "md"} {
+		t.Run(format, func(t *testing.T) {
+			path := filepath.Join(dir, "report."+format)
+			var reporter Reporter
+			switch format {
+			case "json":
+				reporter = &JSONReporter{OutputPath: path}
+			case "html":
+				reporter = &HTMLReporter{OutputPath: path}
+			case "xml":
+				reporter = &JUnitReporter{OutputPath: path}
+			case "md":
+				reporter = &MarkdownReporter{OutputPath: path}
+			}
+			if err := reporter.Write(context.Background(), input); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || strings.Contains(string(data), secret) || !strings.Contains(string(data), "REDACTED") {
+				t.Fatal("report contains an unredacted credential or lost the diagnostic")
+			}
+		})
+	}
+}
+
+func TestJSONAndHTMLReportPreserveNumericMetricsDuringRedaction(t *testing.T) {
+	const value = "12345678"
+	t.Setenv("PASSWORD", value)
+	input := sampleInput()
+	input.CaseResults[0].DurationMs = 12345678
+	input.CaseResults[0].Error = "provider key " + value
+	dir := t.TempDir()
+	jsonPath, htmlPath := filepath.Join(dir, "result.json"), filepath.Join(dir, "report.html")
+	if err := (&JSONReporter{OutputPath: jsonPath}).Write(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed Input
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.CaseResults[0].DurationMs != 12345678 || parsed.CaseResults[0].Error != "provider key ***REDACTED***" {
+		t.Fatal("JSON report numeric fields or redaction changed")
+	}
+	if err := (&HTMLReporter{OutputPath: htmlPath}).Write(t.Context(), input); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(htmlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(data), "var DATA = ")
+	if !ok {
+		t.Fatal("HTML report lacks embedded data")
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	var embedded embeddedReportData
+	if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimSpace(line), ";")), &embedded); err != nil {
+		t.Fatalf("invalid embedded JSON: %v", err)
+	}
+	if embedded.Cases[0].AgentDurationMs != 12345678 || embedded.Cases[0].Error != "provider key ***REDACTED***" {
+		t.Fatal("HTML report numeric fields or redaction changed")
+	}
+}
+
 func TestJSONReporter_PreservesExecutionMetrics(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "result.json")

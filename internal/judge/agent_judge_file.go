@@ -12,6 +12,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/agent"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 const agentJudgeFileMode = "file"
@@ -92,6 +93,7 @@ func (j *AgentJudge) readJudgeResults(ctx context.Context, session *agent.Sessio
 	if err != nil {
 		return nil, fmt.Errorf("read downloaded judge result: %w", err)
 	}
+	data = redact.Bytes(data)
 	if file.hostPath != "" {
 		if err := os.MkdirAll(filepath.Dir(file.hostPath), 0o700); err != nil {
 			return nil, err

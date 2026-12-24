@@ -44,6 +44,7 @@ REDACTION_RULES = (
         ),
     ),
 )
+SECRET_ENV_NAME = re.compile(r"(?:^|_)(?:API_?KEY|ACCESS_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTHORIZATION)(?:_|$)", re.IGNORECASE)
 
 
 def utc_now() -> str:
@@ -67,6 +68,14 @@ def ensure_private_dir(path: Path) -> None:
 def redact(value: Any) -> tuple[str, list[str]]:
     text = "" if value is None else str(value)
     categories: set[str] = set()
+    credentials = sorted(
+        {secret for name, secret in os.environ.items() if SECRET_ENV_NAME.search(name) and len(secret) >= 8},
+        key=len, reverse=True,
+    )
+    for secret in credentials:
+        if secret in text:
+            text = text.replace(secret, "[REDACTED]")
+            categories.add("credential_value")
     for name, pattern in REDACTION_RULES:
         if pattern.search(text):
             text = pattern.sub("[REDACTED]", text)

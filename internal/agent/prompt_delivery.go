@@ -10,6 +10,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 const (
@@ -113,7 +114,7 @@ func mirrorPromptArtifact(artifactDir, instruction string) (string, error) {
 		return "", fmt.Errorf("create prompt artifact dir: %w", err)
 	}
 	path := filepath.Join(artifactDir, "prompt.txt")
-	if err := os.WriteFile(path, []byte(instruction), 0o600); err != nil {
+	if err := os.WriteFile(path, redact.Bytes([]byte(instruction)), 0o600); err != nil {
 		return "", fmt.Errorf("write prompt artifact: %w", err)
 	}
 	return path, nil

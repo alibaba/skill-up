@@ -3,8 +3,8 @@ package judge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -140,7 +141,7 @@ func MaterializeJudgeContext(ctx context.Context, rt runtime.Runtime, cfg *confi
 		return nil, fmt.Errorf("marshal judge context manifest: %w", err)
 	}
 	data = append(data, '\n')
-	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+	if err := os.WriteFile(manifestPath, redact.Bytes(data), 0o600); err != nil {
 		return nil, fmt.Errorf("write judge context manifest: %w", err)
 	}
 	if err := uploadRuntimeFile(ctx, rt, manifestPath, filepath.Join(runtimeDir, "manifest.json")); err != nil {
@@ -228,6 +229,7 @@ func judgeContextHostDir(artifactDir string) (string, error) {
 }
 
 func materializeText(ctx context.Context, rt runtime.Runtime, mc *MaterializedContext, key, fileName, content, mode string, maxBytes int) error {
+	content = redact.Content(content)
 	if mode == "" {
 		mode = judgeContextModeFileRef
 	}
@@ -277,6 +279,7 @@ func materializeText(ctx context.Context, rt runtime.Runtime, mc *MaterializedCo
 }
 
 func materializeWorkspaceDiff(ctx context.Context, rt runtime.Runtime, mc *MaterializedContext, diff string, effective effectiveJudgeContext) error {
+	diff = redact.Content(diff)
 	limited := limitLines(diff, effective.workspaceDiffMaxLines)
 	if err := materializeText(ctx, rt, mc, "workspace_diff", "workspace.diff", limited, effective.workspaceDiffMode, effective.maxBytes); err != nil {
 		return err
@@ -306,7 +309,7 @@ func writeMaterialFile(ctx context.Context, rt runtime.Runtime, mc *Materialized
 		return "", "", fmt.Errorf("create material dir: %w", err)
 	}
 	// #nosec G703 -- hostPath is constrained by safeMaterialRelPath and safeMaterialHostPath to stay under mc.Dir.
-	if err := os.WriteFile(hostPath, []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(hostPath, redact.Bytes([]byte(content)), 0o600); err != nil {
 		return "", "", fmt.Errorf("write material %s: %w", fileName, err)
 	}
 	runtimePath = materialRuntimePath(mc, safeName)
@@ -329,38 +332,23 @@ func copyMaterialFile(ctx context.Context, rt runtime.Runtime, mc *MaterializedC
 		return "", "", 0, fmt.Errorf("create material dir: %w", err)
 	}
 	// #nosec G304 -- sourcePath is resolved by resolveAttachmentPath to stay within skill/workspace roots.
-	src, err := os.Open(sourcePath)
+	data, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return "", "", 0, fmt.Errorf("read judge context attachment %q: %w", sourcePath, err)
 	}
-	// #nosec G304 -- hostPath is constrained by safeMaterialRelPath and safeMaterialHostPath to stay under mc.Dir.
-	dst, err := os.OpenFile(hostPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	safe, err := redact.Artifact(data)
 	if err != nil {
-		if closeErr := src.Close(); closeErr != nil {
-			return "", "", 0, fmt.Errorf("close judge context attachment %q: %w", sourcePath, closeErr)
-		}
+		return "", "", 0, fmt.Errorf("sanitize material: %w", err)
+	}
+	// #nosec G703 -- hostPath is constrained by safeMaterialRelPath and safeMaterialHostPath to stay under mc.Dir.
+	if err := os.WriteFile(hostPath, safe, 0o600); err != nil {
 		return "", "", 0, fmt.Errorf("write material %s: %w", fileName, err)
-	}
-	copied, copyErr := io.Copy(dst, src)
-	dstCloseErr := dst.Close()
-	srcCloseErr := src.Close()
-	if copyErr != nil {
-		return "", "", 0, fmt.Errorf("copy material %s: %w", fileName, copyErr)
-	}
-	if dstCloseErr != nil {
-		return "", "", 0, fmt.Errorf("close material %s: %w", fileName, dstCloseErr)
-	}
-	if srcCloseErr != nil {
-		return "", "", 0, fmt.Errorf("close judge context attachment %q: %w", sourcePath, srcCloseErr)
-	}
-	if copied > int64(^uint(0)>>1) {
-		return "", "", 0, fmt.Errorf("material %s is too large", fileName)
 	}
 	runtimePath = materialRuntimePath(mc, safeName)
 	if err := uploadRuntimeFile(ctx, rt, hostPath, runtimePath); err != nil {
 		return "", "", 0, err
 	}
-	return runtimePath, materialManifestPath(mc, safeName), int(copied), nil
+	return runtimePath, materialManifestPath(mc, safeName), len(data), nil
 }
 
 func materialRuntimePath(mc *MaterializedContext, safeName string) string {
@@ -372,6 +360,9 @@ func materialManifestPath(mc *MaterializedContext, safeName string) string {
 }
 
 func safeMaterialRelPath(fileName string) (string, error) {
+	if redact.Text(fileName) != fileName {
+		return "", errors.New("judge material name contains a credential")
+	}
 	if fileName == "" || filepath.IsAbs(fileName) {
 		return "", fmt.Errorf("invalid judge context material path %q", fileName)
 	}

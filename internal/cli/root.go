@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/alibaba/skill-up/internal/observability"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/userconfig"
 )
 
@@ -39,16 +40,16 @@ func ExecuteArgs(version string, args []string) error {
 	}
 	cfg, sources, err := loadUserConfig(configFlagArgs)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		return err
+		fmt.Fprintf(os.Stderr, "error: %v\n", redact.Error(err))
+		return redact.Error(err)
 	}
 	if _, err := userconfig.ApplyEnv(cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to apply user-config env: %v\n", err)
+		fmt.Fprintf(os.Stderr, "warning: failed to apply user-config env: %v\n", redact.Error(err))
 	}
 
 	ctx, shutdown, err := observability.Init(context.Background(), version)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to initialize observability: %v\n", err)
+		fmt.Fprintf(os.Stderr, "warning: failed to initialize observability: %v\n", redact.Error(err))
 		ctx = context.Background()
 		shutdown = func(context.Context) error { return nil }
 	}
@@ -57,7 +58,12 @@ func ExecuteArgs(version string, args []string) error {
 	rootCmd.SetContext(ctx)
 	rootCmd.SetArgs(args)
 
-	return rootCmd.Execute()
+	rootCmd.SilenceErrors = true
+	err = redact.Error(rootCmd.Execute())
+	if err != nil {
+		_, _ = fmt.Fprintf(rootCmd.ErrOrStderr(), "Error: %v\n", err)
+	}
+	return err
 }
 
 // loadUserConfig loads defaults before command execution.

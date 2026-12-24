@@ -18,6 +18,7 @@ import (
 
 	"github.com/alibaba/skill-up/internal/customengine"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
@@ -187,7 +188,8 @@ func (a *CustomAgent) Run(ctx context.Context, rt Runtime, opts ExecOptions, mes
 }
 
 func (a *CustomAgent) executeCustom(ctx context.Context, rt Runtime, opts ExecOptions, messages []transcript.Message, sessionID string) (finalResult *SessionResult, finalErr error) {
-	defer func() { a.annotateSessionResult(finalResult) }()
+	redact.RegisterEnv(opts.Env)
+	defer a.finishSession(&finalResult, &finalErr)
 	custom := a.Cfg.Custom
 	if custom == nil {
 		return a.errorResult(0), errors.New("custom engine config is missing")
@@ -878,9 +880,19 @@ func (a *CustomAgent) archiveRenamedPathArtifact(ctx context.Context, rt Runtime
 		logging.WarnContextf(ctx, "CustomAgent: refusing to archive artifact %q from %s: %v", name, f.Path, err)
 		return ""
 	}
-	dest := filepath.Join(opts.ArtifactDir, name)
-	if err := rt.DownloadFile(ctx, safePath, dest); err != nil {
-		logging.WarnContextf(ctx, "CustomAgent: cannot archive artifact %q from %s: %v", name, f.Path, err)
+	staged, _, cleanup, ok := downloadSessionArtifact(ctx, rt, "", safePath)
+	defer cleanup()
+	if !ok {
+		logging.WarnContextf(ctx, "CustomAgent: cannot archive artifact %q from %s", name, f.Path)
+		return ""
+	}
+	data, err := os.ReadFile(staged)
+	if err != nil {
+		return ""
+	}
+	dest, err := writeLocalArtifact(opts.ArtifactDir, name, string(data))
+	if err != nil {
+		logging.WarnContextf(ctx, "CustomAgent: cannot archive renamed artifact: %v", err)
 		return ""
 	}
 	return dest
@@ -1045,25 +1057,16 @@ func (a *CustomAgent) maskTranscript(t transcript.Transcript) transcript.Transcr
 // value like a flag or a model name does not collapse every short word in
 // the output into ***REDACTED***.
 func (a *CustomAgent) maskAPIKey(s string) string {
-	if s == "" {
-		return s
-	}
-	const redacted = "***REDACTED***"
 	const minMaskLen = 8
-	if a.Cfg.APIKey != "" && strings.Contains(s, a.Cfg.APIKey) {
-		s = strings.ReplaceAll(s, a.Cfg.APIKey, redacted)
-	}
+	secrets := []string{a.Cfg.APIKey}
 	if a.Cfg.Custom != nil {
 		for _, v := range a.Cfg.Custom.Env {
-			if len(v) < minMaskLen {
-				continue
-			}
-			if strings.Contains(s, v) {
-				s = strings.ReplaceAll(s, v, redacted)
+			if len(v) >= minMaskLen {
+				secrets = append(secrets, v)
 			}
 		}
 	}
-	return s
+	return redact.Content(s, secrets...)
 }
 
 // errSecretInCommand reports a rendered command/arg that would leak a credential.

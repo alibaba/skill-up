@@ -68,7 +68,8 @@ func (*KiroAgent) RequiresSessionIDForNextTurn() bool { return true }
 // ReturnsIncrementalSessionResults reports that Kiro emits only the current turn.
 func (*KiroAgent) ReturnsIncrementalSessionResults() bool { return true }
 
-func (a *KiroAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (*SessionResult, error) {
+func (a *KiroAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, prompt, sessionID string) (finalResult *SessionResult, finalErr error) {
+	defer a.finishSession(&finalResult, &finalErr)
 	if err := requireBashTargetShell(rt); err != nil {
 		return nil, fmt.Errorf("kiro: %w", err)
 	}
@@ -89,7 +90,6 @@ func (a *KiroAgent) execute(ctx context.Context, rt Runtime, opts ExecOptions, p
 		ExitCode: out.ExitCode, Stderr: out.Stderr, Artifacts: &SessionArtifacts{},
 		Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: prompt, Turn: 1}},
 	}
-	defer a.annotateSessionResult(res)
 	res.recordPromptDelivery(delivery)
 	cleanup, cancel := sessionCleanupContext(ctx)
 	defer cancel()

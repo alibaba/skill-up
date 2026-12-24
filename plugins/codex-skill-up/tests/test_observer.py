@@ -19,6 +19,13 @@ SPEC.loader.exec_module(observer)
 
 
 class ObserverTest(unittest.TestCase):
+    def test_redacts_bare_environment_credential(self) -> None:
+        value = "synthetic-observer-credential-12345"
+        with mock.patch.dict(os.environ, {"QODER_ACCESS_TOKEN": value}):
+            redacted, categories = observer.redact(f"provider says {value}")
+        self.assertEqual(redacted, "provider says [REDACTED]")
+        self.assertIn("credential_value", categories)
+
     def test_cross_host_observation_fixtures_share_the_contract(self) -> None:
         for version in ("v1", "v1alpha1"):
             fixtures = SCRIPT.parents[3] / "schemas" / "skill-observation" / version / "fixtures"

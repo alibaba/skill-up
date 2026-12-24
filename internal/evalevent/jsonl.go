@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 const maxJSONEventSize = 1 << 20
@@ -49,7 +51,7 @@ func (s *JSONLSink) Publish(ctx context.Context, event Event) error {
 	if len(record) > maxJSONEventSize {
 		return fmt.Errorf("serialized event is %d bytes; limit is %d", len(record), maxJSONEventSize)
 	}
-	record = append(record, '\n')
+	record = append(redact.JSON(record), '\n')
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

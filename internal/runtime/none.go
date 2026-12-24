@@ -17,6 +17,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/platform"
+	"github.com/alibaba/skill-up/internal/redact"
 )
 
 const (
@@ -341,6 +342,8 @@ func (r *NoneRuntime) DownloadDir(ctx context.Context, sourceDir, targetDir stri
 
 // Exec runs a shell command in the runtime workspace or the provided working directory.
 func (r *NoneRuntime) Exec(ctx context.Context, command string, opts ExecOptions) (ExecResult, error) {
+	redact.RegisterEnv(r.cfg.Env)
+	redact.RegisterEnv(opts.Env)
 	ctx, span := observability.Tracer().Start(ctx, "runtime.exec")
 	defer span.End()
 	startTime := time.Now()
@@ -363,7 +366,7 @@ func (r *NoneRuntime) Exec(ctx context.Context, command string, opts ExecOptions
 		cmd.Dir = r.workspace
 	}
 	span.SetAttributes(
-		attribute.String("process.command", command),
+		attribute.String("process.command", redact.Text(command)),
 		attribute.String("process.cwd", cmd.Dir),
 	)
 
