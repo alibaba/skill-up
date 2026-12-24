@@ -31,6 +31,25 @@ test('plugin registers the bundled skill and structured tools', () => {
   assert.match(skills[0].content, /Base\s+improvements on gaps revealed by the supplied scenario/)
 })
 
+test('skill_up_run registers the background job under the agent session id', async () => {
+  const tools = []
+  const jobs = []
+  const workspace = mkdtempSync(join(tmpdir(), 'dsh-skill-up-run-'))
+  mkdirSync(join(workspace, 'evals'))
+  writeFileSync(join(workspace, 'evals', 'eval.yaml'), 'name: example\n')
+  apply({
+    tools: { register(tool) { tools.push(tool) } },
+    skills: { register() {} },
+    subprocess: { async resolveExecutable() { return '/usr/local/bin/skill-up' } },
+    jobs: { start(spec) { jobs.push(spec); return 'job-1' } },
+  })
+
+  const run = tools.find((tool) => tool.name === 'skill_up_run')
+  await run.execute({ dry_run: true }, { agent: { id: 'session-1', session: { header: { cwd: workspace } } } })
+
+  assert.equal(jobs[0].owner, 'session-1')
+})
+
 test('observer tools and durable event listener are opt-in', async () => {
   const tools = []
   const listeners = new Map()

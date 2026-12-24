@@ -212,7 +212,7 @@ export function apply(ctx, config = {}) {
         kind: 'skill-up',
         label: `skill-up run ${evalFile.relative}`,
         outputLimitBytes: OUTPUT_LIMIT_BYTES,
-        ...(exec.agent ? { owner: exec.agent } : {}),
+        ...(exec.agent ? { owner: exec.agent.id } : {}),
         run() {
           const handle = ctx.subprocess.spawn(spawnSpec(executable, cliArgs, workspace, env))
           return createJobHooks(handle)
