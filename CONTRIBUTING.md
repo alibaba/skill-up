@@ -64,6 +64,7 @@ skill-up/
 │   ├── runtime/             # Eval runtime: none / opensandbox
 │   ├── agent/               # Agent Engine adapters (claude_code, codex, custom)
 │   ├── evalevent/           # Internal evaluation event protocol and JSONL publisher
+│   ├── measurement/         # Validation of engine-reported runtime measurements
 │   ├── judge/               # Evaluators: rule_based, agent_judge, script
 │   ├── report/              # Report output: JSON, JUnit, HTML
 │   ├── runner/              # End-to-end orchestration (config → environment → cases → report)
@@ -128,6 +129,11 @@ skill-up/
 
 - **Meaning**: Defines the internal typed evaluation event envelope and payloads, invocation lifecycle state, publisher, and JSONL sink. It is not a public stable API.
 - **Relation to design**: Implements the producer-side protocol defined by SUP-0005 without coupling it to CLI, runner, evaluator, report, or UI packages.
+
+### `internal/measurement/`
+
+- **Meaning**: Strictly validates the optional `measurements` object of a custom engine's `SessionResult` and defines the form stored in `result.json`: named scalars and series with units, plus a diagnostic for every rejection. It depends on no other internal package.
+- **Relation to design**: Implements the Measurements contract in `docs/design/custom-engine.md`. Measurements are informational and never reach grading.
 
 ### `internal/judge/`
 

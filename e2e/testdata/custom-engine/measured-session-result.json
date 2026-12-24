@@ -1,0 +1,32 @@
+{
+  "exit_code": 0,
+  "final_message": "custom-engine-handled",
+  "turns": 1,
+  "transcript": [
+    {"role": "user", "content": "ping"},
+    {"role": "assistant", "content": "custom-engine-handled"}
+  ],
+  "measurements": {
+    "schema_version": 1,
+    "provenance": {
+      "producer": "e2e-measuring-agent",
+      "producer_version": "1",
+      "method": "fixed fixture values"
+    },
+    "scalars": [
+      {"id": "baseline_decode_tps", "unit": "tok/s", "value": 200.0},
+      {"id": "broken_unit", "unit": "tok per s", "value": 1}
+    ],
+    "series": [
+      {
+        "id": "decode_tps",
+        "unit": "tok/s",
+        "axis": {"id": "requested_context_tokens", "unit": "token"},
+        "points": [
+          {"at": 8192, "value": 178.2},
+          {"at": 16384, "availability": "MISSING", "reason": "request_timed_out"}
+        ]
+      }
+    ]
+  }
+}

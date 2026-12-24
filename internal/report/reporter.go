@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/alibaba/skill-up/internal/judge"
+	"github.com/alibaba/skill-up/internal/measurement"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 )
 
@@ -184,6 +185,13 @@ type CaseResult struct {
 	ObservedVersion   string                   `json:"observed_version,omitempty"` // CLI version reported by static runtime inspection
 	TurnResults       []CaseTurnResult         `json:"turn_results,omitempty"`     // per-turn outcomes; nil for single-turn
 	TokenUsage        *tokenusage.Report       `json:"token_usage,omitempty"`      // per-role usage for this case and configuration
+
+	// EngineMeasurements holds the runtime measurements a custom engine
+	// reported for this case, and EngineMeasurementDiagnostics every rejection
+	// among them. A multi-turn case carries them on the turn that reported them
+	// instead. Both are informational and never affect Status.
+	EngineMeasurements           *measurement.Set         `json:"engine_measurements,omitempty"`
+	EngineMeasurementDiagnostics []measurement.Diagnostic `json:"engine_measurement_diagnostics,omitempty"`
 }
 
 // CaseTurnResult holds the outcome of a single turn for reporting purposes.
@@ -195,6 +203,11 @@ type CaseTurnResult struct {
 	Status     string `json:"status"`
 	Reason     string `json:"reason,omitempty"`
 	StopReason string `json:"stop_reason,omitempty"`
+
+	// EngineMeasurements and EngineMeasurementDiagnostics are the measurements
+	// this turn's SessionResult reported; they are never merged across turns.
+	EngineMeasurements           *measurement.Set         `json:"engine_measurements,omitempty"`
+	EngineMeasurementDiagnostics []measurement.Diagnostic `json:"engine_measurement_diagnostics,omitempty"`
 }
 
 // BenchmarkResult is the top-level structure for benchmark.json.

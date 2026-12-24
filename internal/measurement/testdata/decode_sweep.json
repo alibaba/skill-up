@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "producer": "dsh-eval-harness",
+    "producer_version": "e90c255",
+    "measured_at": "2026-11-17T08:00:00Z",
+    "subject": "provider=example model=example-model (the deployment as measured, not the architecture)",
+    "method": "Streaming requests at nominal context steps; a per-request nonce defeats prefix caching; temperature 0, max_tokens 256; median of 3 repeats per step."
+  },
+  "scalars": [
+    {
+      "id": "baseline_decode_tps",
+      "unit": "tok/s",
+      "value": 200.0,
+      "description": "1/a of the least-squares fit tps(n) = 1/(a + b*n)"
+    },
+    {
+      "id": "half_speed_context",
+      "unit": "token",
+      "value": 67000,
+      "description": "context length where the fitted speed is half of baseline"
+    }
+  ],
+  "series": [
+    {
+      "id": "decode_tps",
+      "unit": "tok/s",
+      "description": "median decode speed at each requested context length",
+      "axis": {"id": "requested_context_tokens", "unit": "token"},
+      "points": [
+        {"at": 8192, "value": 178.2},
+        {"at": 16384, "value": 160.7},
+        {"at": 32768, "value": 134.3},
+        {"at": 65536, "value": 101.1},
+        {"at": 131072, "value": 67.7},
+        {"at": 262144, "availability": "MISSING", "reason": "request_timed_out"}
+      ]
+    },
+    {
+      "id": "observed_input_tokens",
+      "unit": "token",
+      "description": "input tokens the provider reported for each request",
+      "axis": {"id": "requested_context_tokens", "unit": "token"},
+      "points": [
+        {"at": 8192, "value": 8201},
+        {"at": 16384, "value": 16390},
+        {"at": 32768, "value": 32779},
+        {"at": 65536, "value": 65541},
+        {"at": 131072, "value": 131080},
+        {"at": 262144, "availability": "MISSING", "reason": "request_timed_out"}
+      ]
+    }
+  ]
+}
