@@ -11,11 +11,15 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	os.Exit(runMain(m))
+}
+
+func runMain(m *testing.M) int {
 	bin, cleanup := mustCompile()
 	defer cleanup()
 	binaryPath = bin
 
-	os.Exit(m.Run())
+	return m.Run()
 }
 
 func mustCompile() (string, func()) {
@@ -40,6 +44,7 @@ func mustCompile() (string, func()) {
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
+		_ = os.RemoveAll(dir)
 		panic("building binary: " + err.Error())
 	}
 
