@@ -19,7 +19,7 @@ updates:
           - "minor"
           - "patch"
     labels:
-      - "dependencies"
+      - "chore"
     commit-message:
       prefix: "chore"
 
@@ -37,8 +37,7 @@ updates:
         patterns:
           - "*"
     labels:
-      - "dependencies"
-      - "ci"
+      - "chore"
     commit-message:
       prefix: "ci"
 
@@ -56,29 +55,27 @@ updates:
         patterns:
           - "*"
     labels:
-      - "dependencies"
+      - "chore"
     commit-message:
       prefix: "chore"
 
-  # Experimental DeepSeek Harness plugin dependencies.
+  # DeepSeek Harness plugin dependencies.
+  # Ignore @deepseek-ai/* because the DSH packages track prerelease versions
+  # with strict peerDependencies on @deepseek-ai/cordis and require coordinated
+  # manual upgrades. Keep this entry active so transitive security updates
+  # (e.g. undici) still receive automated PRs.
   - package-ecosystem: "npm"
     directory: "/plugins/dsh-skill-up"
-    # dsh-agent 0.1.5-rc.3 requires cordis 4.0.2 exactly.
     ignore:
-      - dependency-name: "@deepseek-ai/cordis"
-        versions: ["4.0.4"]
+      - dependency-name: "@deepseek-ai/*"
     schedule:
       interval: "weekly"
       day: "monday"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 2
-    groups:
-      deepseek-harness:
-        patterns:
-          - "@deepseek-ai/*"
     labels:
-      - "dependencies"
+      - "chore"
     commit-message:
       prefix: "chore"
 
@@ -92,7 +89,6 @@ updates:
       default-days: 7
     open-pull-requests-limit: 2
     labels:
-      - "dependencies"
-      - "ci"
+      - "chore"
     commit-message:
       prefix: "ci"
