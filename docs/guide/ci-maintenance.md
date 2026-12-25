@@ -135,7 +135,7 @@ Do not rebuild or move an old digest. To roll back, create a pull request that r
 ## Release procedure
 
 1. Ensure the release commit is on `main` and CI is green.
-2. Create a signed `v*` semantic-version tag covered by the tag ruleset.
+2. Create a signed `v*` semantic-version tag covered by the tag ruleset. Before pushing, run `git verify-tag <tag>` with the trusted signer configuration and check `git rev-parse <tag>^{}` against the reviewed commit. A permitted tag push alone does not establish a valid signature.
 3. Let the unprivileged build job generate the GoReleaser files and upload the one-day release-candidate artifact.
 4. Inspect the tag, commit, changelog, and build summary, then approve the `release` environment deployment.
 5. Verify that the publish job attested and uploaded the exact release-candidate archives and checksums without rebuilding them.
