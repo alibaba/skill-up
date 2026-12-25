@@ -68,26 +68,10 @@ outputs:
 # this repo's own org namespace by .github/workflows/runner-image.yml;
 # bump the tag together with releases (pin by @sha256 digest for reproducibility).
 # NOTE: Docker container actions run on Linux runners only.
-#
-# Engine/image coordination: the digest pinned below predates the built-in
-# GitHub Copilot CLI engine, so its image has neither the engine mapping nor
-# `copilot`. The action code is baked into the image (`COPY main.py /action/`),
-# so until the repository rebuilds the image and pins the new digest, selecting
-# `engine: copilot` through the published action is rejected as an unknown
-# engine by that older `main.py`, which exits before any preflight runs. A
-# caller has no way to swap the image of a container action (a job-level
-# container runs alongside the action's own container rather than replacing
-# it). The image is rebuilt from action/Dockerfile (which installs
-# `@github/copilot@1.0.126` plus system OpenSSL) by the repo's own workflow;
-# publishing that digest is a repository-side step, not part of this change.
-# Until it lands, callers who need copilot have to wait for the digest bump or
-# use another engine, or run `skill-up --engine copilot` directly instead of
-# the published action.
 runs:
   using: docker
-  # skill-up 0.7.0 / Claude Code 2.1.251 / QoderCLI 1.1.41; built in run 47791472932.
-  # This image does NOT include GitHub Copilot CLI (1.0.126) — see the note above.
-  image: docker://ghcr.io/alibaba/skill-up-runner@sha256:bdd8a62673ce25abd759bb300c477aaa946d36b76b72359cb123b92bb0dfd603
+  # skill-up 1.0.0 / Claude Code 2.1.251 / Codex 0.80.0 / Copilot 1.0.126 / OpenCode 1.18.33 / Qwen Code 0.20.1 / QoderCLI 1.1.41; built in run 51543518232.
+  image: docker://ghcr.io/alibaba/skill-up-runner@sha256:6b6a4a92ef817812a00c94c4a2e821dfa43707d60cc65568fd7bd090e1244992
   args:
     - --engine
     - ${{ inputs.engine }}
