@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   case matrices from `skill-up compare` and in the text transitions. Two PASS
   results can come from different configurations.
 
+- Show more precision in `skill-up compare` when a token increase and its
+  limit round to the same percentage. A one-token increase from 100,000
+  tokens with a zero limit used to read `0.00% exceeds limit 0.00%`.
+
 - Take the `benchmark.json` pass-rate delta over the cases graded in both
   configurations. A `without_skill` run that errored or was skipped before
   grading counted as 0%, which credited the skill with the baseline's failure;
