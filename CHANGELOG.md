@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fewer runs than the with-skill summary, `benchmark.json` `notes` and
   `benchmark.md` say how many.
 
+- Avoid repeating the same source path in `skill-up compare` text and
+  Markdown headings and in gate failures. Custom labels still appear
+  alongside the original paths.
+
 ### Changed
 
 - Correct the writing-evals guide (English and Chinese): an omitted

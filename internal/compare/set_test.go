@@ -56,6 +56,36 @@ func TestCompareRunsUsesOneBaselineAndAggregatesAllGates(t *testing.T) {
 	}
 }
 
+func TestComparisonSourcesShowEachPathOnce(t *testing.T) {
+	t.Parallel()
+	if got := (Source{Path: "base.json"}).labelWithPath(); got != "base.json" {
+		t.Errorf("path without a label = %q", got)
+	}
+	runs := multipleRunFixture()
+	runs = []RunInput{runs[0], runs[2]}
+	runs[0].Source = Source{Label: "Original", Path: "./base.json"}
+	runs[1].Source = Source{Label: "../new.json", Path: "../new.json"}
+	set, err := BuildSet(runs, Options{FailOnRegression: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := set.Gates.Failures; len(got) != 1 || got[0] != "../new.json: 1 case(s) regressed" {
+		t.Errorf("gate failures = %v", got)
+	}
+	for format, want := range map[string]string{
+		"text":     "Original (./base.json) -> ../new.json\n",
+		"markdown": "**Original (./base.json)** → **../new.json**\n",
+	} {
+		data, err := RenderSet(set, format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), want) || strings.Contains(string(data), "Sources:") {
+			t.Errorf("%s: want a single source heading %q", format, want)
+		}
+	}
+}
+
 func TestCaseMatrixPreservesUnionAndSourceOrder(t *testing.T) {
 	t.Parallel()
 	set, err := BuildSet(multipleRunFixture(), Options{})
