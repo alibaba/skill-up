@@ -151,6 +151,9 @@ ASCII letters, digits, `-` and `_`, starts with a letter or digit, is at most
 source folder's name is used. Two entries without a `target` that would be
 installed into the same directory are rejected: rename one Skill or give it an
 explicit `target`. `judge.skills` follows the same rules.
+When the install directory is inside the source tree on the `none` runtime,
+the installer skips that exact directory on subsequent copies. Brackets in
+the directory name are literal, so skipping `test-[ab]` leaves `test-a` eligible.
 
 `cases.parallelism` is the file-level default. To override it for a single run, use `skill-up run --parallelism N` without modifying `eval.yaml`. Allowed range: **1 to 256**.
 
