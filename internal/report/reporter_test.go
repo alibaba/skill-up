@@ -447,6 +447,40 @@ func TestHTMLReporter_Write(t *testing.T) {
 	}
 }
 
+func TestHTMLReporter_PrefersPrimaryResultsForSummaryAndDetails(t *testing.T) {
+	t.Parallel()
+	input := Input{CaseResults: []CaseResult{
+		{CaseID: "paired", Configuration: "early", Status: judge.StatusFail},
+		{CaseID: "paired", Configuration: withSkillConfiguration, Status: judge.StatusPass, Response: "primary"},
+		{CaseID: "paired", Configuration: "custom", Status: judge.StatusFail, Response: "other"},
+		{CaseID: "paired", Configuration: "without_skill", Status: judge.StatusFail, Response: "baseline"},
+		{CaseID: "fallback", Configuration: "first", Status: judge.StatusPass},
+		{CaseID: "fallback", Configuration: "second", Status: judge.StatusError},
+	}}
+	data, err := (&HTMLReporter{}).buildTemplateData(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var embedded embeddedReportData
+	if err := json.Unmarshal([]byte(data.EmbeddedDataJSON), &embedded); err != nil {
+		t.Fatal(err)
+	}
+	want := embeddedSummary{Total: 2, Passed: 2, PassRate: "100%"}
+	if embedded.Summary != want {
+		t.Errorf("summary = %+v, want %+v", embedded.Summary, want)
+	}
+	if len(embedded.Cases) != 2 {
+		t.Fatalf("got %d cases, want 2", len(embedded.Cases))
+	}
+	paired := embedded.Cases[0]
+	if paired.Response != "primary" || paired.Baseline == nil || paired.Baseline.Response != "baseline" {
+		t.Errorf("wrong primary or baseline response: %+v", paired)
+	}
+	if got := embedded.Cases[1].Configuration; got != "first" {
+		t.Errorf("fallback configuration = %q, want first", got)
+	}
+}
+
 func TestHTMLReporter_EmbedsPerConfigurationMetrics(t *testing.T) {
 	input := sampleInput()
 	input.CaseResults = []CaseResult{

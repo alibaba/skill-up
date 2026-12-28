@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Use the same primary result for the HTML case details, status counts and
+  pass rate. A later custom configuration could replace a passing
+  `with_skill` response and leave the report showing 100% with zero passes.
+
 - Show the selected configuration beside each status in the text and Markdown
   case matrices from `skill-up compare` and in the text transitions. Two PASS
   results can come from different configurations.
