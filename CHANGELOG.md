@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value and the 30-second default used instead. The default used to apply
   without a message.
 
+- Keep installing sibling files after skipping a top-level `evals` symlink.
+  Files sorted after the link, such as `helper.py`, used to be left out.
+
 - Use prompt-file delivery for resumed Codex turns when the message exceeds
   the inline limit or the target is Windows, as the first turn and the other
   resumable engines already do. Follow-up messages were always inline, so on
