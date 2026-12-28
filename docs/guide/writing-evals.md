@@ -135,7 +135,9 @@ and still report that the reports were saved.
 [doublestar](https://github.com/bmatcuk/doublestar) syntax (`*` matches one
 path segment and `**` crosses directories). Patterns are relative to
 `skills[].path`, use `/` separators, and `exclude` takes precedence over
-`include`. When `include` is omitted, every file is selected by default.
+`include`. File and directory patterns can start with `./`. For example,
+`./refs/**` and `refs/**` match the same files. When `include` is omitted,
+every file is selected by default.
 The evaluation harness directory `evals/` is always excluded. If an include
 list is provided, include `SKILL.md` explicitly so the installed directory
 remains a valid Skill. The same fields are supported by `judge.skills`.

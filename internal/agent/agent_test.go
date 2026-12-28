@@ -163,6 +163,39 @@ func TestListSkillFiles_AppliesIncludeThenExclude(t *testing.T) {
 	}
 }
 
+func TestListSkillFiles_RelativePrefixes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, file := range []string{"SKILL.md", "refs/keep.md", "refs/draft.md", "refs/private/note.md", ".hidden"} {
+		path := filepath.Join(dir, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	include := []string{"./SKILL.md", "refs/**", "./.hidden"}
+	exclude := []string{"./refs/draft.md", "./refs/private/**"}
+	files, err := ListSkillFiles(dir, include, exclude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".", ".hidden", "SKILL.md", "refs", filepath.FromSlash("refs/keep.md")}
+	if !slices.Equal(files, want) {
+		t.Errorf("got %v, want %v", files, want)
+	}
+
+	files, err = ListSkillFiles(dir, include, append(exclude, "./.*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(files, "SKILL.md") || slices.Contains(files, ".hidden") {
+		t.Errorf("expected ./.* to exclude only hidden entries, got %v", files)
+	}
+}
+
 func TestListSkillFiles_InvalidPattern(t *testing.T) {
 	t.Parallel()
 

@@ -135,7 +135,8 @@ report:
 `skills[].include` 和 `skills[].exclude` 使用
 [doublestar](https://github.com/bmatcuk/doublestar) 语法（`*` 匹配单层路径，
 `**` 可跨目录）。pattern 相对 `skills[].path`，统一使用 `/` 分隔；
-`exclude` 优先于 `include`。未配置 `include` 时默认选择全部文件。
+`exclude` 优先于 `include`。文件和目录的匹配模式可以用 `./` 开头，例如 `./refs/**` 和 `refs/**`
+匹配相同的文件。未配置 `include` 时默认选择全部文件。
 评测框架目录 `evals/` 始终排除。配置 include 列表时，应显式包含
 `SKILL.md`，确保安装后的目录仍是有效 Skill。`judge.skills` 同样支持这两个字段。
 
