@@ -2,6 +2,7 @@ package compare
 
 import (
 	"encoding/json"
+	"html"
 	"strings"
 	"testing"
 
@@ -70,6 +71,33 @@ func TestCaseMatrixPreservesUnionAndSourceOrder(t *testing.T) {
 	}
 	if first := set.CaseMatrix[0].Outcomes[0]; first.Status != judge.StatusPass || first.Configuration != "with_skill" {
 		t.Fatalf("matrix did not use primary variant: %+v", first)
+	}
+}
+
+func TestRenderSetShowsSelectedConfigurations(t *testing.T) {
+	t.Parallel()
+	runs := multipleRunFixture()[:3]
+	runs[1].Input.CaseResults[0].Configuration = "without_skill"
+	set, err := BuildSet(runs, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		format string
+		want   string
+	}{
+		{"text", "case-1 PASS [with_skill] PASS [without_skill] FAIL"},
+		{"text", "case-1 (PASS [with_skill] -> PASS [without_skill])"},
+		{"markdown", "| case-1 | PASS [with_skill] | PASS [without_skill] | FAIL |"},
+	} {
+		data, err := RenderSet(set, tc.format)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(strings.Fields(html.UnescapeString(string(data))), " ")
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s missing %q", tc.format, tc.want)
+		}
 	}
 }
 
