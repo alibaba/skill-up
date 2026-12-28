@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Document `skill-up compare` in the Chinese CLI reference and correct the
+  default output directory for `skill-up report`.
+
 - The Chinese CLI reference and the `skill-upper` CLI reference now list the
   `markdown` format of `skill-up report`, as the English page already did.
 

@@ -268,7 +268,7 @@ skill-up report <path to result.json> [flags]
 | Flag           | 默认值                  | 说明                                                |
 | :------------: | :---------------------: | :-------------------------------------------------: |
 | `--format`     | `json`                  | 报告格式：`json` / `junit` / `html` / `markdown`（可多次指定） |
-| `--output-dir` | report.json 同级目录    | 报告输出目录（不存在时自动创建）                     |
+| `--output-dir` | `result.json` 所在目录   | 报告输出目录（不存在时自动创建）                     |
 
 ### 示例
 
@@ -296,6 +296,48 @@ skill-up report result.json --format html --output-dir ./reports
 | `markdown` | `report.md` | 简洁的 Markdown 摘要，适用于 CI 日志和 GitHub PR 评论                |
 
 对于单次运行的报告，`markdown` 仅可用于 `skill-up report`，即对已有的 `result.json` 做离线格式转换。`skill-up run --format`、`skill-up debug report --format`、`skill-up debug judge --report` 以及 `eval.yaml` 的 `report.formats` 目前均不接受该格式。
+
+---
+
+## skill-up compare
+
+离线比较两次或多次运行的 `result.json` 或同结构的 `report.json`，无需调用 Agent 或 Judge。
+第一个文件是基准。后续文件按输入顺序分别与基准比较。例如，输入 A、B、C 时，会比较 A 与 B、A 与 C。
+
+```bash
+skill-up compare <result.json> <result.json>... [flags]
+```
+
+### Flags
+
+| Flag | 默认值 | 说明 |
+|---|---|---|
+| `--format` | `text` | 输出格式，可选 `text`、`json`、`html` 或 `markdown` |
+| `--output` | 标准输出 | 写入指定文件，父目录须已存在，不能覆盖输入文件 |
+| `--baseline-label` | 第一个文件的路径 | 自定义基准名称 |
+| `--candidate-label` | 各候选文件的路径 | 若使用此参数，须按输入顺序为每个候选文件各指定一次 |
+| `--fail-on-regression` | `false` | 任一共有用例从 PASS 变为其他状态时，返回非零退出码 |
+| `--max-token-increase-percent` | 不限制 | 运行总 token 数相对基准的最大增幅，单位为百分比，须为有限非负数 |
+
+### 示例
+
+```bash
+# 将两个候选版本分别与基准比较，生成一份 HTML 报告
+skill-up compare baseline/result.json a/result.json b/result.json \
+  --candidate-label A --candidate-label B --format html --output comparison.html
+
+# 在 CI 中检查用例回退和 token 增幅
+skill-up compare old/result.json new/result.json --format markdown \
+  --output comparison.md --fail-on-regression --max-token-increase-percent 20
+```
+
+比较时按用例 ID 对齐。每个用例优先选取 `with_skill` 结果，其次选取其他非基准配置，
+最后才选取 `without_skill`。新增和移除的用例单独列出，不计入回退。
+用例 ID 相同不代表提示词或评分规则相同，比较前请核对这些条件。
+
+token 增幅按每次运行中所有配置的总量（`total_tokens`）计算。启用增幅限制后，如果任一方缺少总量，
+或基准为零而候选值大于零，检查就会失败。任一候选未通过检查时，命令会先输出报告，再返回非零退出码。
+在 HTML 中切换比较对象不会改变命令行检查使用的基准。
 
 ---
 
