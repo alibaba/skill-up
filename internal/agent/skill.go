@@ -58,7 +58,11 @@ func (s *skillFileSelector) visit(path string, info os.FileInfo, walkErr error) 
 	}
 	relSlash := filepath.ToSlash(rel)
 	if relSlash == "evals" {
-		return filepath.SkipDir
+		// Walk treats a symlink as a file, so SkipDir would skip its remaining siblings.
+		if info.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
 	}
 
 	excluded, err := matchesSkillPatterns(s.exclude, relSlash)

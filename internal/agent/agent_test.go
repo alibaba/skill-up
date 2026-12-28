@@ -84,6 +84,31 @@ func TestListSkillFiles_ExcludesEvals(t *testing.T) {
 	}
 }
 
+func TestListSkillFiles_SymlinkedEvalsKeepsSiblings(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS == platform.GOOSWindows {
+		t.Skip("symlink creation requires extra privileges on this platform")
+	}
+
+	dir := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "evals")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"SKILL.md", "helper.py"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	files, err := ListSkillFiles(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".", "SKILL.md", "helper.py"}; !slices.Equal(files, want) {
+		t.Errorf("ListSkillFiles = %v, want %v", files, want)
+	}
+}
+
 func TestListSkillFiles_DefaultIncludesHiddenFiles(t *testing.T) {
 	t.Parallel()
 
