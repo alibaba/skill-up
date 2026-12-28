@@ -57,12 +57,7 @@ func writeTransitions(b *strings.Builder, label string, transitions []CaseTransi
 }
 
 func transitionStatus(transition CaseTransition) string {
-	switch {
-	case transition.OldStatus == "":
-		return fmt.Sprintf("-> %s", transition.NewStatus)
-	case transition.NewStatus == "":
-		return fmt.Sprintf("%s ->", transition.OldStatus)
-	default:
-		return fmt.Sprintf("%s -> %s", transition.OldStatus, transition.NewStatus)
-	}
+	old := statusWithConfiguration(transition.OldStatus, transition.OldConfiguration)
+	newStatus := statusWithConfiguration(transition.NewStatus, transition.NewConfiguration)
+	return strings.TrimSpace(old + " -> " + newStatus)
 }

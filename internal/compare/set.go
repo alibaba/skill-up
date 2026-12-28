@@ -114,6 +114,14 @@ type setView struct {
 	Comparisons []comparisonView
 }
 
+func statusWithConfiguration(status judge.Status, configuration string) string {
+	configuration = strings.Join(strings.Fields(configuration), " ")
+	if configuration == "" {
+		return string(status)
+	}
+	return string(status) + " [" + configuration + "]"
+}
+
 func newSetView(set Set) setView {
 	view := setView{Set: set}
 	for runIndex, run := range set.Runs {
@@ -130,7 +138,7 @@ func newSetView(set Set) setView {
 		for i, outcome := range row.Outcomes {
 			values[i] = "absent"
 			if outcome != nil {
-				values[i] = string(outcome.Status)
+				values[i] = statusWithConfiguration(outcome.Status, outcome.Configuration)
 			}
 		}
 		view.Matrix = append(view.Matrix, overviewRow{Name: row.CaseID, Values: values})
