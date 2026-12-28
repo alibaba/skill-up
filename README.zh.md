@@ -250,9 +250,9 @@ constraints:
 | 混合对话 | `input.turns` 中混用 `content` 和 `respond`，并配置 `user_simulator.scenario` | 模拟器根据真实对话历史和当前轮指令生成指定轮次的用户回复 |
 | 固定对话 | `input.turns[].content` | 按顺序发送预先写好的用户消息 |
 
-真实的逐轮交互需要引擎支持会话续接。目前 `claude_code`、`codex`、`copilot`、`kiro`、`qodercli`
-和 `opencode` 支持；custom engine 需设置 `engine.custom.conversation_mode: stateful`
-并通过 `session_id` 续接会话。普通固定多轮用例在不支持续接的引擎上退化为批量提示；
+真实的逐轮交互需要引擎支持会话续接。目前 `claude_code`、`codex`、`copilot`、`antigravity`、
+`kiro`、`qodercli` 和 `opencode` 支持。自定义引擎需设置 `engine.custom.conversation_mode: stateful`
+并通过 `session_id` 续接会话。不支持续接的引擎会在一次运行中收到所有固定轮次。
 用户模拟用例要求支持续接。自主对话的开场算第 1 轮，`max_turns` 限制总轮数；
 模拟器决定停止并不代表通过，最终仍由配置的 Judge 判定。
 

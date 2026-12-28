@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Chinese CLI reference and the `skill-upper` CLI reference now list the
   `markdown` format of `skill-up report`, as the English page already did.
 
+- List Antigravity in the session resumption tables and README summaries.
+  The tables now show the non-interactive `codex exec resume` command.
+
 ### Fixed
 
 - An OpenSandbox `request_timeout_seconds` that is negative or not a whole

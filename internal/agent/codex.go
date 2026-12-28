@@ -489,7 +489,7 @@ func (a *CodexAgent) CheckCredentials(ctx context.Context) error {
 
 // RunTurn implements SessionResumer for multi-turn conversation support.
 // First turn (sessionID=="") delegates to Run; subsequent turns use
-// `codex resume <sessionID>` to continue the existing session.
+// `codex exec resume <sessionID>` to continue the existing session.
 func (a *CodexAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOptions, message transcript.Message, sessionID string) (finalResult *SessionResult, finalErr error) {
 	defer a.finishSession(&finalResult, &finalErr)
 	if sessionID == "" {

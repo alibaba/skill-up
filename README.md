@@ -259,10 +259,10 @@ Other conversation patterns remain available:
 | Fixed | `input.turns[].content` | Send predefined user messages in order |
 
 Real turn-by-turn interaction requires session resumption. `claude_code`, `codex`,
-`copilot`, `kiro`, `qodercli`, and `opencode` support it; custom engines must set
+`copilot`, `antigravity`, `kiro`, `qodercli`, and `opencode` support it. Custom engines must set
 `engine.custom.conversation_mode: stateful` and resume using `session_id`.
-Ordinary fixed-turn cases fall back to a batch prompt on engines without resumption;
-simulated cases require resumption. The opening prompt counts as turn one in an
+Engines without resumption receive all fixed turns in one run.
+Simulated cases require resumption. The opening prompt counts as turn one in an
 autonomous conversation, and `max_turns` bounds the total. A simulator stop ends
 the dialogue; the configured judge still determines PASS or FAIL.
 
