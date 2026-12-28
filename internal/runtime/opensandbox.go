@@ -657,7 +657,7 @@ func (r *OpenSandboxRuntime) configure(ctx context.Context) {
 	r.baseURL = r.resolveBaseURL()
 	r.requestTimeout = r.resolveRequestTimeout(ctx)
 	r.extensions = r.resolveExtensions(ctx)
-	r.fileParallelism = r.resolveFileTransferParallelism()
+	r.fileParallelism = r.resolveFileTransferParallelism(ctx)
 }
 
 func (r *OpenSandboxRuntime) resolveBaseURL() string {
@@ -685,16 +685,24 @@ func (r *OpenSandboxRuntime) resolveRequestTimeout(ctx context.Context) time.Dur
 	return time.Duration(seconds) * time.Second
 }
 
-func (r *OpenSandboxRuntime) resolveFileTransferParallelism() int {
+func (r *OpenSandboxRuntime) resolveFileTransferParallelism(ctx context.Context) int {
 	raw := strings.TrimSpace(r.cfg.Kwargs[openSandboxKwargParallelism])
 	if raw == "" {
 		return openSandboxDefaultFileTransferParallelism
 	}
 	parallelism, err := strconv.Atoi(raw)
 	if err != nil || parallelism <= 0 {
+		logging.WarnContextf(ctx, "environment.kwargs.%s must be a positive integer, ignoring %q and using %d",
+			openSandboxKwargParallelism, raw, openSandboxDefaultFileTransferParallelism)
 		return openSandboxDefaultFileTransferParallelism
 	}
-	return min(parallelism, 64)
+	const maxParallelism = 64
+	if parallelism > maxParallelism {
+		logging.WarnContextf(ctx, "environment.kwargs.%s value %q exceeds the limit, using %d",
+			openSandboxKwargParallelism, raw, maxParallelism)
+		return maxParallelism
+	}
+	return parallelism
 }
 
 func (r *OpenSandboxRuntime) entrypoint() []string {
