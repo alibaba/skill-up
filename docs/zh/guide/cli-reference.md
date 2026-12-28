@@ -465,3 +465,4 @@ API key 等凭据值
 ```
 
 该文件还在 `runs` 中列出每次运行。运行以 ERROR 结束时（例如 Agent 崩溃或 judge 执行出错），`runs[].result.errors` 为 1，否则为 0。
+`benchmark.md` 的逐用例结果会将这些运行标为 ERROR。只有在运行记录了至少一个断言时，才会显示该次运行的断言通过率。

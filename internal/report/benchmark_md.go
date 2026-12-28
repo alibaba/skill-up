@@ -89,8 +89,13 @@ func writeBenchmarkPerCase(sb *strings.Builder, runs []BenchmarkRun) {
 // writeBenchmarkRun appends a single run section (header + expectations table) to sb.
 func writeBenchmarkRun(sb *strings.Builder, r BenchmarkRun) {
 	fmt.Fprintf(sb, "### %s (%s)\n\n", r.EvalName, r.Configuration)
-	fmt.Fprintf(sb, "- **Pass Rate**: %.0f%% (%d/%d)\n",
-		r.Result.PassRate*100, r.Result.Passed, r.Result.Total)
+	if r.Result.Errors > 0 {
+		sb.WriteString("- **Status**: ERROR\n")
+	}
+	if r.Result.Errors == 0 || r.Result.Total > 0 {
+		fmt.Fprintf(sb, "- **Pass Rate**: %.0f%% (%d/%d)\n",
+			r.Result.PassRate*100, r.Result.Passed, r.Result.Total)
+	}
 
 	writeBenchmarkExpectations(sb, r.Expectations)
 	sb.WriteString("\n")

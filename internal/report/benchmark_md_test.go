@@ -199,6 +199,34 @@ func TestWriteBenchmarkMarkdownFile(t *testing.T) {
 	}
 }
 
+func TestWriteBenchmarkMarkdown_RunErrors(t *testing.T) {
+	t.Parallel()
+	bm := &AnthropicBenchmark{Runs: []BenchmarkRun{
+		{EvalName: "crash", Configuration: "without_skill", Result: BenchmarkRunResult{Errors: 1}},
+		{
+			EvalName: "partial", Configuration: "with_skill",
+			Result:       BenchmarkRunResult{Errors: 1, Passed: 1, Total: 1, PassRate: 1},
+			Expectations: []AnthropicExpectation{{Text: "first check", Passed: true}},
+		},
+		{EvalName: "failed", Configuration: "with_skill", Result: BenchmarkRunResult{Failed: 1, Total: 1}},
+	}}
+	var buf bytes.Buffer
+	if err := WriteBenchmarkMarkdown(&buf, bm); err != nil {
+		t.Fatal(err)
+	}
+	md := buf.String()
+	for _, want := range []string{
+		"### crash (without_skill)\n\n- **Status**: ERROR\n\n",
+		"### partial (with_skill)\n\n- **Status**: ERROR\n- **Pass Rate**: 100% (1/1)",
+		"| first check | ✅ |",
+		"### failed (with_skill)\n\n- **Pass Rate**: 0% (0/1)",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("benchmark missing %q:\n%s", want, md)
+		}
+	}
+}
+
 func TestWriteBenchmarkMarkdown_DistinguishesSkippedAssertions(t *testing.T) {
 	t.Parallel()
 	benchmark := &AnthropicBenchmark{Runs: []BenchmarkRun{{

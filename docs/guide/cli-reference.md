@@ -647,3 +647,5 @@ Aggregated statistics across all cases:
 
 The file also lists each run under `runs`. `runs[].result.errors` is 1 when the
 run ended in ERROR, such as an agent crash or a judge error, and 0 otherwise.
+In `benchmark.md`, the per-case section marks these runs as ERROR. It shows
+their assertion pass rate only when the run recorded at least one assertion.
