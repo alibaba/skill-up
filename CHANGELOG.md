@@ -100,6 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `truncated: true` with the full diff size in `original_bytes`. The cut diff
   used to be presented as complete. The lines that are kept are unchanged.
 
+- Honor a leading `./` in Skill include and exclude patterns. For example,
+  `./SKILL.md` now selects the manifest and `./refs/private/**` excludes
+  the private directory.
+
 - `collect_artifacts` patterns with a leading `./`, such as `./out/*.md`, now
   match workspace files; they used to collect nothing. `skill-up validate` now
   rejects a pattern that starts with `/` or contains a `..` segment. Such a
