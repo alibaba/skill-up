@@ -233,6 +233,7 @@ Provides two layers of data structures:
 
 - Generates a human-readable Markdown benchmark report
 - Includes a summary table (Pass Rate ± StdDev) and per-case results
+- Marks runs that ended in ERROR and shows their assertion pass rate only when they have assertions
 - Supports both with-baseline and no-baseline display modes
 
 ## Workspace Management (`workspace.go`)

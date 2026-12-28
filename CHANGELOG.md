@@ -71,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as an agent crash or a judge error. The field was always 0, so the file did
   not say that a run had errored. Pass rates and deltas are unchanged.
 
+- Mark errored runs in the per-case section of `benchmark.md`. If no checks
+  ran, show ERROR without a misleading `0% (0/0)` pass rate.
+
 - Reject `turn_response_contains`, `turn_response_not_contains`,
   `tool_called_in_turn` and `tool_not_called_in_turn` on a case with only
   `input.prompt`. Such a case records no turn results, so in `success` the rule
