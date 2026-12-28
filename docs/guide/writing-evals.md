@@ -975,7 +975,8 @@ Capture semantics:
 |--------|-------------------|------------|
 | `claude_code` | Yes | `--resume` flag with session ID |
 | `qodercli` | Yes | `-r <session-id>` flag |
-| `codex` | Yes | `codex resume <thread-id>` command |
+| `codex` | Yes | `codex exec resume <thread-id>` command |
+| `antigravity` | Yes | `agy --conversation <conversation-id>` |
 | `copilot` | Yes | `--resume <session-id>` flag |
 | `kiro` | Yes | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | Yes | `opencode run --session <session-id>` |

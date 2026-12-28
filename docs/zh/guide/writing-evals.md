@@ -834,7 +834,8 @@ input:
 |------|---------|------|
 | `claude_code` | 是 | `--resume` 标志 + 会话 ID |
 | `qodercli` | 是 | `-r <session-id>` 标志 |
-| `codex` | 是 | `codex resume <thread-id>` 命令 |
+| `codex` | 是 | `codex exec resume <thread-id>` 命令 |
+| `antigravity` | 是 | `agy --conversation <conversation-id>` |
 | `copilot` | 是 | `--resume <session-id>` 标志 |
 | `kiro` | 是 | `kiro-cli chat --resume-id <session-id>` |
 | `opencode` | 是 | `opencode run --session <session-id>` |
