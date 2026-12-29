@@ -243,7 +243,6 @@ func TestWriteResults_MeasurementsChangeNothingElse(t *testing.T) {
 	identical := []string{
 		"report.xml",
 		"report.html",
-		"benchmark.md",
 		"single/with_skill/evaluation.json",
 		"single/with_skill/grading.json",
 		"rejected/with_skill/grading.json",
@@ -255,16 +254,19 @@ func TestWriteResults_MeasurementsChangeNothingElse(t *testing.T) {
 		}
 	}
 
-	plainBenchmark := benchmarkWithoutTimestamp(t, plainDir)
-	measuredBenchmark := benchmarkWithoutTimestamp(t, measuredDir)
+	plainBenchmark, plainMD := benchmarkWithoutTimestamp(t, plainDir)
+	measuredBenchmark, measuredMD := benchmarkWithoutTimestamp(t, measuredDir)
 	if !reflect.DeepEqual(plainBenchmark, measuredBenchmark) {
 		t.Errorf("benchmark.json differs between a run with and a run without measurements")
 	}
+	if plainMD != measuredMD {
+		t.Errorf("benchmark.md differs between a run with and a run without measurements")
+	}
 }
 
-// benchmarkWithoutTimestamp decodes benchmark.json and drops the wall-clock
-// timestamp, the one field that differs between any two writes.
-func benchmarkWithoutTimestamp(t *testing.T, dir string) any {
+// benchmarkWithoutTimestamp checks that both reports share a valid timestamp
+// before removing it, since the two writes can fall in different seconds.
+func benchmarkWithoutTimestamp(t *testing.T, dir string) (any, string) {
 	t.Helper()
 	value := decodeJSON(t, readFixtureFile(t, dir, "benchmark.json"))
 	document, ok := value.(map[string]any)
@@ -275,9 +277,18 @@ func benchmarkWithoutTimestamp(t *testing.T, dir string) any {
 	if !ok {
 		t.Fatalf("benchmark.json has no metadata object")
 	}
-	if _, present := metadata["timestamp"]; !present {
-		t.Fatalf("benchmark.json metadata has no timestamp")
+	timestamp, ok := metadata["timestamp"].(string)
+	if !ok {
+		t.Fatalf("benchmark.json metadata has no string timestamp")
+	}
+	if _, err := time.Parse(time.RFC3339, timestamp); err != nil {
+		t.Fatalf("invalid benchmark.json timestamp: %v", err)
+	}
+	md := string(readFixtureFile(t, dir, "benchmark.md"))
+	before, after, found := strings.Cut(md, "\n**Date**: "+timestamp+"\n")
+	if !found {
+		t.Fatalf("benchmark.md lacks the expected Date line for %q", timestamp)
 	}
 	delete(metadata, "timestamp")
-	return value
+	return value, before + "\n**Date**: \n" + after
 }
