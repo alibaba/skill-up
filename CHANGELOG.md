@@ -75,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value and the 30-second default used instead. The default used to apply
   without a message.
 
+- Warn when OpenSandbox replaces an invalid `file_transfer_parallelism` with
+  the default of 8 or caps a directory download at 64 concurrent transfers.
+
 - Keep installing sibling files after skipping a top-level `evals` symlink.
   Files sorted after the link, such as `helper.py`, used to be left out.
 
