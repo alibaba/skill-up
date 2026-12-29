@@ -252,6 +252,26 @@ func TestCompareTokenGateAllowsIncreaseEqualToLimit(t *testing.T) {
 	}
 }
 
+func TestCompareTokenGateDistinguishesRoundedPercentages(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		newTokens int
+		limit     float64
+		want      string
+	}{
+		{100001, 0, "token increase 0.001% exceeds limit 0%"},
+		{107002, 7.001, "token increase 7.002% exceeds limit 7.001%"},
+		{108000, 7, "token increase 8.00% exceeds limit 7.00%"},
+	} {
+		oldInput := report.Input{TotalTokens: 100000}
+		newInput := report.Input{TotalTokens: tt.newTokens}
+		got := Compare(oldInput, newInput, Options{MaxTokenIncreasePercent: &tt.limit}).Gates
+		if got.Passed || len(got.Failures) != 1 || got.Failures[0] != tt.want {
+			t.Errorf("gate = %#v, want failure %q", got, tt.want)
+		}
+	}
+}
+
 func TestCompareTokenGateUsesTotalTokens(t *testing.T) {
 	t.Parallel()
 	limit := 10.0
