@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Document `skill-up compare` in the Chinese CLI reference and correct the
   default output directory for `skill-up report`.
 
+- Explain prompt file delivery and the Git Bash argument length limit in
+  the Chinese Windows guide, including how Linux sandbox targets differ.
+
 - The Chinese CLI reference and the `skill-upper` CLI reference now list the
   `markdown` format of `skill-up report`, as the English page already did.
 
