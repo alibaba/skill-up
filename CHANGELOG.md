@@ -32,12 +32,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   case matrices from `skill-up compare` and in the text transitions. Two PASS
   results can come from different configurations.
 
+- Show more precision in `skill-up compare` when a token increase and its
+  limit round to the same percentage. A one-token increase from 100,000
+  tokens with a zero limit used to read `0.00% exceeds limit 0.00%`.
+
 - Take the `benchmark.json` pass-rate delta over the cases graded in both
   configurations. A `without_skill` run that errored or was skipped before
   grading counted as 0%, which credited the skill with the baseline's failure;
   the delta is `n/a` when no case was graded in both. When the delta covers
   fewer runs than the with-skill summary, `benchmark.json` `notes` and
   `benchmark.md` say how many.
+
+- Avoid repeating the same source path in `skill-up compare` text and
+  Markdown headings and in gate failures. Custom labels still appear
+  alongside the original paths.
 
 ### Changed
 
@@ -61,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Document `skill-up compare` in the Chinese CLI reference and correct the
   default output directory for `skill-up report`.
+
+- Explain prompt file delivery and the Git Bash argument length limit in
+  the Chinese Windows guide, including how Linux sandbox targets differ.
 
 - The Chinese CLI reference and the `skill-upper` CLI reference now list the
   `markdown` format of `skill-up report`, as the English page already did.

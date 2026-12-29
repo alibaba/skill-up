@@ -28,9 +28,17 @@ func EvaluateGates(result Result, options Options) GateResult {
 			// an increase equal to the limit read as just above it.
 			increasePercent := float64(newTokens-oldTokens) * 100 / float64(oldTokens)
 			if increasePercent > *options.MaxTokenIncreasePercent {
-				failures = append(failures, fmt.Sprintf("token increase %.2f%% exceeds limit %.2f%%", increasePercent, *options.MaxTokenIncreasePercent))
+				failures = append(failures, tokenIncreaseFailure(increasePercent, *options.MaxTokenIncreasePercent))
 			}
 		}
 	}
 	return GateResult{Passed: len(failures) == 0, Failures: failures}
+}
+
+func tokenIncreaseFailure(increase, limit float64) string {
+	actual, allowed := fmt.Sprintf("%.2f", increase), fmt.Sprintf("%.2f", limit)
+	if actual == allowed {
+		return fmt.Sprintf("token increase %g%% exceeds limit %g%%", increase, limit)
+	}
+	return fmt.Sprintf("token increase %s%% exceeds limit %s%%", actual, allowed)
 }

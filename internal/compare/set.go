@@ -71,7 +71,7 @@ func BuildSet(runs []RunInput, options Options) (Set, error) {
 		result.Baseline, result.Candidate = set.Baseline, set.Runs[index+1].Source
 		set.Comparisons = append(set.Comparisons, result)
 		for _, failure := range result.Gates.Failures {
-			set.Gates.Failures = append(set.Gates.Failures, fmt.Sprintf("%s (%s): %s", candidate.Source.Label, candidate.Source.Path, failure))
+			set.Gates.Failures = append(set.Gates.Failures, fmt.Sprintf("%s: %s", candidate.Source.labelWithPath(), failure))
 		}
 	}
 	set.Gates.Passed = len(set.Gates.Failures) == 0

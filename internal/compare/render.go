@@ -150,6 +150,16 @@ func metadataRow(label string, diff FieldDiff[string]) comparisonRow {
 	return row
 }
 
+func (s Source) labelWithPath() string {
+	if s.Label == "" {
+		return s.Path
+	}
+	if s.Path == "" || s.Label == s.Path {
+		return s.Label
+	}
+	return fmt.Sprintf("%s (%s)", s.Label, s.Path)
+}
+
 func knownText(value string) string {
 	if value == "" {
 		return unknownValue
@@ -162,8 +172,7 @@ func RenderMarkdown(result Result) string {
 	view := newComparisonView(result)
 	var b strings.Builder
 	b.WriteString("# Evaluation comparison\n\n")
-	fmt.Fprintf(&b, "**%s** → **%s**\n\n", markdownCell(result.Baseline.Label), markdownCell(result.Candidate.Label))
-	fmt.Fprintf(&b, "Sources: %s → %s\n\n", markdownCell(result.Baseline.Path), markdownCell(result.Candidate.Path))
+	fmt.Fprintf(&b, "**%s** → **%s**\n\n", markdownCell(result.Baseline.labelWithPath()), markdownCell(result.Candidate.labelWithPath()))
 	fmt.Fprintf(&b, "Shared cases: **%d**; added: **%d**; removed: **%d**.\n\n", result.Coverage.Shared, result.Coverage.Added, result.Coverage.Removed)
 	fmt.Fprintf(&b, "Comparison coverage: %d / %d reference cases; %d / %d compared cases.\n\n", result.Coverage.Shared, result.Run.Old.CaseCount, result.Coverage.Shared, result.Run.New.CaseCount)
 	if result.Coverage.Added+result.Coverage.Removed > 0 {
