@@ -142,7 +142,7 @@ func (in Input) PrimaryCaseResults() []CaseResult {
 		if !ok {
 			order = append(order, cr.CaseID)
 		}
-		if cr.Configuration == "with_skill" {
+		if cr.Configuration == withSkillConfiguration {
 			byID[cr.CaseID] = slot{result: cr, occupied: true}
 			continue
 		}
@@ -157,6 +157,8 @@ func (in Input) PrimaryCaseResults() []CaseResult {
 	}
 	return out
 }
+
+const withSkillConfiguration = "with_skill"
 
 // CaseResult represents the result of a single case execution.
 type CaseResult struct {
