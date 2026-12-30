@@ -168,24 +168,28 @@ def engine_model_env(engine, model):
 
 
 def unified_base_url_env(provider, base_url):
-    """engine="" : fill only protocol-scoped OPENAI_BASE_URL / ANTHROPIC_BASE_URL.
+    """engine="" : fill protocol-scoped OPENAI / ANTHROPIC / COPILOT endpoint vars.
 
-    Explicit base-url sets both slots to the same URL; provider-only fills each
-    from the PROVIDERS table. Neither set -> {} (agent CLI uses its own default).
-    ``<PROVIDER>_BASE_URL`` is intentionally NOT set — that slot is protocol-
-    orthogonal and a single value cannot carry both openai and anthropic
-    endpoints; with engine unknown the component cannot pick which protocol it
-    serves, so filling it risks wrong-protocol routing.
+    Explicit base-url sets all protocol slots to the same URL; provider-only
+    fills each from the PROVIDERS table. Neither set -> {} (agent CLI uses its
+    own default). ``<PROVIDER>_BASE_URL`` is intentionally NOT set — that slot
+    is protocol-orthogonal and a single value cannot carry both openai and
+    anthropic endpoints; with engine unknown the component cannot pick which
+    protocol it serves, so filling it risks wrong-protocol routing.
     """
     env = {}
     if base_url:
         env["OPENAI_BASE_URL"] = base_url
         env["ANTHROPIC_BASE_URL"] = base_url
+        env["COPILOT_PROVIDER_BASE_URL"] = base_url
+        env["COPILOT_PROVIDER_TYPE"] = "openai"
         return env
     if provider:
         mapping = PROVIDERS.get(provider, {})
         if "openai" in mapping:
             env["OPENAI_BASE_URL"] = mapping["openai"]
+            env["COPILOT_PROVIDER_BASE_URL"] = mapping["openai"]
+            env["COPILOT_PROVIDER_TYPE"] = "openai"
         if "anthropic" in mapping:
             env["ANTHROPIC_BASE_URL"] = mapping["anthropic"]
     return env
