@@ -445,17 +445,10 @@ and your model credential stored as a repo secret. The runner image is public, s
 no extra registry auth is needed.
 
 Key inputs: `engine`, `model`, `provider`, `api-key`, `base-url`, `skill-target`,
-`parallelism`. The action prebuilds skill-up + the three engine CLIs into its
-runner image, so a run is just "pull image, eval". See [`action.yml`](action.yml)
-for the full input/output reference.
-
-> The runner image digest pinned in `action.yml` predates the `copilot` engine
-> and does not install the GitHub Copilot CLI. The action code is baked into
-> that image, so selecting `engine: copilot` through the published action is
-> rejected as an unknown engine before any preflight runs, and a caller has no
-> way to swap a container action's image. The image has to be rebuilt from
-> `action/Dockerfile` and its digest pinned by the repository; until then, use
-> another engine or run `skill-up --engine copilot` directly.
+`parallelism`. The action prebuilds skill-up + the bundled engine CLIs
+(`claude_code`, `codex`, `copilot`, `opencode`, `qodercli`, `qwen_code`) into
+its runner image, so a run is just "pull image, eval". See
+[`action.yml`](action.yml) for the full input/output reference.
 
 ### Bundled skill-up version
 

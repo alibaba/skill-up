@@ -473,6 +473,19 @@ class ActionConfigurationContractTest(unittest.TestCase):
             {
                 "OPENAI_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
                 "ANTHROPIC_BASE_URL": "https://dashscope.aliyuncs.com/apps/anthropic",
+                "COPILOT_PROVIDER_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "COPILOT_PROVIDER_TYPE": "openai",
+            },
+        )
+
+    def test_empty_engine_forwards_explicit_base_url_to_copilot(self):
+        self.assertEqual(
+            ACTION.unified_base_url_env("", "https://gateway.example/v1"),
+            {
+                "OPENAI_BASE_URL": "https://gateway.example/v1",
+                "ANTHROPIC_BASE_URL": "https://gateway.example/v1",
+                "COPILOT_PROVIDER_BASE_URL": "https://gateway.example/v1",
+                "COPILOT_PROVIDER_TYPE": "openai",
             },
         )
 
