@@ -294,7 +294,7 @@ func groupCaseResults(results []CaseResult) (map[string]*caseGroup, []string) {
 		}
 		if cr.Configuration == "without_skill" {
 			g.withoutSkill = cr
-		} else {
+		} else if g.withSkill == nil || cr.Configuration == withSkillConfiguration {
 			g.withSkill = cr
 		}
 	}

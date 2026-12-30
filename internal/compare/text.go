@@ -9,8 +9,7 @@ import (
 func RenderText(result Result) string {
 	var b strings.Builder
 	view := newComparisonView(result)
-	fmt.Fprintf(&b, "%s -> %s\n", result.Baseline.Label, result.Candidate.Label)
-	fmt.Fprintf(&b, "Sources: %s -> %s\n", result.Baseline.Path, result.Candidate.Path)
+	fmt.Fprintf(&b, "%s -> %s\n", result.Baseline.labelWithPath(), result.Candidate.labelWithPath())
 	b.WriteString("Run summary\n")
 	for _, row := range view.Metrics {
 		fmt.Fprintf(&b, "%s: %s -> %s (%s)\n", row.Name, row.Old, row.New, row.Delta)

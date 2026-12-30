@@ -24,9 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Use the same primary result for the HTML case details, status counts and
+  pass rate. A later custom configuration could replace a passing
+  `with_skill` response and leave the report showing 100% with zero passes.
+
 - Show the selected configuration beside each status in the text and Markdown
   case matrices from `skill-up compare` and in the text transitions. Two PASS
   results can come from different configurations.
+
+- Show more precision in `skill-up compare` when a token increase and its
+  limit round to the same percentage. A one-token increase from 100,000
+  tokens with a zero limit used to read `0.00% exceeds limit 0.00%`.
 
 - Take the `benchmark.json` pass-rate delta over the cases graded in both
   configurations. A `without_skill` run that errored or was skipped before
@@ -34,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the delta is `n/a` when no case was graded in both. When the delta covers
   fewer runs than the with-skill summary, `benchmark.json` `notes` and
   `benchmark.md` say how many.
+
+- Avoid repeating the same source path in `skill-up compare` text and
+  Markdown headings and in gate failures. Custom labels still appear
+  alongside the original paths.
 
 ### Changed
 
@@ -58,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Document `skill-up compare` in the Chinese CLI reference and correct the
   default output directory for `skill-up report`.
 
+- Explain prompt file delivery and the Git Bash argument length limit in
+  the Chinese Windows guide, including how Linux sandbox targets differ.
+
 - The Chinese CLI reference and the `skill-upper` CLI reference now list the
   `markdown` format of `skill-up report`, as the English page already did.
 
@@ -70,6 +85,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number, such as `"15m"`, now logs a warning that names the key, the ignored
   value and the 30-second default used instead. The default used to apply
   without a message.
+
+- Warn when OpenSandbox replaces an invalid `file_transfer_parallelism` with
+  the default of 8 or caps a directory download at 64 concurrent transfers.
 
 - Keep installing sibling files after skipping a top-level `evals` symlink.
   Files sorted after the link, such as `helper.py`, used to be left out.

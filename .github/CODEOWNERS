@@ -29,6 +29,6 @@
 /Makefile                   @zpzjzj @hittyt @JHWang-1997
 /.goreleaser.yaml           @zpzjzj @hittyt @JHWang-1997
 
-# Core runner & agent logic.
-/internal/runner/           @zpzjzj @hittyt @JHWang-1997
-/internal/agent/            @zpzjzj @hittyt @JHWang-1997
+# Core implementation & documentation.
+/internal/                  @zpzjzj @hittyt @JHWang-1997 @karanb192
+/docs/                      @zpzjzj @hittyt @JHWang-1997 @karanb192

@@ -83,6 +83,13 @@ go test -race ./...
 
 ## 已知限制
 
+- **Git Bash 下的长提示词**。原生 Windows 进程启动 MSYS2 Bash 时，带引号的
+  命令行参数可能在约 8 KiB 处被截断。运行目标为 Windows 时，内置 CLI
+  适配器通过文件传递提示词，调用 `agent_judge` 时也一样。即使调高
+  `SKILL_UP_PROMPT_INLINE_MAX_BYTES`，也无法改为内联传递。若在 Windows
+  上启动 skill-up，运行目标却是 Linux 沙箱，则仍按配置的阈值选择传递方式。
+  使用支持该变量的旧版 skill-up 时，可在运行前通过 PowerShell 设置
+  `$env:SKILL_UP_PROMPT_INLINE_MAX_BYTES = "0"`，强制通过文件传递提示词。
 - **Kiro CLI** 需要 Bash 作为目标 shell，并预先安装 `kiro-cli`。
 - **GitHub Copilot CLI** 需要 Bash 作为目标 shell，并预先安装 `copilot`。
 - **原生运行真实 agent** —— Claude Code / Codex / Qoder CLI 通过基于 bash 的

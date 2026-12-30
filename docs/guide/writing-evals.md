@@ -706,7 +706,7 @@ Common fields:
 | `kwargs.base_url` | OpenSandbox service URL; can also be set via `OPENSANDBOX_BASE_URL`. |
 | `kwargs.extensions` | OpenSandbox extension config as a JSON string. |
 | `kwargs.request_timeout_seconds` | Request timeout for the OpenSandbox SDK, as a whole number of seconds such as `"900"`. Defaults to 30 seconds when omitted or `"0"`. A negative value or one that is not a whole number, such as `"15m"`, logs a warning and uses the default. |
-| `kwargs.file_transfer_parallelism` | Concurrency for directory download. |
+| `kwargs.file_transfer_parallelism` | Number of concurrent file downloads per directory. Defaults to 8. A nonpositive or invalid value logs a warning and uses 8. Values above 64 log a warning and use 64. |
 
 #### Docker configuration
 

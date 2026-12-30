@@ -640,7 +640,7 @@ environment:
 | `kwargs.base_url` | OpenSandbox 服务地址，也可用 `OPENSANDBOX_BASE_URL` 设置 |
 | `kwargs.extensions` | JSON 字符串形式的 OpenSandbox 扩展配置 |
 | `kwargs.request_timeout_seconds` | OpenSandbox SDK 请求超时时间，取整数秒，例如 `"900"`；未配置或为 `"0"` 时默认 30 秒。负数或非整数值（例如 `"15m"`）会输出警告并使用默认值 |
-| `kwargs.file_transfer_parallelism` | 目录下载并发度 |
+| `kwargs.file_transfer_parallelism` | 下载目录时并发下载的文件数，默认为 8。若配置值不是正整数，会输出警告并使用 8。超过 64 时会输出警告并使用 64。 |
 
 #### Docker 配置
 

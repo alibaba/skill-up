@@ -95,6 +95,7 @@ func TestOpenSandboxCreateUsesSDKOptions(t *testing.T) {
 		t.Fatalf("Create returned error: %v", err)
 	}
 
+	//nolint:staticcheck // SA1019: intentionally verifying backward-compatible use_server_proxy passthrough.
 	if gotCfg.Domain != "https://sandbox.example.test" || gotCfg.APIKey != "opensandbox-secret" || !gotCfg.UseServerProxy {
 		t.Fatalf("connection config mismatch: %+v", gotCfg)
 	}
@@ -171,6 +172,45 @@ func TestOpenSandboxCreateWarnsOnInvalidRequestTimeout(t *testing.T) {
 			for _, want := range []string{"level=WARNING", "environment.kwargs.request_timeout_seconds", tt.value, "30s"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("log output = %q, want it to contain %q", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestOpenSandboxFileTransferParallelismWarnings(t *testing.T) {
+	for _, tt := range []struct {
+		raw  string
+		want int
+		warn bool
+	}{
+		{"", 8, false},
+		{" 3 ", 3, false},
+		{"64", 64, false},
+		{"128", 64, true},
+		{"0", 8, true},
+		{"-2", 8, true},
+		{"1.5", 8, true},
+		{"auto", 8, true},
+	} {
+		t.Run(tt.raw, func(t *testing.T) {
+			t.Setenv(openSandboxExtensionsEnv, "")
+			var logs bytes.Buffer
+			t.Cleanup(logging.SetOutputForTest(&logs))
+			rt := &OpenSandboxRuntime{cfg: Config{Kwargs: map[string]string{openSandboxKwargParallelism: tt.raw}}}
+			rt.configure(context.Background())
+			if rt.fileParallelism != tt.want {
+				t.Errorf("file parallelism = %d, want %d", rt.fileParallelism, tt.want)
+			}
+			if !tt.warn {
+				if logs.Len() != 0 {
+					t.Errorf("unexpected log output: %q", logs.String())
+				}
+				return
+			}
+			for _, want := range []string{"level=WARNING", "environment.kwargs.file_transfer_parallelism", tt.raw, fmt.Sprintf("using %d", tt.want)} {
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("log output = %q, want it to contain %q", logs.String(), want)
 				}
 			}
 		})
@@ -465,7 +505,7 @@ func TestOpenSandboxConfigParsingHelpers(t *testing.T) {
 	if got := rt.resolveRequestTimeout(context.Background()); got != 5*time.Second {
 		t.Fatalf("resolveRequestTimeout = %s, want 5s", got)
 	}
-	if got := rt.resolveFileTransferParallelism(); got != 64 {
+	if got := rt.resolveFileTransferParallelism(context.Background()); got != 64 {
 		t.Fatalf("resolveFileTransferParallelism clamps to %d, want 64", got)
 	}
 
@@ -474,7 +514,7 @@ func TestOpenSandboxConfigParsingHelpers(t *testing.T) {
 	if got := rt.resolveRequestTimeout(context.Background()); got != 0 {
 		t.Fatalf("invalid request timeout = %s, want 0", got)
 	}
-	if got := rt.resolveFileTransferParallelism(); got != openSandboxDefaultFileTransferParallelism {
+	if got := rt.resolveFileTransferParallelism(context.Background()); got != openSandboxDefaultFileTransferParallelism {
 		t.Fatalf("invalid parallelism = %d, want default", got)
 	}
 
