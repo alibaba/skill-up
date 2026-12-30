@@ -95,6 +95,7 @@ func TestOpenSandboxCreateUsesSDKOptions(t *testing.T) {
 		t.Fatalf("Create returned error: %v", err)
 	}
 
+	//nolint:staticcheck // SA1019: intentionally verifying backward-compatible use_server_proxy passthrough.
 	if gotCfg.Domain != "https://sandbox.example.test" || gotCfg.APIKey != "opensandbox-secret" || !gotCfg.UseServerProxy {
 		t.Fatalf("connection config mismatch: %+v", gotCfg)
 	}
