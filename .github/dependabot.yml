@@ -60,20 +60,18 @@ updates:
       prefix: "chore"
 
   # DeepSeek Harness plugin dependencies.
-  # Ignore @deepseek-ai/* because the DSH packages track prerelease versions
-  # with strict peerDependencies on @deepseek-ai/cordis and require coordinated
-  # manual upgrades. Keep this entry active so transitive security updates
-  # (e.g. undici) still receive automated PRs.
   - package-ecosystem: "npm"
     directory: "/plugins/dsh-skill-up"
-    ignore:
-      - dependency-name: "@deepseek-ai/*"
     schedule:
       interval: "weekly"
       day: "monday"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 2
+    groups:
+      deepseek-harness:
+        patterns:
+          - "@deepseek-ai/*"
     labels:
       - "chore"
     commit-message:
