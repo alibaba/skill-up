@@ -263,6 +263,10 @@ After enabling:
 
 If `golangci-lint` is not installed, `pre-commit` will fail; install it before committing, or rely on CI to surface issues for fixing later.
 
+## Governance and Maintainers
+
+Project roles, decision-making, and the maintainer nomination process are documented in [`GOVERNANCE.md`](GOVERNANCE.md). Current maintainers are listed in [`MAINTAINERS.md`](MAINTAINERS.md), and path ownership is tracked in [`.github/CODEOWNERS`](.github/CODEOWNERS).
+
 ## Local Development Tips
 
 - Build and check: `make build`, `make test`, `make fmt`, `make verify` (see `Makefile` for details).
