@@ -11,7 +11,9 @@ Project roles and advancement rules are defined in [GOVERNANCE.md](GOVERNANCE.md
 
 ## Component Maintainers
 
-*None yet. Nominations follow [GOVERNANCE.md](GOVERNANCE.md#becoming-a-maintainer).*
+In addition to the Project Maintainers above:
+
+- [@karanb192](https://github.com/karanb192) — core implementation (`/internal/`) and documentation (`/docs/`)
 
 ## Emeritus Maintainers
 
