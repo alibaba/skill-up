@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cancel the pending autosave when submitting feedback in the HTML report.
+  Submitting within 800 ms of an edit could send `in_progress` after
+  `complete` while the confirmation dialog was still open.
+
 - Use the same primary result for the HTML case details, status counts and
   pass rate. A later custom configuration could replace a passing
   `with_skill` response and leave the report showing 100% with zero passes.
