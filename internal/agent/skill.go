@@ -363,11 +363,16 @@ func deepestExistingDir(path string) ([]string, os.FileInfo, bool) {
 	}
 }
 
+// The install target is a literal directory name inside a list of doublestar patterns.
+var escapeSkillTarget = strings.NewReplacer(
+	`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`, "{", `\{`, "}", `\}`,
+)
+
 func installTargetExclusions(exclude []string, relTarget string) ([]string, bool, error) {
 	if relTarget == "." {
 		return exclude, true, nil
 	}
-	relTarget = filepath.ToSlash(relTarget)
+	relTarget = escapeSkillTarget.Replace(filepath.ToSlash(relTarget))
 	filtered := slices.Clone(exclude)
 	return append(filtered, ".git", ".git/**", relTarget, relTarget+"/**"), false, nil
 }

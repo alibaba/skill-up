@@ -102,6 +102,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep installing sibling files after skipping a top-level `evals` symlink.
   Files sorted after the link, such as `helper.py`, used to be left out.
 
+- Treat local installation targets inside the source tree as literal paths.
+  A name like `test-[ab]` could skip a sibling named `test-a` and copy
+  the previous installation into itself.
+
 - Use prompt-file delivery for resumed Codex turns when the message exceeds
   the inline limit or the target is Windows, as the first turn and the other
   resumable engines already do. Follow-up messages were always inline, so on
