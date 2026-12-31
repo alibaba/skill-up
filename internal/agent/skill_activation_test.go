@@ -76,8 +76,8 @@ func TestClaudeCodeSessionFile_TranscriptIntegrity(t *testing.T) {
 			wantCalls: 1,
 		},
 		{
-			name:    "null-only file has zero valid records",
-			content: "null\n{}\n\n",
+			name:    "null and empty containers have zero valid records",
+			content: "null\n{}\n[]\n{ }\n[ ]\n\n",
 			want:    &skillactivation.TranscriptIntegrity{Structured: true},
 		},
 		{
@@ -87,9 +87,14 @@ func TestClaudeCodeSessionFile_TranscriptIntegrity(t *testing.T) {
 			wantCalls: 1,
 		},
 		{
+			name:    "unexpected non-empty JSON shapes record parse errors alongside valid event",
+			content: "[{\"type\":\"tool_use\"}]\n\"str\"\n123\ntrue\n" + `{"type":"assistant","message":{"role":"assistant","content":"done"}}` + "\n",
+			want:    &skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 1, ParseErrors: 4},
+		},
+		{
 			name:    "result is_error sets stream error",
 			content: `{"type":"result","is_error":true,"final_message":{"content":"rate limit"}}` + "\n",
-			want:    &skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 1, StreamError: true},
+			want:    &skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 1, StreamError: true, Incomplete: true},
 		},
 		{
 			name:    "isApiErrorMessage sets stream error",
@@ -136,7 +141,7 @@ func TestClaudeCodeStreamAndFallback_TranscriptIntegrity(t *testing.T) {
 	t.Parallel()
 
 	errArr := parseStreamOutputResult(`[{"type":"system","subtype":"init"},{"type":"result","is_error":true,"result":"auth error"}]`)
-	if want := (&skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 2, StreamError: true}); !reflect.DeepEqual(errArr.integrity, want) {
+	if want := (&skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 2, StreamError: true, Incomplete: true}); !reflect.DeepEqual(errArr.integrity, want) {
 		t.Fatalf("error-array integrity = %+v, want %+v", errArr.integrity, want)
 	}
 	if got := parseStreamOutputResult("[null]\n").integrity; !reflect.DeepEqual(got, &skillactivation.TranscriptIntegrity{Structured: true}) {
@@ -153,17 +158,6 @@ func TestClaudeCodeStreamAndFallback_TranscriptIntegrity(t *testing.T) {
 		t.Fatalf("plain-text fallback should have nil integrity, got %+v", plainFallback.TranscriptIntegrity)
 	}
 
-	workspace := t.TempDir()
-	metaRT := &claudeMetadataSessionRuntime{
-		qwenTestRuntime: qwenTestRuntime{workspace: workspace},
-		sessionPath:     filepath.Join(workspace, "session.jsonl"),
-		sessionBody:     []byte(`{"type":"system","subtype":"init"}` + "\n"),
-	}
-	metaFallback := ag.buildSessionResult(context.Background(), metaRT, runtime.ExecOptions{}, "2+2?", time.Now(), runtime.ExecResult{Stdout: "4"})
-	if metaFallback.TranscriptIntegrity == nil || !metaFallback.TranscriptIntegrity.Incomplete {
-		t.Fatalf("metadata-only fallback should mark Incomplete, got %+v", metaFallback.TranscriptIntegrity)
-	}
-
 	for name, res := range map[string]*SessionResult{
 		"text_helper":       buildClaudeTextSessionResult(agentkind.ClaudeCode, "2+2?", time.Now(), runtime.ExecResult{Stdout: "4"}),
 		"print_json_helper": buildClaudePrintJSONSessionResult(agentkind.ClaudeCode, time.Now(), runtime.ExecResult{Stdout: `{"result":"4","num_turns":1}`}),
@@ -174,10 +168,47 @@ func TestClaudeCodeStreamAndFallback_TranscriptIntegrity(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeMetadataOnlySessionIsIncompleteRegardlessOfStdout(t *testing.T) {
+	t.Parallel()
+
+	claudeActivation := CapabilitiesForEngine(agentkind.ClaudeCode).SkillActivation
+	for name, stdout := range map[string]string{
+		"stdout_fallback": "4",
+		"empty_stdout":    "",
+		"whitespace_only": "   \n\t ",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			workspace := t.TempDir()
+			metaRT := &claudeMetadataSessionRuntime{
+				qwenTestRuntime: qwenTestRuntime{workspace: workspace},
+				sessionPath:     filepath.Join(workspace, "session.jsonl"),
+				sessionBody:     []byte(`{"type":"system","subtype":"init"}` + "\n"),
+			}
+			res := NewClaudeCodeAgent(Config{}).buildSessionResult(
+				context.Background(), metaRT, runtime.ExecOptions{}, "2+2?", time.Now(), runtime.ExecResult{Stdout: stdout},
+			)
+			rep := skillactivation.Extract(skillactivation.Observation{
+				Capability: claudeActivation,
+				Catalog:    adapterSkillCatalog,
+				Transcript: res.Transcript,
+				Integrity:  res.TranscriptIntegrity,
+			})
+			if rep.Status != skillactivation.StatusIncomplete || rep.Reason != skillactivation.ReasonNoStructuredEvents {
+				t.Fatalf("metadata-only (%s) = (%q, %q), want (incomplete, no_structured_transcript)", name, rep.Status, rep.Reason)
+			}
+			if got := rep.SkillOutcome("canary-routing"); got != skillactivation.OutcomeUnknown {
+				t.Fatalf("metadata-only (%s) outcome = %q, want %q", name, got, skillactivation.OutcomeUnknown)
+			}
+		})
+	}
+}
+
 func TestOpenCodeEvents_TranscriptIntegrity(t *testing.T) {
 	t.Parallel()
 
 	skillLine := `{"type":"tool_use","sessionID":"ses_1","part":{"type":"tool","tool":"skill","callID":"oc_1","state":{"status":"completed","input":{"name":"literary-translation"},"output":"body"}}}`
+	textLine := `{"type":"text","sessionID":"ses_1","part":{"text":"ok"}}`
 	tests := []struct {
 		name string
 		raw  string
@@ -185,12 +216,12 @@ func TestOpenCodeEvents_TranscriptIntegrity(t *testing.T) {
 	}{
 		{
 			name: "nested skill tool_use and text",
-			raw:  skillLine + "\n" + `{"type":"text","sessionID":"ses_1","part":{"text":"ok"}}`,
+			raw:  skillLine + "\n" + textLine,
 			want: &skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 2},
 		},
 		{
-			name: "null-only stdout has zero valid records",
-			raw:  "null\n\nnull\n",
+			name: "null and empty containers have zero valid records",
+			raw:  "null\n[]\n{}\n\n",
 			want: &skillactivation.TranscriptIntegrity{Structured: true},
 		},
 		{
@@ -204,12 +235,18 @@ func TestOpenCodeEvents_TranscriptIntegrity(t *testing.T) {
 			want: &skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 1, ParseErrors: 1},
 		},
 		{
+			name: "non-empty JSON array followed by valid text sets parse error and yields unknown",
+			raw:  `[{"type":"tool_use","part":{"tool":"skill","callID":"oc_lost","state":{"status":"completed","input":{"name":"canary-routing"}}}}]` + "\n" + textLine,
+			want: &skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 1, ParseErrors: 1},
+		},
+		{
 			name: "error event sets stream error",
 			raw:  skillLine + "\n" + `{"type":"error","sessionID":"ses_1","error":{"name":"APIError","data":{"message":"down"}}}`,
 			want: &skillactivation.TranscriptIntegrity{Structured: true, ValidRecords: 2, StreamError: true},
 		},
 	}
 
+	opencodeActivation := CapabilitiesForEngine(agentkind.OpenCode).SkillActivation
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -217,15 +254,22 @@ func TestOpenCodeEvents_TranscriptIntegrity(t *testing.T) {
 			if !reflect.DeepEqual(session.TranscriptIntegrity, tc.want) {
 				t.Fatalf("integrity = %+v, want %+v", session.TranscriptIntegrity, tc.want)
 			}
-			if tc.name == "nested skill tool_use and text" {
+			switch tc.name {
+			case "nested skill tool_use and text":
 				rep := skillactivation.Extract(skillactivation.Observation{
-					Capability: CapabilitiesForEngine(agentkind.OpenCode).SkillActivation,
-					Catalog:    adapterSkillCatalog,
-					Transcript: session.Transcript,
-					Integrity:  session.TranscriptIntegrity,
+					Capability: opencodeActivation, Catalog: adapterSkillCatalog,
+					Transcript: session.Transcript, Integrity: session.TranscriptIntegrity,
 				})
 				if rep.Status != skillactivation.StatusComplete || rep.SkillOutcome("literary-translation") != skillactivation.OutcomeLoaded {
 					t.Fatalf("end-to-end opencode extract = (%q, %q), want (complete, loaded)", rep.Status, rep.SkillOutcome("literary-translation"))
+				}
+			case "non-empty JSON array followed by valid text sets parse error and yields unknown":
+				rep := skillactivation.Extract(skillactivation.Observation{
+					Capability: opencodeActivation, Catalog: adapterSkillCatalog,
+					Transcript: session.Transcript, Integrity: session.TranscriptIntegrity,
+				})
+				if rep.Status != skillactivation.StatusIncomplete || rep.Reason != skillactivation.ReasonParseError || rep.SkillOutcome("canary-routing") != skillactivation.OutcomeUnknown {
+					t.Fatalf("mixed array/text extract = (%q, %q, %q), want (incomplete, parse_error, unknown)", rep.Status, rep.Reason, rep.SkillOutcome("canary-routing"))
 				}
 			}
 		})

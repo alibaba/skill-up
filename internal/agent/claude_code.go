@@ -529,9 +529,6 @@ func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, op
 				{Role: transcript.RoleAssistant, Content: final, Turn: 1},
 			}
 			finalMsg = final
-			if integrity != nil {
-				integrity.Incomplete = true
-			}
 		}
 	}
 
@@ -899,6 +896,7 @@ func (s *streamParseState) result() claudeStreamParseResult {
 			ValidRecords: s.validRecords,
 			ParseErrors:  s.parseErrors,
 			StreamError:  s.streamError,
+			Incomplete:   s.validRecords > 0 && len(s.messages) == 0,
 		},
 	}
 }
@@ -911,24 +909,24 @@ const (
 	jsonLineError
 )
 
+func isEmptyJSONContainer(trimmed []byte, openChar, closeChar byte) bool {
+	return len(trimmed) >= 2 && trimmed[0] == openChar && trimmed[len(trimmed)-1] == closeChar &&
+		len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) == 0
+}
+
 func decodeJSONObjectLine(raw []byte, dst any) jsonLineClass {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) ||
+		isEmptyJSONContainer(trimmed, '{', '}') || isEmptyJSONContainer(trimmed, '[', ']') {
 		return jsonLineSkip
 	}
-	if trimmed[0] == '{' {
-		if bytes.Equal(trimmed, []byte("{}")) {
-			return jsonLineSkip
-		}
-		if err := json.Unmarshal(trimmed, dst); err != nil {
-			return jsonLineError
-		}
-		return jsonLineObject
+	if trimmed[0] != '{' {
+		return jsonLineError
 	}
-	if json.Valid(trimmed) {
-		return jsonLineSkip
+	if err := json.Unmarshal(trimmed, dst); err != nil {
+		return jsonLineError
 	}
-	return jsonLineError
+	return jsonLineObject
 }
 
 // parseStreamOutput parses stream-json output and extracts transcript, final message, and tokens.
@@ -1178,6 +1176,7 @@ func parseSessionFileResult(ctx context.Context, sf string) claudeSessionParseRe
 			ValidRecords: state.validRecords,
 			ParseErrors:  state.parseErrors,
 			StreamError:  state.streamError,
+			Incomplete:   state.validRecords > 0 && len(state.messages) == 0,
 		},
 	}
 }
