@@ -203,6 +203,7 @@ type Config struct {
 	Warnings           []string
 	APIKey             string
 	BaseURL            string
+	AuthMode           string
 	// Kwargs carries agent-specific key/value options forwarded from
 	// EngineConfig.Kwargs. Each agent reads only the keys it understands;
 	// unknown keys are ignored. See agent kwargs helpers in kwargs.go.

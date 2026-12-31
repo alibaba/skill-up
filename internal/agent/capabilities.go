@@ -55,7 +55,8 @@ type Capabilities struct {
 }
 
 var (
-	codexKwargs = []string{
+	claudeCodeKwargs = []string{KwargAuthMode}
+	codexKwargs      = []string{
 		KwargWireAPI,
 		KwargBypassSandbox,
 		KwargMaxJSONLRecordBytes,
@@ -68,7 +69,13 @@ var (
 func CapabilitiesForEngine(engineName string) Capabilities {
 	switch engineName {
 	case agentkind.ClaudeCode, agentkind.ClaudeCodeAlias:
-		return Capabilities{Protocol: ProtocolAnthropic, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
+		return Capabilities{
+			Protocol:        ProtocolAnthropic,
+			ModelPolicy:     ModelPolicyPassthrough,
+			SupportsBaseURL: true,
+			SupportsVersion: agentkind.SupportsVersion(engineName),
+			SupportedKwargs: slices.Clone(claudeCodeKwargs),
+		}
 	case agentkind.Codex:
 		return Capabilities{
 			Protocol:        ProtocolOpenAI,
@@ -137,6 +144,7 @@ func ResolveAdapterConfig(params credential.ResolvedAgentConfig, resolver *crede
 	validateBaseURL(&params, capabilities)
 	resolveAppliedVersion(&params, capabilities)
 	validateKwargs(&params, capabilities)
+	validateWireAuthMode(&params, &connection)
 	params.AppliedConnection = appliedModelConnection(params, connection)
 	return params
 }
@@ -387,7 +395,33 @@ func validateKwargValue(params *credential.ResolvedAgentConfig, key, value strin
 			params.Engine, key,
 		))
 		delete(params.Kwargs, key)
+	case KwargAuthMode:
+		mode := strings.ToLower(strings.TrimSpace(value))
+		if mode == "" || mode == credential.WireAuthModeAPIKey || mode == credential.WireAuthModeBearer {
+			if mode != "" {
+				params.Kwargs[key] = mode
+			}
+			return
+		}
+		params.Warnings = appendUniqueWarning(params.Warnings, fmt.Sprintf(
+			"engine %q requires kwarg %q to be %q or %q; the configured value is ignored",
+			params.Engine, key, credential.WireAuthModeAPIKey, credential.WireAuthModeBearer,
+		))
+		delete(params.Kwargs, key)
 	}
+}
+
+func validateWireAuthMode(params *credential.ResolvedAgentConfig, connection *credential.ResolvedModelConnection) {
+	mode := strings.ToLower(strings.TrimSpace(connection.WireAuthMode))
+	if mode == "" || mode == credential.WireAuthModeAPIKey || mode == credential.WireAuthModeBearer {
+		connection.WireAuthMode = mode
+		return
+	}
+	params.Warnings = appendUniqueWarning(params.Warnings, fmt.Sprintf(
+		"provider %q requires auth_mode to be %q or %q; the configured value is ignored",
+		connection.Provider, credential.WireAuthModeAPIKey, credential.WireAuthModeBearer,
+	))
+	connection.WireAuthMode = ""
 }
 
 func appendUniqueWarning(warnings []string, warning string) []string {

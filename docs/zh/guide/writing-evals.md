@@ -93,6 +93,7 @@ engine:
   # kwargs:
   #   trust_tools: fs_read         # kiro 可选：以逗号分隔的工具 ID
   #   edition: cn                 # qodercli 可选：global（默认）/ cn
+  #   auth_mode: bearer           # claude_code 可选：api_key（默认，写 ANTHROPIC_API_KEY）/ bearer（写 ANTHROPIC_AUTH_TOKEN）；覆盖 credentials.yaml 中的 provider auth_mode
   model:
     provider: dashscope           # 模型供应商
     name: qwen3.8-max             # 模型名称

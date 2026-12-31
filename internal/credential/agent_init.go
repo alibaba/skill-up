@@ -320,9 +320,10 @@ func resolveProviderScopedFields(params *ResolvedAgentConfig, resolver *Resolver
 type scopedValueKind string
 
 const (
-	valueModel   scopedValueKind = "MODEL"
-	valueAPIKey  scopedValueKind = "API_KEY"
-	valueBaseURL scopedValueKind = "BASE_URL"
+	valueModel    scopedValueKind = "MODEL"
+	valueAPIKey   scopedValueKind = "API_KEY"
+	valueBaseURL  scopedValueKind = "BASE_URL"
+	valueAuthMode scopedValueKind = "AUTH_MODE"
 )
 
 func resolveValue(params *ResolvedAgentConfig, kind scopedValueKind, resolver *Resolver) {

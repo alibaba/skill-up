@@ -14,6 +14,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/alibaba/skill-up/internal/config"
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/platform"
@@ -335,39 +336,201 @@ func TestClaudeCodeAppliedModelName_PassesThroughExplicitModel(t *testing.T) {
 	}
 }
 
-func TestClaudeCodeRun_WritesBothAnthropicAuthEnvVars(t *testing.T) {
+func TestClaudeCodeCheckCredentials_BearerModeLogsAuthToken(t *testing.T) {
+	// Not parallel: captureStdout redirects package-level log output.
+
+	logging.SetVerbosity(1)
+	defer logging.SetVerbosity(0)
+
+	ag := NewClaudeCodeAgent(Config{
+		APIKey:   strings.Join([]string{"anthropic", "bearer", "fixture", "1234"}, "-"),
+		BaseURL:  "https://anthropic-proxy.example.com",
+		AuthMode: credential.WireAuthModeBearer,
+	})
+	output := captureStdout(t, func() {
+		if err := ag.CheckCredentials(context.Background()); err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+	})
+	if !strings.Contains(output, `level=DEBUG msg="ANTHROPIC_AUTH_TOKEN detected for claude-code (source=agent_config)"`) {
+		t.Fatalf("expected auth token log, got %q", output)
+	}
+}
+
+func TestClaudeCodeRunnerAndJudge_IsolateProviderAuthModes(t *testing.T) {
 	t.Parallel()
 
-	rt := &claudeCodeTestRuntime{
-		workspace: t.TempDir(),
-		execResult: runtime.ExecResult{
-			Stdout:   "OK\n",
-			ExitCode: 0,
+	confPath := filepath.Join(t.TempDir(), "credentials.yaml")
+	if err := os.WriteFile(confPath, []byte(`
+providers:
+  ducky:
+    anthropic:
+      api_key: sk-ducky-bearer
+      base_url: https://ducky.example.test/v1/anthropic-proxy
+      auth_mode: bearer
+  idealab:
+    api_key: sk-idealab-key
+    base_url: https://idealab.example.test/api/anthropic
+`), 0o600); err != nil {
+		t.Fatalf("write credentials: %v", err)
+	}
+	resolver := credential.NewResolver(confPath)
+	if err := resolver.Load(); err != nil {
+		t.Fatalf("load credentials: %v", err)
+	}
+
+	runnerResolved := ResolveAdapterConfig(credential.ResolveRunnerConfig(config.EngineConfig{
+		Name: "claude_code",
+		Model: config.ModelConfig{
+			Provider: "ducky",
+			Name:     "claude-sonnet-4-6",
+		},
+	}, resolver, credential.CLIOverrides{}), resolver)
+	runnerAgent, err := DetectAgentWithResolvedConfig(runnerResolved)
+	if err != nil {
+		t.Fatalf("DetectAgentWithResolvedConfig(runner): %v", err)
+	}
+
+	judgeResolved := ResolveAdapterConfig(credential.ResolveJudgeConfig(config.JudgeConfig{
+		Type:  "agent_judge",
+		Model: "idealab/qwen3.7-max",
+	}, runnerResolved, resolver), resolver)
+	judgeAgent, err := DetectAgentWithResolvedConfig(judgeResolved)
+	if err != nil {
+		t.Fatalf("DetectAgentWithResolvedConfig(judge): %v", err)
+	}
+
+	runnerRT := &claudeCodeTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: "OK\n"}}
+	if _, err := runnerAgent.Run(context.Background(), runnerRT, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "hi", Turn: 1}}); err != nil {
+		t.Fatalf("runner Run: %v", err)
+	}
+	if got := runnerRT.lastExecEnv[credential.EnvAnthropicAuthToken]; got != "sk-ducky-bearer" {
+		t.Fatalf("runner %s = %q, want sk-ducky-bearer", credential.EnvAnthropicAuthToken, got)
+	}
+	if got, ok := runnerRT.lastExecEnv[credential.EnvAnthropicAPIKey]; !ok || got != "" {
+		t.Fatalf("runner %s = (%q, present=%v), want empty string to shadow inherited env", credential.EnvAnthropicAPIKey, got, ok)
+	}
+
+	judgeRT := &claudeCodeTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: "OK\n"}}
+	if _, err := judgeAgent.Run(context.Background(), judgeRT, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "judge", Turn: 1}}); err != nil {
+		t.Fatalf("judge Run: %v", err)
+	}
+	if got := judgeRT.lastExecEnv[credential.EnvAnthropicAPIKey]; got != "sk-idealab-key" {
+		t.Fatalf("judge %s = %q, want sk-idealab-key", credential.EnvAnthropicAPIKey, got)
+	}
+	if got, ok := judgeRT.lastExecEnv[credential.EnvAnthropicAuthToken]; !ok || got != "" {
+		t.Fatalf("judge %s = (%q, present=%v), want empty string to shadow inherited env", credential.EnvAnthropicAuthToken, got, ok)
+	}
+}
+
+type claudeAuthEnvExpectation struct {
+	name              string
+	cfg               Config
+	wantAPIKey        string
+	wantAPIKeyPresent bool
+	wantToken         string
+	wantTokenPresent  bool
+}
+
+func TestClaudeCodeRun_SelectsSingleAnthropicAuthEnvVar(t *testing.T) {
+	t.Parallel()
+
+	tests := []claudeAuthEnvExpectation{
+		{
+			name: "default api_key writes ANTHROPIC_API_KEY and clears ANTHROPIC_AUTH_TOKEN",
+			cfg: Config{
+				APIKey:    "test-key",
+				BaseURL:   "https://idealab.example.com/api/anthropic",
+				ModelName: "qwen3.7-max",
+			},
+			wantAPIKey:        "test-key",
+			wantAPIKeyPresent: true,
+			wantTokenPresent:  true,
+		},
+		{
+			name: "provider bearer auth_mode writes ANTHROPIC_AUTH_TOKEN and clears ANTHROPIC_API_KEY",
+			cfg: Config{
+				APIKey:    "test-bearer",
+				BaseURL:   "https://anthropic-proxy.example.com/v1/anthropic-proxy",
+				AuthMode:  credential.WireAuthModeBearer,
+				ModelName: "claude-sonnet-4-6",
+			},
+			wantAPIKeyPresent: true,
+			wantToken:         "test-bearer",
+			wantTokenPresent:  true,
+		},
+		{
+			name: "kwarg bearer overrides default api_key",
+			cfg: Config{
+				APIKey:    "test-kwarg",
+				BaseURL:   "https://anthropic-proxy.example.com/v1/anthropic-proxy",
+				Kwargs:    map[string]string{KwargAuthMode: credential.WireAuthModeBearer},
+				ModelName: "claude-sonnet-4-6",
+			},
+			wantAPIKeyPresent: true,
+			wantToken:         "test-kwarg",
+			wantTokenPresent:  true,
+		},
+		{
+			name: "kwarg api_key overrides provider bearer auth_mode",
+			cfg: Config{
+				APIKey:    "test-override",
+				BaseURL:   "https://idealab.example.com/api/anthropic",
+				AuthMode:  credential.WireAuthModeBearer,
+				Kwargs:    map[string]string{KwargAuthMode: credential.WireAuthModeAPIKey},
+				ModelName: "qwen3.7-max",
+			},
+			wantAPIKey:        "test-override",
+			wantAPIKeyPresent: true,
+			wantTokenPresent:  true,
+		},
+		{
+			name: "empty api key leaves both auth env vars untouched for passthrough",
+			cfg:  Config{ModelName: "claude-sonnet-4-6"},
 		},
 	}
-	ag := NewClaudeCodeAgent(Config{
-		APIKey:    "sk-test-token",
-		BaseURL:   "https://anthropic-proxy.example.com",
-		ModelName: "claude-sonnet-4-6",
-	})
 
-	if _, err := ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{{
-		Role:    transcript.RoleUser,
-		Content: "Reply OK.",
-		Turn:    1,
-	}}); err != nil {
-		t.Fatalf("run claude-code: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertClaudeAuthEnvVars(t, tt)
+		})
 	}
+}
 
-	// Both vars must be present so internal anthropic-proxy gateways that
-	// only validate Authorization: Bearer (e.g. ducky /v1/anthropic-proxy)
-	// authenticate, while keeping x-api-key compatibility for the official
-	// Anthropic endpoint and any proxy that prefers it.
-	if got := rt.lastExecEnv[credential.EnvAnthropicAPIKey]; got != "sk-test-token" {
-		t.Fatalf("%s = %q, want sk-test-token", credential.EnvAnthropicAPIKey, got)
-	}
-	if got := rt.lastExecEnv[credential.EnvAnthropicAuthToken]; got != "sk-test-token" {
-		t.Fatalf("%s = %q, want sk-test-token", credential.EnvAnthropicAuthToken, got)
+func assertClaudeAuthEnvVars(t *testing.T, want claudeAuthEnvExpectation) {
+	t.Helper()
+	for _, sessionID := range []string{"", "existing-session-id"} {
+		mode := "Run"
+		if sessionID != "" {
+			mode = "RunTurn"
+		}
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			rt := &claudeCodeTestRuntime{
+				workspace:  t.TempDir(),
+				execResult: runtime.ExecResult{Stdout: "OK\n"},
+			}
+			ag := NewClaudeCodeAgent(want.cfg)
+			msg := transcript.Message{Role: transcript.RoleUser, Content: "Reply OK.", Turn: 1}
+			var err error
+			if sessionID == "" {
+				_, err = ag.Run(context.Background(), rt, ExecOptions{}, []transcript.Message{msg})
+			} else {
+				_, err = ag.RunTurn(context.Background(), rt, ExecOptions{}, msg, sessionID)
+			}
+			if err != nil {
+				t.Fatalf("%s claude-code: %v", mode, err)
+			}
+			if got, ok := rt.lastExecEnv[credential.EnvAnthropicAPIKey]; ok != want.wantAPIKeyPresent || got != want.wantAPIKey {
+				t.Fatalf("%s = (%q, present=%v), want (%q, present=%v)",
+					credential.EnvAnthropicAPIKey, got, ok, want.wantAPIKey, want.wantAPIKeyPresent)
+			}
+			if got, ok := rt.lastExecEnv[credential.EnvAnthropicAuthToken]; ok != want.wantTokenPresent || got != want.wantToken {
+				t.Fatalf("%s = (%q, present=%v), want (%q, present=%v)",
+					credential.EnvAnthropicAuthToken, got, ok, want.wantToken, want.wantTokenPresent)
+			}
+		})
 	}
 }
 

@@ -162,7 +162,7 @@ rejected Codex provider cannot leak its key or endpoint into local fallback.
 
 | Adapter | Protocol | Model behavior | Base URL | Supported kwargs |
 |---------|----------|----------------|----------|------------------|
-| Claude Code | `anthropic` | pass through | yes | none |
+| Claude Code | `anthropic` | pass through | yes | `auth_mode` (`api_key` default -> `ANTHROPIC_API_KEY`; `bearer` -> `ANTHROPIC_AUTH_TOKEN`) |
 | Codex | `openai` | requires a usable Codex provider configuration | yes | `bypass_sandbox`, `wire_api` (`chat` default; `responses` for newer CLIs and Responses-capable endpoints), JSONL size limits |
 | Copilot | `openai` | pass through (`COPILOT_MODEL` for BYOK, `--model` for login) | yes | none |
 | Antigravity | `openai` | pass through (`--model`; CLI validates slugs) | yes | none |

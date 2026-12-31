@@ -33,6 +33,17 @@ const (
 	AuthModeAgentLocal AuthMode = "agent_local"
 )
 
+// Wire authentication modes configured via credentials.yaml (`auth_mode`) or
+// engine kwargs (`auth_mode`) for adapters that support multiple auth headers.
+const (
+	// WireAuthModeAPIKey passes credentials via the provider's API key variable
+	// (e.g. ANTHROPIC_API_KEY -> x-api-key header).
+	WireAuthModeAPIKey = "api_key"
+	// WireAuthModeBearer passes credentials via the provider's bearer token
+	// variable (e.g. ANTHROPIC_AUTH_TOKEN -> Authorization: Bearer header).
+	WireAuthModeBearer = "bearer"
+)
+
 // RoutingMode records how endpoint routing is materialized.
 type RoutingMode string
 
@@ -62,28 +73,31 @@ func ExplicitConnectionValue(value string, source ValueSource) ConnectionValue {
 
 // ProviderEndpointConfig holds protocol-specific provider configuration.
 type ProviderEndpointConfig struct {
-	APIKey  ConnectionValue `json:"-" yaml:"-"`
-	BaseURL ConnectionValue
+	APIKey       ConnectionValue `json:"-" yaml:"-"`
+	BaseURL      ConnectionValue
+	WireAuthMode ConnectionValue
 }
 
 // ProviderConfiguration is the static credential and endpoint configuration
 // for one provider namespace. Protocol values inherit flat values only when
 // the corresponding protocol field is absent.
 type ProviderConfiguration struct {
-	Provider  string
-	APIKey    ConnectionValue `json:"-" yaml:"-"`
-	BaseURL   ConnectionValue
-	Endpoints map[Protocol]ProviderEndpointConfig
+	Provider     string
+	APIKey       ConnectionValue `json:"-" yaml:"-"`
+	BaseURL      ConnectionValue
+	WireAuthMode ConnectionValue
+	Endpoints    map[Protocol]ProviderEndpointConfig
 }
 
 // ModelConnectionSpec selects one provider and adapter protocol. Explicit
 // values take precedence over environment and credential-file values; an
 // explicit empty value intentionally suppresses those lower-priority layers.
 type ModelConnectionSpec struct {
-	Provider string
-	Protocol Protocol
-	APIKey   ConnectionValue `json:"-" yaml:"-"`
-	BaseURL  ConnectionValue
+	Provider     string
+	Protocol     Protocol
+	APIKey       ConnectionValue `json:"-" yaml:"-"`
+	BaseURL      ConnectionValue
+	WireAuthMode ConnectionValue
 }
 
 // ResolvedModelConnection describes the connection selected for an adapter.
@@ -93,14 +107,17 @@ type ResolvedModelConnection struct {
 	Provider string
 	Protocol Protocol
 
-	APIKey        string `json:"-" yaml:"-"`
-	BaseURL       string
-	APIKeySet     bool
-	BaseURLSet    bool
-	APIKeySource  ValueSource
-	BaseURLSource ValueSource
-	AuthMode      AuthMode
-	RoutingMode   RoutingMode
+	APIKey             string `json:"-" yaml:"-"`
+	BaseURL            string
+	WireAuthMode       string
+	APIKeySet          bool
+	BaseURLSet         bool
+	WireAuthModeSet    bool
+	APIKeySource       ValueSource
+	BaseURLSource      ValueSource
+	WireAuthModeSource ValueSource
+	AuthMode           AuthMode
+	RoutingMode        RoutingMode
 }
 
 // GetProviderConfiguration returns a copy of the static provider configuration.
@@ -141,6 +158,10 @@ func (r *Resolver) ResolveModelConnection(spec ModelConnectionSpec) ResolvedMode
 		providerEnvironmentValue(spec.Provider, valueBaseURL),
 		providerConfigValue(providerConfig, spec.Protocol, valueBaseURL),
 	)
+	resolved.WireAuthMode, resolved.WireAuthModeSet, resolved.WireAuthModeSource = resolveConnectionValue(
+		spec.WireAuthMode,
+		providerConfigValue(providerConfig, spec.Protocol, valueAuthMode),
+	)
 	if resolved.APIKey != "" {
 		resolved.AuthMode = AuthModeInjected
 	}
@@ -176,6 +197,8 @@ func providerConfigValue(providerConfig ProviderConfiguration, protocol Protocol
 		protocolValue, flatValue = endpoint.APIKey, providerConfig.APIKey
 	case valueBaseURL:
 		protocolValue, flatValue = endpoint.BaseURL, providerConfig.BaseURL
+	case valueAuthMode:
+		protocolValue, flatValue = endpoint.WireAuthMode, providerConfig.WireAuthMode
 	}
 	if protocolValue.Set {
 		return protocolValue
