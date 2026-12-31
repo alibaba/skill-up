@@ -1199,6 +1199,45 @@ func TestMarkdownReporter_DistinguishesSkippedAssertions(t *testing.T) {
 	}
 }
 
+func TestHTMLReporter_BenchmarkCaseErrors(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js required to execute HTML report renderer")
+	}
+	path := filepath.Join(t.TempDir(), "report.html")
+	if err := (&HTMLReporter{OutputPath: path}).Write(t.Context(), sampleInput()); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", `
+const assert = require('node:assert/strict');
+const page = require('node:fs').readFileSync(process.argv[1], 'utf8');
+const elements = {};
+const el = id => elements[id] ||= {style: {}, classList: {add() {}}};
+const context = {
+  document: {getElementById: el, querySelector() {}},
+  DATA: {cases: []}, currentIndex: 0, visitedCases: {}, feedbackMap: {},
+  esc: text => text, renderCompactMetrics() {}, renderResponse() {}, renderGrades() {}, updateCaseListActive() {}
+};
+require('node:vm').runInNewContext(page.slice(page.indexOf('function showCase('), page.indexOf('function renderCompactMetrics(')), context);
+function show(c) {
+  context.DATA.cases = [{id: 'sample', configuration: 'with_skill', status: c.error ? 'ERROR' : 'PASS', ...c}];
+  context.showCase(0);
+  return el('error-section').style.display === 'none' ? null : el('error-text').textContent;
+}
+const baseline = {error: 'timeout <30s>'};
+assert.equal(show({baseline}), 'Without Skill: timeout <30s>');
+assert.equal(show({error: 'offline', baseline}), 'With Skill: offline\nWithout Skill: timeout <30s>');
+assert.equal(show({error: 'offline', baseline: {}}), 'With Skill: offline');
+assert.equal(show({configuration: 'custom', error: 'offline', baseline: {}}), 'With Skill: offline');
+assert.equal(show({baseline: {}}), null);
+assert.equal(show({error: 'offline'}), 'offline');
+`, path)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("renderer: %v\n%s", err, output)
+	}
+}
+
 func TestHTMLReporter_ComparisonPreservesTurnFailureEvidence(t *testing.T) {
 	t.Parallel()
 	node, err := exec.LookPath("node")

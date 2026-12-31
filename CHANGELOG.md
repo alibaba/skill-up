@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Show errors from either configuration in the HTML benchmark case view
+  and label each message with the configuration that produced it.
+
 - Show turn failure reasons for both configurations in the HTML report's
   Formal Grades section when neither benchmark run reached grading.
 
