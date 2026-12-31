@@ -49,6 +49,7 @@ const elements = {};
 const el = id => elements[id] || (elements[id] = {value: 'needs a second look', textContent: '', classList: {add() {}, remove() {}}});
 let downloads = 0;
 const context = {
+  clearTimeout, feedbackTimer: null,
   DATA: {cases: [{id: 'case-1'}]}, currentIndex: 0, feedbackMap: {},
   document: {getElementById: el, createElement: () => ({click() { downloads++; }})},
   fetch: () => Promise.resolve({ok: status >= 200 && status < 300, status}),
@@ -74,6 +75,50 @@ setTimeout(() => {
 	}
 }
 
+func TestHTMLReportSubmitCancelsPendingAutosave(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js required to execute HTML report feedback script")
+	}
+	path := filepath.Join(t.TempDir(), "report.html")
+	if err := (&HTMLReporter{OutputPath: path}).Write(t.Context(), sampleInput()); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", `
+const page = require('node:fs').readFileSync(process.argv[1], 'utf8');
+const script = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'));
+const statuses = [], timers = new Set();
+const feedback = {value: 'final note', addEventListener(_, fn) { this.edit = fn; }};
+const context = {
+  document: {
+    addEventListener() {},
+    getElementById: id => id === 'feedback' ? feedback : {style: {}, classList: {add() {}, remove() {}}},
+  },
+  setTimeout(fn) { timers.add(fn); return fn; },
+  clearTimeout(fn) { timers.delete(fn); },
+  async fetch(_, options) {
+    if (!options) return {json: async () => ({})};
+    statuses.push(JSON.parse(options.body).status);
+    return {ok: true};
+  },
+};
+require('node:vm').runInNewContext(script.replace(/init\(\);\s*$/, ''), context);
+context.renderCaseList = context.showCase = () => {};
+context.init();
+feedback.edit();
+context.showDoneDialog();
+setImmediate(() => {
+  for (const fn of timers) fn();
+  process.stdout.write(statuses.join(','));
+});
+`, path)
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "complete" {
+		t.Fatalf("expected only the final feedback POST while the dialog is open, got %s (err %v)", out, err)
+	}
+}
+
 // TestComparisonFeedbackDialogNamesTheDownload checks that the comparison
 // view, which only downloads feedback, does not claim it was saved.
 func TestComparisonFeedbackDialogNamesTheDownload(t *testing.T) {
@@ -95,6 +140,7 @@ const elements = {'comparison-run': {value: '1'}};
 const el = id => elements[id] || (elements[id] = {value: '', textContent: '', classList: {add() {}, remove() {}}});
 let downloads = 0;
 const context = {
+  clearTimeout, feedbackTimer: null,
   DATA: {cases: [{id: 'case-1'}]}, currentIndex: 0, feedbackMap: {}, comparisonRuns: [{label: 'first'}, {label: 'second'}],
   document: {getElementById: el, createElement: () => ({click() { downloads++; }})},
   Blob: function() {}, URL: {createObjectURL: () => 'blob:x', revokeObjectURL() {}},

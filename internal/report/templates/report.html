@@ -410,6 +410,7 @@
     }
     {{end}}
     var feedbackMap = {};
+    var feedbackTimer = null;
     var currentIndex = 0;
     var visitedCases = {};
 
@@ -460,11 +461,10 @@
 
       {{end}}
       var ta = document.getElementById("feedback");
-      var timer = null;
       {{if .ComparisonRuns}}ta.oninput = function() { {{else}}ta.addEventListener("input", function() { {{end}}
-        clearTimeout(timer);
+        clearTimeout(feedbackTimer);
         document.getElementById("feedback-status").textContent = "";
-        timer = setTimeout(function() { saveCurrentFeedback(); }, 800);
+        feedbackTimer = setTimeout(function() { saveCurrentFeedback(); }, 800);
       {{if .ComparisonRuns}}};{{else}}});{{end}}
     }
 
@@ -839,6 +839,7 @@
     }
 
     function showDoneDialog() {
+      clearTimeout(feedbackTimer);
       var c = DATA.cases[currentIndex];
       var text = document.getElementById("feedback").value;
       if (text.trim() === "") { delete feedbackMap[c.id]; } else { feedbackMap[c.id] = text; }
