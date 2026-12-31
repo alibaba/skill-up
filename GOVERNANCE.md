@@ -48,10 +48,15 @@ Maintainers may decline changes that conflict with project design, introduce unn
 Changes with broader impact require wider review from Project Maintainers and all materially affected Component Maintainers. This includes changes to:
 
 - Public Go APIs under `/pkg/`
-- Configuration or event schemas (`v1alpha1`, `/schemas/`)
+- Configuration or event schemas (`v1`, `/schemas/`)
 - CLI commands, flags, or breaking behavior changes
 - Security boundaries, credential handling, or sandbox execution
 - Release automation, GitHub Actions, or repository governance
+
+**How this is enforced**:
+
+- **Technical enforcement**: Branch protection on `main` enables **Require review from Code Owners**, so paths owned exclusively by Project Maintainers (such as `/pkg/`, `/.github/`, `/action*`, `/Makefile`, `/.goreleaser.yaml`, and fallback `*` paths including `/schemas/`) cannot be merged without a Project Maintainer's approval.
+- **Maintainer review expectation on shared paths**: Because GitHub accepts approval from any single co-owner on a shared path (for example, `/internal/`), `CODEOWNERS` alone does not require an additional Project Maintainer review there. When a PR in a shared path introduces a significant change listed above, Component Maintainers are expected to explicitly request review from a Project Maintainer and wait for sign-off before merging.
 
 ### Formal Voting
 
