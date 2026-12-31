@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"html/template"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alibaba/skill-up/internal/judge"
 )
@@ -78,5 +80,78 @@ func TestCrossFileDetailsUseCanonicalPrimaryResults(t *testing.T) {
 	}
 	if runs[0].Primary[1].Configuration != withoutSkill {
 		t.Fatal("without_skill-only fallback lost")
+	}
+}
+
+func TestRenderComparisonHTML_AllowlistsTurnStatusClass(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js required to execute HTML report renderer")
+	}
+	output, err := RenderComparisonHTML([]ComparisonRun{{
+		Label: "attacker.json",
+		Input: Input{CaseResults: []CaseResult{{
+			CaseID: `case-"quoted"`,
+			Status: judge.StatusPass,
+			TurnResults: []CaseTurnResult{
+				{TurnNumber: 1, Status: `completed"><img src=x onerror=alert(1)>`},
+				{TurnNumber: 2, Status: "constructor"},
+				{TurnNumber: 3, Status: "pending"},
+				{TurnNumber: 4, Status: ""},
+				{TurnNumber: 5, Status: "failed"},
+			},
+		}}},
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "-e", `
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const html = require('node:fs').readFileSync(0, 'utf8');
+const elements = new Map();
+function makeEl() {
+  let text = '';
+  const el = {
+    style: {},
+    innerHTML: '',
+    querySelector() { return makeEl(); },
+    set textContent(v) { text = String(v); this.innerHTML = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'); },
+    get textContent() { return text; }
+  };
+  return el;
+}
+const ctx = {
+  document: {
+    getElementById(id) { if (!elements.has(id)) elements.set(id, makeEl()); return elements.get(id); },
+    createElement: makeEl
+  }
+};
+vm.createContext(ctx);
+const runsStart = html.indexOf('var comparisonRuns = ');
+vm.runInContext(html.slice(runsStart, html.indexOf(';\n', runsStart) + 1), ctx);
+const statusStart = html.indexOf('function turnStatusClass(');
+vm.runInContext(html.slice(statusStart, html.indexOf('function renderGrades(', statusStart)), ctx);
+const escStart = html.indexOf('function esc(');
+vm.runInContext(html.slice(escStart, html.indexOf('document.addEventListener(', escStart)), ctx);
+
+const c = ctx.comparisonRuns[0].primary_cases[0];
+ctx.renderResponse(c);
+const body = elements.get('response-body').innerHTML;
+assert.doesNotMatch(body, /<img/i);
+assert.doesNotMatch(body, /function Object/);
+assert.ok(body.includes('<span class="turn-status">completed&quot;&gt;&lt;img src=x onerror=alert(1)&gt;</span>'));
+assert.ok(body.includes('<span class="turn-status">constructor</span>'));
+assert.ok(body.includes('<span class="turn-status">pending</span>'));
+assert.ok(body.includes('<span class="turn-status ts-completed">completed</span>'));
+assert.ok(body.includes('<span class="turn-status ts-failed">failed</span>'));
+assert.equal(ctx.esc(c.id), 'case-&quot;quoted&quot;');
+`)
+	cmd.Stdin = strings.NewReader(string(output))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node vm check failed: %v\n%s", err, out)
 	}
 }

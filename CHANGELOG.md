@@ -70,6 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overwrite a host file. A linked file is now replaced, and a linked directory
   that leads out of the workspace fails the upload.
 
+- Allowlist `turn_results[].status` CSS classes in the HTML report and compare
+  viewer (`ts-completed`, `ts-skipped`, `ts-failed`, `ts-error`) and escape
+  quotes in the HTML `esc()` helper, preventing crafted turn status values in
+  untrusted result files from injecting markup into `innerHTML`.
+
 ### Documentation
 
 - Document `skill-up compare` in the Chinese CLI reference and correct the

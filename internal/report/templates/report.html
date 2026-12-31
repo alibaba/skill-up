@@ -636,6 +636,16 @@
       return (seconds > 0 ? "+" : "") + seconds.toFixed(1) + "s";
     }
 
+    function turnStatusClass(status) {
+      switch (status || "completed") {
+        case "completed": return "ts-completed";
+        case "skipped": return "ts-skipped";
+        case "failed": return "ts-failed";
+        case "error": return "ts-error";
+        default: return "";
+      }
+    }
+
     function renderResponse(c) {
       var section = document.getElementById("response-section");
       var body = document.getElementById("response-body");
@@ -648,11 +658,11 @@
         var html = '<div style="padding: 1rem;">';
         for (var i = 0; i < c.turn_results.length; i++) {
           var tr = c.turn_results[i];
-          var statusCls = "ts-" + (tr.status || "completed");
+          var statusCls = turnStatusClass(tr.status);
           html += '<div class="turn-card">';
           html += '<div class="turn-header"><span class="turn-badge">Turn ' + tr.turn_number + '</span>';
           if (tr.source) html += '<span class="turn-source">' + esc(tr.source) + ' user</span>';
-          html += '<span class="turn-status ' + statusCls + '">' + esc(tr.status || "completed") + '</span></div>';
+          html += '<span class="turn-status' + (statusCls ? ' ' + statusCls : '') + '">' + esc(tr.status || "completed") + '</span></div>';
           html += '<div class="turn-prompt"><div class="turn-prompt-label">Prompt</div>';
           html += '<div class="turn-prompt-content">' + esc(tr.content || "") + '</div></div>';
           if (tr.status === "skipped") {
@@ -930,8 +940,8 @@
 
     function esc(text) {
       var div = document.createElement("div");
-      div.textContent = text;
-      return div.innerHTML;
+      div.textContent = text == null ? "" : String(text);
+      return div.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     }
 
     document.addEventListener("keydown", function(e) {
