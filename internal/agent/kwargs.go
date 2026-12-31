@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/logging"
 )
 
@@ -29,7 +30,7 @@ const (
 	KwargTrustTools = "trust_tools"
 	// KwargAuthMode selects the HTTP authentication mode for adapters that
 	// support multiple auth headers (Claude Code: api_key or bearer).
-	KwargAuthMode = "auth_mode"
+	KwargAuthMode = credential.KwargAuthMode
 )
 
 // knownEngineKwargs is the project-wide set of recognised engine kwarg keys.

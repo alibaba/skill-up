@@ -423,6 +423,69 @@ providers:
 	}
 }
 
+func TestClaudeCodeLegacyJudge_DoesNotInheritRunnerAuthModeAcrossProviders(t *testing.T) {
+	t.Parallel()
+
+	confPath := filepath.Join(t.TempDir(), "credentials.yaml")
+	if err := os.WriteFile(confPath, []byte(`
+providers:
+  ducky:
+    api_key: ducky-val
+    base_url: https://ducky.example.test/v1/anthropic-proxy
+  idealab:
+    api_key: idealab-val
+    base_url: https://idealab.example.test/api/anthropic
+`), 0o600); err != nil {
+		t.Fatalf("write credentials: %v", err)
+	}
+	resolver := credential.NewResolver(confPath)
+	if err := resolver.Load(); err != nil {
+		t.Fatalf("load credentials: %v", err)
+	}
+
+	runnerResolved := ResolveAdapterConfig(credential.ResolveRunnerConfig(config.EngineConfig{
+		Name:   "claude_code",
+		Kwargs: map[string]string{KwargAuthMode: credential.WireAuthModeBearer},
+		Model:  config.ModelConfig{Provider: "ducky", Name: "claude-sonnet-4-6"},
+	}, resolver, credential.CLIOverrides{}), resolver)
+
+	// Different provider: legacy judge.model must drop runner's auth_mode kwarg
+	// and use idealab's own connection auth_mode (default api_key).
+	crossJudge := ResolveAdapterConfig(credential.ResolveJudgeConfig(config.JudgeConfig{
+		Type:  "agent_judge",
+		Model: "idealab/qwen3.7-max",
+	}, runnerResolved, resolver), resolver)
+	if _, inherited := crossJudge.Kwargs[KwargAuthMode]; inherited {
+		t.Fatalf("cross-provider judge inherited runner auth_mode kwarg: %v", crossJudge.Kwargs)
+	}
+	if runnerResolved.Kwargs[KwargAuthMode] != credential.WireAuthModeBearer {
+		t.Fatalf("runner kwargs mutated: %v", runnerResolved.Kwargs)
+	}
+	crossAgent, err := DetectAgentWithResolvedConfig(crossJudge)
+	if err != nil {
+		t.Fatalf("DetectAgentWithResolvedConfig(crossJudge): %v", err)
+	}
+	crossRT := &claudeCodeTestRuntime{workspace: t.TempDir(), execResult: runtime.ExecResult{Stdout: "OK\n"}}
+	if _, err := crossAgent.Run(context.Background(), crossRT, ExecOptions{}, []transcript.Message{{Role: transcript.RoleUser, Content: "judge", Turn: 1}}); err != nil {
+		t.Fatalf("crossJudge Run: %v", err)
+	}
+	if got := crossRT.lastExecEnv[credential.EnvAnthropicAPIKey]; got != "idealab-val" {
+		t.Fatalf("crossJudge %s = %q, want idealab-val", credential.EnvAnthropicAPIKey, got)
+	}
+	if got, ok := crossRT.lastExecEnv[credential.EnvAnthropicAuthToken]; !ok || got != "" {
+		t.Fatalf("crossJudge %s = (%q, present=%v), want empty string", credential.EnvAnthropicAuthToken, got, ok)
+	}
+
+	// Same provider: legacy judge.model keeps runner's auth_mode kwarg.
+	sameJudge := ResolveAdapterConfig(credential.ResolveJudgeConfig(config.JudgeConfig{
+		Type:  "agent_judge",
+		Model: "ducky/claude-sonnet-4-6",
+	}, runnerResolved, resolver), resolver)
+	if got := sameJudge.Kwargs[KwargAuthMode]; got != credential.WireAuthModeBearer {
+		t.Fatalf("same-provider judge auth_mode kwarg = %q, want %q", got, credential.WireAuthModeBearer)
+	}
+}
+
 type claudeAuthEnvExpectation struct {
 	name              string
 	cfg               Config

@@ -42,6 +42,10 @@ const (
 	// WireAuthModeBearer passes credentials via the provider's bearer token
 	// variable (e.g. ANTHROPIC_AUTH_TOKEN -> Authorization: Bearer header).
 	WireAuthModeBearer = "bearer"
+	// KwargAuthMode is the engine kwarg key that overrides a provider's wire
+	// authentication mode. Because it is connection-scoped, legacy judge.model
+	// configs do not inherit it across different providers.
+	KwargAuthMode = "auth_mode"
 )
 
 // RoutingMode records how endpoint routing is materialized.
