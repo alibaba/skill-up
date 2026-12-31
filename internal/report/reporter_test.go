@@ -1240,6 +1240,11 @@ func TestHTMLReporter_ComparisonPreservesTurnFailureEvidence(t *testing.T) {
  context.renderGrades(failed);
  const normal = elements.get('grades-content').innerHTML;
  assert.match(normal, /Missing &lt;required&gt; field/);
+ context.renderGrades({...failed, baseline: errored});
+ assert.match(elements.get('grades-content').innerHTML, /With Skill.*Missing &lt;required&gt; field.*Without Skill.*Agent connection closed/);
+ context.renderGrades({status: 'ERROR', baseline: failed});
+ assert.equal(elements.get('grades-section').style.display, 'block');
+ assert.match(elements.get('grades-content').innerHTML, /Without Skill.*Missing &lt;required&gt; field/);
  for (const [left, right] of [[failed, errored], [errored, failed]]) {
    context.renderPairDetails({pairLeft: left, pairRight: right});
    const html = elements.get('grades-content').innerHTML;

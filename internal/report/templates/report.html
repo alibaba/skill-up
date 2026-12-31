@@ -705,35 +705,29 @@
       var section = document.getElementById("grades-section");
       var content = document.getElementById("grades-content");
 
-      // Check if we have grading data or can synthesize from turn failures.
-      var hasGrading = c.grading || (c.judge_results && c.judge_results.length) || (c.baseline && (c.baseline.grading || (c.baseline.judge_results && c.baseline.judge_results.length)));
-      var hasTurnFailures = !hasGrading && c.turn_results && c.turn_results.some(function(tr) { return tr.status === "failed" || tr.status === "error"; });
-
-      if (!hasGrading && !hasTurnFailures) { section.style.display = "none"; return; }
+      function hasGrades(side) {
+        return side.grading || (side.judge_results && side.judge_results.length) || hasTurnFailures(side);
+      }
+      if (!hasGrades(c) && !(c.baseline && hasGrades(c.baseline))) { section.style.display = "none"; return; }
       section.style.display = "block";
       content.classList.remove("open");
       document.getElementById("grades-arrow").classList.remove("open");
 
       var html = '<div style="padding: 1rem;">';
-      if (hasGrading) {
-        if (c.baseline) {
-          html += '<div class="comparison">';
-          html += '<div class="config-col"><h3>With Skill</h3>' + renderCaseGrading(c) + '</div>';
-          html += '<div class="config-col"><h3>Without Skill</h3>' + renderCaseGrading(c.baseline) + '</div>';
-          html += '</div>';
-        } else {
-          html += renderCaseGrading(c);
-        }
+      if (c.baseline) {
+        html += '<div class="comparison">';
+        html += '<div class="config-col"><h3>With Skill</h3>' + renderCaseGrading(c) + '</div>';
+        html += '<div class="config-col"><h3>Without Skill</h3>' + renderCaseGrading(c.baseline) + '</div>';
+        html += '</div>';
       } else {
-        // Synthesize grading display from turn post-condition failures.
-        html += renderTurnFailuresAsGrades(c.turn_results);
+        html += renderCaseGrading(c);
       }
       html += '</div>';
       content.innerHTML = html;
     }
 
     function renderCaseGrading(c) {
-      if (!c.grading && (!c.judge_results || !c.judge_results.length) && c.turn_results && c.turn_results.some(function(tr) { return tr.status === "failed" || tr.status === "error"; })) {
+      if (!c.grading && (!c.judge_results || !c.judge_results.length) && hasTurnFailures(c)) {
         return renderTurnFailuresAsGrades(c.turn_results);
       }
       var html = '';
@@ -754,6 +748,10 @@
         if (j.skip_reason) html += '<div class="assertion-evidence">' + esc(j.skip_reason) + '</div>';
       });
       return html;
+    }
+
+    function hasTurnFailures(c) {
+      return c.turn_results && c.turn_results.some(function(tr) { return tr.status === "failed" || tr.status === "error"; });
     }
 
     function renderTurnFailuresAsGrades(turns) {
