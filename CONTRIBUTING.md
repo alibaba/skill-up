@@ -65,6 +65,7 @@ skill-up/
 │   ├── agent/               # Agent Engine adapters (claude_code, codex, custom)
 │   ├── evalevent/           # Internal evaluation event protocol and JSONL publisher
 │   ├── measurement/         # Validation of engine-reported runtime measurements
+│   ├── skillactivation/     # Normalized Skill activation evidence from native transcripts
 │   ├── judge/               # Evaluators: rule_based, agent_judge, script
 │   ├── report/              # Report output: JSON, JUnit, HTML
 │   ├── runner/              # End-to-end orchestration (config → environment → cases → report)
@@ -134,6 +135,11 @@ skill-up/
 
 - **Meaning**: Strictly validates the optional `measurements` object of a custom engine's `SessionResult` and defines the form stored in `result.json`: named scalars and series with units, plus a diagnostic for every rejection. It depends on no other internal package.
 - **Relation to design**: Implements the Measurements contract in `docs/design/custom-engine.md`. Measurements are informational and never reach grading.
+
+### `internal/skillactivation/`
+
+- **Meaning**: Normalizes engine-native Skill activation evidence (`loaded`, `load_failed`, `invoked`, `absent`, `unknown`, `unsupported`) from structured transcripts and parse-completeness signals. It depends only on the standard library and `pkg/transcript`.
+- **Relation to design**: Implements the internal activation evidence model for routing evaluations (#524) without coupling activation evidence to task grading.
 
 ### `internal/judge/`
 

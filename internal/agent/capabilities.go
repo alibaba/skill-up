@@ -12,6 +12,7 @@ import (
 	"github.com/alibaba/skill-up/internal/agentkind"
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/logging"
+	"github.com/alibaba/skill-up/internal/skillactivation"
 )
 
 // Protocol identifies the wire protocol selected by an agent adapter.
@@ -52,6 +53,7 @@ type Capabilities struct {
 	SupportsVersion bool
 	SupportedKwargs []string
 	ArbitraryKwargs bool
+	SkillActivation skillactivation.Capability
 }
 
 var (
@@ -68,7 +70,18 @@ var (
 func CapabilitiesForEngine(engineName string) Capabilities {
 	switch engineName {
 	case agentkind.ClaudeCode, agentkind.ClaudeCodeAlias:
-		return Capabilities{Protocol: ProtocolAnthropic, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
+		return Capabilities{
+			Protocol:        ProtocolAnthropic,
+			ModelPolicy:     ModelPolicyPassthrough,
+			SupportsBaseURL: true,
+			SupportsVersion: agentkind.SupportsVersion(engineName),
+			SkillActivation: skillactivation.Capability{
+				Mode:         skillactivation.ModeNativeToolCall,
+				IdentityKind: skillactivation.IdentityInstallDir,
+				ToolName:     "Skill",
+				ArgKey:       "skill",
+			},
+		}
 	case agentkind.Codex:
 		return Capabilities{
 			Protocol:        ProtocolOpenAI,
@@ -84,7 +97,18 @@ func CapabilitiesForEngine(engineName string) Capabilities {
 	case agentkind.Kiro, agentkind.KiroCLIAlias:
 		return Capabilities{Protocol: ProtocolKiro, ModelPolicy: ModelPolicyPassthrough, SupportedKwargs: []string{KwargTrustTools}}
 	case agentkind.OpenCode:
-		return Capabilities{Protocol: ProtocolOpenAI, ModelPolicy: ModelPolicyPassthrough, SupportsBaseURL: true, SupportsVersion: agentkind.SupportsVersion(engineName)}
+		return Capabilities{
+			Protocol:        ProtocolOpenAI,
+			ModelPolicy:     ModelPolicyPassthrough,
+			SupportsBaseURL: true,
+			SupportsVersion: agentkind.SupportsVersion(engineName),
+			SkillActivation: skillactivation.Capability{
+				Mode:         skillactivation.ModeNativeToolCall,
+				IdentityKind: skillactivation.IdentityDeclaredName,
+				ToolName:     "skill",
+				ArgKey:       "name",
+			},
+		}
 	case agentkind.QoderCLI, agentkind.QoderAlias, agentkind.QoderCLIAlias:
 		return Capabilities{
 			Protocol:        ProtocolQoder,
