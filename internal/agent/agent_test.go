@@ -309,9 +309,11 @@ func TestInstallSkill_TargetInsideSourceDoesNotRecurse(t *testing.T) {
 	t.Parallel()
 
 	source := t.TempDir()
+	const sibling = ".qoder/skills/test-a/notes.md"
 	for name, content := range map[string]string{
 		"SKILL.md":    "# Skill",
 		".git/config": "private repository metadata",
+		sibling:       "keep this file",
 	} {
 		path := filepath.Join(source, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -330,7 +332,7 @@ func TestInstallSkill_TargetInsideSourceDoesNotRecurse(t *testing.T) {
 	}
 	defer func() { _ = rt.Close() }()
 
-	const target = ".qoder/skills/test-skill"
+	const target = ".qoder/skills/test-[ab]"
 	for range 2 {
 		if err := installSkill(context.Background(), rt, source, target, nil, nil); err != nil {
 			t.Fatalf("installSkill failed: %v", err)
@@ -338,6 +340,9 @@ func TestInstallSkill_TargetInsideSourceDoesNotRecurse(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(source, target, "SKILL.md")); err != nil {
 		t.Fatalf("installed skill missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(source, target, sibling)); err != nil {
+		t.Errorf("sibling matching the target as a glob was skipped: %v", err)
 	}
 	for _, unwanted := range []string{
 		filepath.Join(source, target, ".git"),
