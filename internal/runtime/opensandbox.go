@@ -259,7 +259,7 @@ func (r *OpenSandboxRuntime) UploadFile(ctx context.Context, sourcePath, targetP
 	if err := r.ensureDirectory(ctx, path.Dir(target), 755); err != nil {
 		return fmt.Errorf("failed to create target directory %s: %w", path.Dir(target), err)
 	}
-	return r.uploadFiles(ctx, []uploadItem{{source: sourcePath, target: target}})
+	return r.uploadFiles(ctx, nil, []uploadItem{{source: sourcePath, target: target}})
 }
 
 // UploadDir recursively uploads a directory tree from the host into the sandbox.
@@ -267,31 +267,38 @@ func (r *OpenSandboxRuntime) UploadDir(ctx context.Context, sourceDir, targetDir
 	if err := r.ensureCreated(); err != nil {
 		return err
 	}
+	// Walk does not descend into a symlinked root.
+	resolvedDir, err := filepath.EvalSymlinks(sourceDir)
+	if err != nil {
+		return fmt.Errorf("failed to walk source directory %s: %w", sourceDir, err)
+	}
+	srcRoot, err := os.OpenRoot(resolvedDir)
+	if err != nil {
+		return fmt.Errorf("failed to open source directory %s: %w", sourceDir, err)
+	}
+	defer func() { _ = srcRoot.Close() }()
+
 	targetRoot := r.remotePath(targetDir)
-	items, dirs, err := collectUploadItems(sourceDir, targetRoot)
+	items, dirs, err := collectUploadItems(resolvedDir, srcRoot, targetRoot)
 	if err != nil {
 		return fmt.Errorf("failed to walk source directory %s: %w", sourceDir, err)
 	}
 	if err := r.ensureDirectories(ctx, dirs); err != nil {
 		return fmt.Errorf("failed to create target directories: %w", err)
 	}
-	return r.uploadFiles(ctx, items)
+	return r.uploadFiles(ctx, srcRoot, items)
 }
 
 type uploadItem struct {
 	source string
+	rel    string
 	target string
 }
 
-func collectUploadItems(sourceDir, targetRoot string) ([]uploadItem, []string, error) {
-	// Walk does not descend into a symlinked root.
-	resolvedDir, err := filepath.EvalSymlinks(sourceDir)
-	if err != nil {
-		return nil, nil, err
-	}
+func collectUploadItems(resolvedDir string, srcRoot *os.Root, targetRoot string) ([]uploadItem, []string, error) {
 	var items []uploadItem
 	dirs := []string{targetRoot}
-	err = filepath.Walk(resolvedDir, func(localPath string, info os.FileInfo, walkErr error) error {
+	err := filepath.Walk(resolvedDir, func(localPath string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -307,16 +314,19 @@ func collectUploadItems(sourceDir, targetRoot string) ([]uploadItem, []string, e
 			dirs = append(dirs, remotePath)
 			return nil
 		}
-		items = append(items, uploadItem{source: localPath, target: remotePath})
+		if _, err := srcRoot.Stat(rel); err != nil {
+			return fmt.Errorf("source file %s escapes upload root: %w", rel, err)
+		}
+		items = append(items, uploadItem{source: localPath, rel: rel, target: remotePath})
 		return nil
 	})
 	return items, dirs, err
 }
 
-func (r *OpenSandboxRuntime) uploadFiles(ctx context.Context, items []uploadItem) error {
+func (r *OpenSandboxRuntime) uploadFiles(ctx context.Context, srcRoot *os.Root, items []uploadItem) error {
 	for start := 0; start < len(items); start += openSandboxUploadBatchSize {
 		end := min(start+openSandboxUploadBatchSize, len(items))
-		if err := r.uploadFileBatch(ctx, items[start:end]); err != nil {
+		if err := r.uploadFileBatch(ctx, srcRoot, items[start:end]); err != nil {
 			return err
 		}
 	}
@@ -326,7 +336,7 @@ func (r *OpenSandboxRuntime) uploadFiles(ctx context.Context, items []uploadItem
 // uploadFileBatch uploads one bounded batch of files in a single SDK request.
 // Batching keeps the number of simultaneously open file descriptors below
 // openSandboxUploadBatchSize so large directory trees do not exhaust ulimit -n.
-func (r *OpenSandboxRuntime) uploadFileBatch(ctx context.Context, items []uploadItem) error {
+func (r *OpenSandboxRuntime) uploadFileBatch(ctx context.Context, srcRoot *os.Root, items []uploadItem) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -340,7 +350,15 @@ func (r *OpenSandboxRuntime) uploadFileBatch(ctx context.Context, items []upload
 	}()
 
 	for _, item := range items {
-		file, err := os.Open(item.source)
+		var (
+			file *os.File
+			err  error
+		)
+		if srcRoot != nil {
+			file, err = srcRoot.Open(item.rel)
+		} else {
+			file, err = os.Open(item.source)
+		}
 		if err != nil {
 			return fmt.Errorf("failed to open source file %s: %w", item.source, err)
 		}

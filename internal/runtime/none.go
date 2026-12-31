@@ -231,6 +231,12 @@ func (r *NoneRuntime) UploadDir(ctx context.Context, sourceDir, targetDir string
 	if err != nil {
 		return fmt.Errorf("failed to resolve upload source %s: %w", sourceDir, err)
 	}
+	srcRoot, err := os.OpenRoot(resolvedDir)
+	if err != nil {
+		return fmt.Errorf("failed to open upload source root %s: %w", sourceDir, err)
+	}
+	defer func() { _ = srcRoot.Close() }()
+
 	return filepath.Walk(resolvedDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -246,10 +252,9 @@ func (r *NoneRuntime) UploadDir(ctx context.Context, sourceDir, targetDir string
 		if err := os.MkdirAll(filepath.Dir(target), noneDirMode); err != nil {
 			return err
 		}
-		//nolint:gosec // path comes from Walk on user-provided sourceDir, TOCTOU risk is acceptable for CLI tool
-		data, err := os.ReadFile(path)
+		data, err := srcRoot.ReadFile(rel)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read upload source %s: %w", rel, err)
 		}
 
 		//nolint:gosec // target is joined with workspace, using info.Mode() preserves source permissions

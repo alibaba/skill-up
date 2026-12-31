@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,16 +31,22 @@ func (r *repoFixtureUploader) Upload(ctx context.Context, rt runtime.Runtime, ca
 		return nil
 	}
 
-	fixtureSource := filepath.Join(fixtureBaseDir, caseCfg.Context.RepoFixture)
+	fixtureDisplay, fixtureSource, err := resolveContainedHostPath(fixtureBaseDir, caseCfg.Context.RepoFixture, "repo_fixture")
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(fixtureSource)
 	if err != nil {
-		return fmt.Errorf("repo_fixture %q not found: %w", fixtureSource, err)
+		return fmt.Errorf("repo_fixture %q not found: %w", fixtureDisplay, err)
 	}
 	// A runtime copies the fixture's contents into the workspace root, so a
 	// file has nothing to copy. OpenSandbox would report an empty upload as
 	// a success.
 	if !info.IsDir() {
-		return fmt.Errorf("repo_fixture %q is not a directory", fixtureSource)
+		return fmt.Errorf("repo_fixture %q is not a directory", fixtureDisplay)
+	}
+	if err := verifyContainedDirTree(fixtureSource, "repo_fixture"); err != nil {
+		return err
 	}
 
 	if err := rt.UploadDir(ctx, fixtureSource, "."); err != nil {
@@ -47,6 +54,66 @@ func (r *repoFixtureUploader) Upload(ctx context.Context, rt runtime.Runtime, ca
 	}
 	logging.DebugContextf(ctx, "Uploaded repo_fixture %s to workspace root", caseCfg.Context.RepoFixture)
 	return nil
+}
+
+// verifyContainedDirTree ensures every entry under resolvedDir stays within
+// resolvedDir when symbolic links are resolved by the OS via os.OpenRoot.
+func verifyContainedDirTree(resolvedDir, field string) error {
+	root, err := os.OpenRoot(resolvedDir)
+	if err != nil {
+		return fmt.Errorf("failed to open %s root %q: %w", field, resolvedDir, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	return filepath.Walk(resolvedDir, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(resolvedDir, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		if _, err := root.Stat(rel); err != nil {
+			return fmt.Errorf("%s entry %q escapes fixture directory: %w", field, rel, err)
+		}
+		return nil
+	})
+}
+
+// resolveContainedHostPath resolves a skill-relative host path against baseDir
+// and verifies it cannot escape baseDir either lexically or via symlinks.
+func resolveContainedHostPath(baseDir, relPath, field string) (displayPath, resolvedPath string, err error) {
+	if strings.TrimSpace(relPath) == "" {
+		return "", "", fmt.Errorf("%s %q must be a relative path within the skill directory", field, relPath)
+	}
+	normalized := strings.ReplaceAll(relPath, `\`, "/")
+	if filepath.IsAbs(relPath) || strings.HasPrefix(normalized, "/") || isWindowsDrivePath(normalized) {
+		return "", "", fmt.Errorf("%s %q must be a relative path within the skill directory", field, relPath)
+	}
+	if slices.Contains(strings.Split(normalized, "/"), "..") {
+		return "", "", fmt.Errorf("%s %q escapes skill directory", field, relPath)
+	}
+
+	joined := filepath.Join(baseDir, relPath)
+	resolvedBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to resolve base directory for %s: %w", field, err)
+	}
+	resolvedTarget, err := filepath.EvalSymlinks(joined)
+	if err != nil {
+		return "", "", fmt.Errorf("%s %q not found: %w", field, joined, err)
+	}
+	rel, err := filepath.Rel(resolvedBase, resolvedTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", "", fmt.Errorf("%s %q escapes skill directory", field, relPath)
+	}
+	return joined, resolvedTarget, nil
+}
+
+func isWindowsDrivePath(normalized string) bool {
+	return len(normalized) >= 2 &&
+		((normalized[0] >= 'A' && normalized[0] <= 'Z') || (normalized[0] >= 'a' && normalized[0] <= 'z')) &&
+		normalized[1] == ':'
 }
 
 type contextFilesUploader struct{}
@@ -224,9 +291,9 @@ func (a *applyDiffUploader) Upload(ctx context.Context, rt runtime.Runtime, case
 		return nil
 	}
 
-	diffSource := filepath.Join(skillDir, caseCfg.Context.Git.ApplyDiff)
-	if _, err := os.Stat(diffSource); err != nil {
-		return fmt.Errorf("apply_diff %q not found: %w", diffSource, err)
+	_, diffSource, err := resolveContainedHostPath(skillDir, caseCfg.Context.Git.ApplyDiff, "apply_diff")
+	if err != nil {
+		return err
 	}
 
 	tmpPath := ".skill-up-apply-diff-" + uuid.NewString() + ".patch"

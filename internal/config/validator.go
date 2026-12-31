@@ -183,6 +183,7 @@ func (v *Validator) ValidateCaseConfig(cfg *CaseConfig) error {
 
 	errs = append(errs, validateCollectArtifacts("collect_artifacts", cfg.CollectArtifacts)...)
 	errs = append(errs, validateExpect("expect", cfg.Expect)...)
+	errs = append(errs, validateCaseContext(cfg.Context)...)
 
 	errs = append(errs, validateCaseMCP(cfg.MCP)...)
 	errs = append(errs, validateConstraintLimits(cfg.Constraints)...)
@@ -245,6 +246,35 @@ func validateExpect(prefix string, expect Expect) []string {
 	}
 
 	return errs
+}
+
+func validateCaseContext(ctx Context) []string {
+	var errs []string
+	if ctx.RepoFixture != "" {
+		if msg := validateRelativeSkillPath("context.repo_fixture", ctx.RepoFixture); msg != "" {
+			errs = append(errs, msg)
+		}
+	}
+	if ctx.Git != nil && ctx.Git.ApplyDiff != "" {
+		if msg := validateRelativeSkillPath("context.git.apply_diff", ctx.Git.ApplyDiff); msg != "" {
+			errs = append(errs, msg)
+		}
+	}
+	return errs
+}
+
+func validateRelativeSkillPath(field, p string) string {
+	if strings.TrimSpace(p) == "" {
+		return field + " must be a relative path within the skill directory"
+	}
+	normalized := strings.ReplaceAll(p, `\`, "/")
+	if isAbsoluteCaseFilePath(p, normalized) {
+		return fmt.Sprintf("%s %q must be a relative path within the skill directory", field, p)
+	}
+	if slices.Contains(strings.Split(normalized, "/"), "..") {
+		return fmt.Sprintf("%s %q must stay within the skill directory", field, p)
+	}
+	return ""
 }
 
 // validateCasesExecution checks the retry policy of a suite.

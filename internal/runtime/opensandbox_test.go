@@ -930,6 +930,33 @@ func TestOpenSandboxUploadDirBrokenSymlinkRoot(t *testing.T) {
 	}
 }
 
+func TestOpenSandboxUploadDirRejectsOutOfRootFileSymlink(t *testing.T) {
+	outer := t.TempDir()
+	secret := filepath.Join(outer, "secret.txt")
+	if err := os.WriteFile(secret, []byte("host-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(outer, "fixture")
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "ok.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(source, "leaked.txt")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	fake := &fakeOpenSandbox{execResult: &opensandbox.Execution{ExitCode: new(0)}}
+	rt := &OpenSandboxRuntime{workspace: "/workspace", sandbox: fake}
+	if err := rt.UploadDir(context.Background(), source, "."); err == nil {
+		t.Fatal("UploadDir succeeded for out-of-root file symlink, want error")
+	}
+	if fake.uploadFilesCalls != 0 || len(fake.uploads) != 0 {
+		t.Fatalf("out-of-root symlink reached upload batch: calls=%d uploads=%v", fake.uploadFilesCalls, fake.uploads)
+	}
+}
+
 func TestOpenSandboxUploadDirUploadsFilesInSingleBatch(t *testing.T) {
 	dir := t.TempDir()
 	writeUploadDirFixture(t, dir)

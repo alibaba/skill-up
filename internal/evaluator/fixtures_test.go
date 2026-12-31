@@ -346,3 +346,180 @@ func (r *uploadDirCountingRuntime) UploadDir(ctx context.Context, sourceDir, tar
 	r.uploadDirCalls++
 	return r.Runtime.UploadDir(ctx, sourceDir, targetDir)
 }
+
+func TestRepoFixtureUploader_RejectsPathTraversalAndSymlinkEscape(t *testing.T) {
+	outerDir := t.TempDir()
+	secretDir := filepath.Join(outerDir, "host-secret")
+	if err := os.MkdirAll(secretDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secretFile := filepath.Join(secretDir, "id_rsa")
+	if err := os.WriteFile(secretFile, []byte("PRIVATE KEY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	skillDir := filepath.Join(outerDir, "skill")
+	fixturesDir := filepath.Join(skillDir, "evals", "fixtures")
+	if err := os.MkdirAll(fixturesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	rt, err := runtime.NewRuntime(runtime.Config{Type: "none", Delete: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Create(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+
+	tests := []struct {
+		name        string
+		repoFixture string
+		wantSubstr  string
+		setup       func(t *testing.T)
+	}{
+		{"parent traversal", "../host-secret", "escapes skill directory", nil},
+		{"nested parent traversal", "evals/../../host-secret", "escapes skill directory", nil},
+		{"backslash traversal", `..\host-secret`, "escapes skill directory", nil},
+		{"absolute path", secretDir, "must be a relative path", nil},
+		{"windows drive path", `C:\Users\victim\.ssh`, "must be a relative path", nil},
+		{
+			name:        "symlink escaping skill root",
+			repoFixture: "evals/fixtures/escape-link",
+			wantSubstr:  "escapes skill directory",
+			setup: func(t *testing.T) {
+				t.Helper()
+				if err := os.Symlink(secretDir, filepath.Join(fixturesDir, "escape-link")); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.setup != nil {
+				tt.setup(t)
+			}
+			counting := &uploadDirCountingRuntime{Runtime: rt}
+			caseCfg := &config.CaseConfig{
+				ID:      "traversal",
+				Context: config.Context{RepoFixture: tt.repoFixture},
+			}
+			err := (&repoFixtureUploader{}).Upload(context.Background(), counting, caseCfg, skillDir, skillDir)
+			if err == nil || !strings.Contains(err.Error(), tt.wantSubstr) {
+				t.Fatalf("Upload(%q) error = %v, want substring %q", tt.repoFixture, err, tt.wantSubstr)
+			}
+			if counting.uploadDirCalls != 0 {
+				t.Fatalf("UploadDir called %d times for rejected fixture %q, want 0", counting.uploadDirCalls, tt.repoFixture)
+			}
+		})
+	}
+}
+
+func TestRepoFixtureUploader_RejectsInTreeSymlinkEscape(t *testing.T) {
+	outerDir := t.TempDir()
+	secretFile := filepath.Join(outerDir, "host-secret.txt")
+	if err := os.WriteFile(secretFile, []byte("PRIVATE KEY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	skillDir := filepath.Join(outerDir, "skill")
+	fixtureDir := filepath.Join(skillDir, "evals", "fixtures", "with-link")
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fixtureDir, "ok.txt"), []byte("ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretFile, filepath.Join(fixtureDir, "leaked.txt")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	rt, err := runtime.NewRuntime(runtime.Config{Type: "none", Delete: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Create(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+
+	counting := &uploadDirCountingRuntime{Runtime: rt}
+	caseCfg := &config.CaseConfig{
+		ID:      "in-tree-symlink",
+		Context: config.Context{RepoFixture: "evals/fixtures/with-link"},
+	}
+	err = (&repoFixtureUploader{}).Upload(context.Background(), counting, caseCfg, skillDir, skillDir)
+	if err == nil || !strings.Contains(err.Error(), "escapes fixture directory") {
+		t.Fatalf("Upload error = %v, want escapes fixture directory", err)
+	}
+	if counting.uploadDirCalls != 0 {
+		t.Fatalf("UploadDir called %d times for rejected fixture, want 0", counting.uploadDirCalls)
+	}
+	if _, statErr := os.Stat(filepath.Join(rt.Workspace(), "leaked.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("out-of-root file reached workspace: statErr=%v", statErr)
+	}
+}
+
+func TestApplyDiffUploader_RejectsPathTraversalAndSymlinkEscape(t *testing.T) {
+	outerDir := t.TempDir()
+	secretPatch := filepath.Join(outerDir, "secret.patch")
+	if err := os.WriteFile(secretPatch, []byte("diff --git a/a b/a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	skillDir := filepath.Join(outerDir, "skill")
+	fixturesDir := filepath.Join(skillDir, "evals", "fixtures")
+	if err := os.MkdirAll(fixturesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name       string
+		applyDiff  string
+		wantSubstr string
+		setup      func(t *testing.T)
+	}{
+		{"parent traversal", "../secret.patch", "escapes skill directory", nil},
+		{"absolute path", secretPatch, "must be a relative path", nil},
+		{
+			name:       "symlink escaping skill root",
+			applyDiff:  "evals/fixtures/escape.patch",
+			wantSubstr: "escapes skill directory",
+			setup: func(t *testing.T) {
+				t.Helper()
+				if err := os.Symlink(secretPatch, filepath.Join(fixturesDir, "escape.patch")); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.setup != nil {
+				tt.setup(t)
+			}
+			uploadCalls := 0
+			rt := &applyDiffTestRuntime{
+				upload: func(context.Context, string, string) error {
+					uploadCalls++
+					return nil
+				},
+			}
+			caseCfg := &config.CaseConfig{
+				ID:      "diff-traversal",
+				Context: config.Context{Git: &config.GitContext{ApplyDiff: tt.applyDiff}},
+			}
+			err := (&applyDiffUploader{}).Upload(context.Background(), rt, caseCfg, skillDir, skillDir)
+			if err == nil || !strings.Contains(err.Error(), tt.wantSubstr) {
+				t.Fatalf("applyDiffUploader.Upload(%q) error = %v, want substring %q", tt.applyDiff, err, tt.wantSubstr)
+			}
+			if uploadCalls != 0 {
+				t.Fatalf("UploadFile called %d times for rejected diff %q, want 0", uploadCalls, tt.applyDiff)
+			}
+		})
+	}
+}

@@ -54,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Confine `context.repo_fixture` and `context.git.apply_diff` paths to the Skill
+  root. Config validation rejects absolute paths and `..` traversal segments,
+  and the fixture uploader resolves symbolic links and enforces `os.OpenRoot`
+  containment for every file read before uploading to the runtime.
+
 - Redact resolved credentials and common token formats from Agent session
   artifacts, transcripts, diagnostics, judge context and evaluation reports.
   Evaluation CI workflows now sanitize artifacts before uploading and block

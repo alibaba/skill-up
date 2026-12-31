@@ -3134,3 +3134,69 @@ func TestValidateEvalConfig_SchemaVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateCaseConfig_ContextHostPaths(t *testing.T) {
+	tests := []struct {
+		name    string
+		ctx     Context
+		wantErr string
+	}{
+		{
+			name: "valid relative repo_fixture and apply_diff",
+			ctx: Context{
+				RepoFixture: "evals/fixtures/workspace",
+				Git:         &GitContext{ApplyDiff: "evals/fixtures/fix.patch"},
+			},
+		},
+		{
+			name:    "repo_fixture parent traversal",
+			ctx:     Context{RepoFixture: "../../.ssh"},
+			wantErr: "context.repo_fixture",
+		},
+		{
+			name:    "repo_fixture absolute path",
+			ctx:     Context{RepoFixture: "/etc/passwd"},
+			wantErr: "context.repo_fixture",
+		},
+		{
+			name:    "repo_fixture windows drive path",
+			ctx:     Context{RepoFixture: `C:\Users\victim\.ssh`},
+			wantErr: "context.repo_fixture",
+		},
+		{
+			name:    "repo_fixture backslash traversal",
+			ctx:     Context{RepoFixture: `..\outside`},
+			wantErr: "context.repo_fixture",
+		},
+		{
+			name:    "apply_diff parent traversal",
+			ctx:     Context{Git: &GitContext{ApplyDiff: "../secret.patch"}},
+			wantErr: "context.git.apply_diff",
+		},
+		{
+			name:    "apply_diff absolute path",
+			ctx:     Context{Git: &GitContext{ApplyDiff: "/tmp/secret.patch"}},
+			wantErr: "context.git.apply_diff",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &CaseConfig{
+				ID:      "case-1",
+				Input:   Input{Prompt: "hello"},
+				Context: tt.ctx,
+			}
+			err := NewValidator().ValidateCaseConfig(cfg)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ValidateCaseConfig() unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("ValidateCaseConfig() error = %v, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}

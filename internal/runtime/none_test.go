@@ -304,6 +304,31 @@ func TestNoneRuntime_UploadDirSymlinkRoot(t *testing.T) {
 	}
 }
 
+func TestNoneRuntime_UploadDirRejectsOutOfRootFileSymlink(t *testing.T) {
+	t.Parallel()
+
+	outer := t.TempDir()
+	secret := filepath.Join(outer, "secret.txt")
+	if err := os.WriteFile(secret, []byte("host-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(outer, "fixture")
+	if err := os.MkdirAll(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(source, "leaked.txt")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	rt := &NoneRuntime{workspace: t.TempDir()}
+	if err := rt.UploadDir(context.Background(), source, "."); err == nil {
+		t.Fatal("UploadDir succeeded for out-of-root file symlink, want error")
+	}
+	if _, err := os.Stat(filepath.Join(rt.Workspace(), "leaked.txt")); !os.IsNotExist(err) {
+		t.Fatalf("out-of-root symlink target reached workspace: statErr=%v", err)
+	}
+}
+
 func TestNoneRuntime_Exec(t *testing.T) {
 	t.Parallel()
 
