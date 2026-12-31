@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
 ### Added
+
+- Add built-in support for the Antigravity CLI (`antigravity`) agent engine.
+
+- Persist per-case iteration pass counts as `stability.json` for repeated runs.
 
 - Custom engines can report runtime measurements that the fixed `SessionResult`
   fields cannot carry, such as decode speed at given context lengths or time to
@@ -1523,7 +1529,8 @@ The `v0.5.0` release tag is available at
   project and delivers the end-to-end capability to declare eval environments,
   run cases and emit structured reports as described in [README.md](README.md).
 
-[Unreleased]: https://github.com/alibaba/skill-up/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/alibaba/skill-up/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/alibaba/skill-up/releases/tag/v1.1.0
 [1.0.0]: https://github.com/alibaba/skill-up/releases/tag/v1.0.0
 [0.17.0]: https://github.com/alibaba/skill-up/releases/tag/v0.17.0
 [0.16.0]: https://github.com/alibaba/skill-up/releases/tag/v0.16.0
