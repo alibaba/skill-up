@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show turn failure reasons for both configurations in the HTML report's
   Formal Grades section when neither benchmark run reached grading.
 
+### Documentation
+
+- Explain how to read and preserve `stability.json` in the English and Chinese
+  CLI references.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
