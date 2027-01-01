@@ -191,7 +191,10 @@ func TestListSkillFiles_AppliesIncludeThenExclude(t *testing.T) {
 func TestListSkillFiles_RelativePrefixes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	for _, file := range []string{"SKILL.md", "refs/keep.md", "refs/draft.md", "refs/private/note.md", ".hidden"} {
+	for _, file := range []string{
+		"SKILL.md", ".hidden", "refs/keep.md", "refs/draft.md", "refs/private/note.md",
+		"refs/.hidden", "refs/.private/note.md",
+	} {
 		path := filepath.Join(dir, filepath.FromSlash(file))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -203,21 +206,34 @@ func TestListSkillFiles_RelativePrefixes(t *testing.T) {
 
 	include := []string{"./SKILL.md", "refs/**", "./.hidden"}
 	exclude := []string{"./refs/draft.md", "./refs/private/**"}
-	files, err := ListSkillFiles(dir, include, exclude)
-	if err != nil {
-		t.Fatal(err)
+	visible := []string{".", "SKILL.md", "refs", filepath.FromSlash("refs/keep.md")}
+	nested := []string{
+		".", "SKILL.md", "refs", filepath.FromSlash("refs/.hidden"),
+		filepath.FromSlash("refs/.private"), filepath.FromSlash("refs/.private/note.md"),
+		filepath.FromSlash("refs/keep.md"),
 	}
-	want := []string{".", ".hidden", "SKILL.md", "refs", filepath.FromSlash("refs/keep.md")}
-	if !slices.Equal(files, want) {
-		t.Errorf("got %v, want %v", files, want)
-	}
-
-	files, err = ListSkillFiles(dir, include, append(exclude, "./.*"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(files, "SKILL.md") || slices.Contains(files, ".hidden") {
-		t.Errorf("expected ./.* to exclude only hidden entries, got %v", files)
+	for _, tc := range []struct {
+		patterns []string
+		want     []string
+	}{
+		{exclude, slices.Insert(slices.Clone(nested), 1, ".hidden")},
+		{append(exclude, "./.*"), nested},
+		{append(exclude, ".*"), nested},
+		{append(exclude, "{.hidden,}"), nested},
+		{append(exclude, "**/.*"), visible},
+		{[]string{"./*"}, []string{"."}},
+		{[]string{"."}, nil},
+		{[]string{"./**"}, nil},
+		{[]string{"*"}, nil},
+		{[]string{"**"}, nil},
+	} {
+		files, err := ListSkillFiles(dir, include, tc.patterns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(files, tc.want) {
+			t.Errorf("exclude %q: got %v, want %v", tc.patterns, files, tc.want)
+		}
 	}
 }
 
