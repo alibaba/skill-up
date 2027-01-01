@@ -304,6 +304,37 @@ func TestRunReport_MarkdownFormat(t *testing.T) {
 	}
 }
 
+func TestRunReport_MarkdownSkipReasons(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	input := makeReportInput(judge.StatusPass)
+	input.CaseResults = []report.CaseResult{
+		{CaseID: "paired", Configuration: "with_skill", Status: judge.StatusPass},
+		{
+			CaseID: "paired", Configuration: "without_skill", Status: judge.StatusSkip,
+			Grading: &judge.Result{SkipReason: new("missing <file>\nfor step 2")},
+		},
+		{CaseID: "unknown", Status: judge.StatusSkip},
+		{CaseID: "blank", Status: judge.StatusSkip, Grading: &judge.Result{SkipReason: new(" ")}},
+	}
+	cmd := newReportCmd()
+	cmd.SetOut(&bytes.Buffer{})
+	if err := cmd.Flags().Set("format", "markdown"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runReport(cmd, []string{writeResultJSON(t, dir, input)}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "## Skip Reasons\n\n- paired (without_skill): missing &lt;file&gt; for step 2\n\n"
+	if !strings.Contains(string(data), want) || strings.Contains(string(data), "Failure and Error Details") {
+		t.Fatalf("expected only the recorded baseline skip reason in its own section:\n%s", data)
+	}
+}
+
 func TestRunReport_CustomOutputDir(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
