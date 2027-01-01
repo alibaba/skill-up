@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Show turn failure reasons for both configurations in the HTML report's
   Formal Grades section when neither benchmark run reached grading.
+- Keep the failed turn's reason in HTML reports and comparisons when a
+  post-condition skips all judges in a multi-judge case.
 
 ## [1.1.0] - 2026-12-31
 

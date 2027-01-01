@@ -735,6 +735,11 @@
         html += '<div class="assertion-evidence">Skip reason: ' + esc(c.grading.skip_reason) + '</div>';
       }
       if (!c.judge_results || !c.judge_results.length) return html + renderGradingBlock(c.grading);
+      if (!c.grading && hasTurnFailures(c) && c.judge_results.every(function(j) {
+        return j.status === 'SKIP' && !j.result && j.skip_reason === 'post_condition_failed';
+      })) {
+        html += renderTurnFailuresAsGrades(c.turn_results);
+      }
       if (c.gates) {
         html += '<h4>Gates: ' + (c.gates.passed ? 'PASS' : 'FAIL') + '</h4>';
         if (c.gates.failures) c.gates.failures.forEach(function(f) {
