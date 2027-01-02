@@ -133,7 +133,7 @@ Zizmor 在 Model E2E 中报告的四个 `adhoc-packages` 属于已接受的低�
 ## Release 发布
 
 1. 确认发布 commit 位于 `main` 且 CI 全部通过。
-2. 创建受 tag Ruleset 保护、已签名的 `v*` 语义化版本 tag。
+2. 创建受 tag Ruleset 保护、已签名的 `v*` 语义化版本 tag。推送前使用受信任的签名者配置运行 `git verify-tag <tag>`，并确认 `git rev-parse <tag>^{}` 指向已评审提交；有权限推送 tag 不等于签名有效。
 3. 等待无发布权限的构建 Job 生成 GoReleaser 文件，并上传保留一天的候选发布 Artifact。
 4. 检查 tag、commit、变更日志和构建摘要后，批准 `release` Environment 部署。
 5. 验证发布 Job 对同一批候选归档和校验和生成了 Attestation 并完成上传，期间没有重新构建。
