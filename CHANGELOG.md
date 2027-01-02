@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep the failed turn's reason in HTML reports and comparisons when a
   post-condition skips all judges in a multi-judge case.
 
+- Show recorded skip reasons in Markdown reports, with the configuration
+  name when a report includes multiple configurations.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added

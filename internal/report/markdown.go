@@ -35,7 +35,7 @@ func (r *MarkdownReporter) Write(_ context.Context, in Input) error {
 	writeMarkdownTokenUsage(&sb, in)
 	writeMarkdownCases(&sb, in)
 	writeMarkdownJudgeDetails(&sb, in)
-	writeMarkdownFailureDetails(&sb, in)
+	writeMarkdownResultDetails(&sb, in)
 
 	return writeToOutput(r.OutputPath, "markdown report", func(w io.Writer) error {
 		if _, err := w.Write([]byte(sb.String())); err != nil {
@@ -294,20 +294,31 @@ func markdownHasJudgeMetrics(in Input) bool {
 	return false
 }
 
-func writeMarkdownFailureDetails(sb *strings.Builder, in Input) {
-	var details strings.Builder
+func writeMarkdownResultDetails(sb *strings.Builder, in Input) {
+	var details, skips strings.Builder
 	headings := markdownCaseHeadings(in)
 	for i, cr := range in.CaseResults {
-		if cr.Status != judge.StatusFail && cr.Status != judge.StatusError {
-			continue
+		switch cr.Status {
+		case judge.StatusFail, judge.StatusError:
+			writeMarkdownCaseDetails(&details, headings[i], cr)
+		case judge.StatusSkip:
+			if cr.Grading == nil || cr.Grading.SkipReason == nil {
+				continue
+			}
+			if reason := markdownText(*cr.Grading.SkipReason); reason != "" {
+				fmt.Fprintf(&skips, "- %s: %s\n", headings[i], reason)
+			}
 		}
-		writeMarkdownCaseDetails(&details, headings[i], cr)
 	}
-	if details.Len() == 0 {
-		return
+	if details.Len() > 0 {
+		sb.WriteString("## Failure and Error Details\n\n")
+		sb.WriteString(details.String())
 	}
-	sb.WriteString("## Failure and Error Details\n\n")
-	sb.WriteString(details.String())
+	if skips.Len() > 0 {
+		sb.WriteString("## Skip Reasons\n\n")
+		sb.WriteString(skips.String())
+		sb.WriteString("\n")
+	}
 }
 
 // markdownCaseHeadings returns the heading text for each case result. When the
