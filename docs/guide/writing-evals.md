@@ -188,6 +188,7 @@ empty.
 | `bypass_sandbox` | `qwen_code` | No-op — `qwen_code` never imposes its own sandbox (`--yolo` only auto-approves tool calls; it does **not** isolate). Like `claude_code`/`qodercli`, isolation is the runtime's job | No-op |
 | `trust_tools` | `kiro` | Pass comma-separated tool IDs to `--trust-tools` for [headless approval](#kiro-cli) | Keep Kiro permissions |
 | `edition` | `qodercli` | Set to `cn` to use Qoder CLI CN (`qodercn`); switches the installer, credential env, user config/session root, MCP command, and run/resume command together | `global` (Qoder CLI from qoder.com) |
+| `auth_mode` | `claude_code` | Select `api_key` (`ANTHROPIC_API_KEY` / `x-api-key`) or `bearer` (`ANTHROPIC_AUTH_TOKEN` / `Authorization: Bearer`) for Bearer-only Anthropic-compatible proxies. Overrides provider-level `auth_mode` in `~/.skill-up/credentials.yaml` | `api_key` |
 
 For custom Codex providers (including `openai` with a custom `base_url`),
 `engine.kwargs.wire_api` selects `chat` or `responses`. The default is `chat`
@@ -1515,6 +1516,7 @@ providers:
       base_url: https://gateway.example.com/openai/v1
     anthropic:
       base_url: https://gateway.example.com/anthropic
+      auth_mode: bearer  # Only for an endpoint requiring Authorization: Bearer
 ```
 
 ```yaml
@@ -1527,7 +1529,13 @@ engine:
 ```
 
 Changing the engine to `claude_code` selects the Anthropic-compatible endpoint
-under the same provider namespace.
+under the same provider namespace. With a provider-resolved credential,
+Claude Code now uses only `ANTHROPIC_API_KEY` (`x-api-key`) by default. Existing
+gateways that require `Authorization: Bearer` must set `auth_mode: bearer` as
+shown above after upgrading. You can also set it at the provider level or
+override it with `engine.kwargs.auth_mode: bearer`. Omit the setting for gateways
+that accept `x-api-key`. If skill-up does not inject a credential, existing
+runtime authentication variables are left untouched.
 
 #### Opaque and legacy slashed model IDs
 

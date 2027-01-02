@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/logging"
 )
 
@@ -27,6 +28,9 @@ const (
 	KwargEdition = "edition"
 	// KwargTrustTools passes a comma-separated list of tool IDs to Kiro.
 	KwargTrustTools = "trust_tools"
+	// KwargAuthMode selects the HTTP authentication mode for adapters that
+	// support multiple auth headers (Claude Code: api_key or bearer).
+	KwargAuthMode = credential.KwargAuthMode
 )
 
 // knownEngineKwargs is the project-wide set of recognised engine kwarg keys.
@@ -39,6 +43,7 @@ var knownEngineKwargs = map[string]struct{}{
 	KwargMaxJSONLOutputBytes: {},
 	KwargEdition:             {},
 	KwargTrustTools:          {},
+	KwargAuthMode:            {},
 }
 
 // EngineKwargBool reads a boolean engine kwarg. Returns false when the key

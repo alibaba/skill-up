@@ -171,6 +171,78 @@ func TestResolvedModelConnection_MarksAPIKeyNonSerializable(t *testing.T) {
 	}
 }
 
+func TestResolveModelConnection_WireAuthModeInheritanceAndOverride(t *testing.T) {
+	t.Parallel()
+
+	resolver := loadConnectionResolver(t, `
+providers:
+  bearer_flat:
+    api_key: flat-key
+    base_url: https://flat.example.test
+    auth_mode: bearer
+  mixed_gateway:
+    api_key: flat-key
+    base_url: https://flat.example.test
+    auth_mode: bearer
+    anthropic:
+      api_key: ant-key
+      base_url: https://ant.example.test
+      auth_mode: api_key
+  suppressed:
+    api_key: flat-key
+    auth_mode: bearer
+    anthropic:
+      auth_mode: ""
+`)
+
+	tests := []struct {
+		name     string
+		provider string
+		protocol Protocol
+		wantMode string
+		wantSet  bool
+	}{
+		{
+			name:     "inherits provider-level auth_mode",
+			provider: "bearer_flat",
+			protocol: ProtocolAnthropic,
+			wantMode: WireAuthModeBearer,
+			wantSet:  true,
+		},
+		{
+			name:     "protocol endpoint overrides provider-level auth_mode",
+			provider: "mixed_gateway",
+			protocol: ProtocolAnthropic,
+			wantMode: WireAuthModeAPIKey,
+			wantSet:  true,
+		},
+		{
+			name:     "explicit empty protocol auth_mode suppresses flat inheritance",
+			provider: "suppressed",
+			protocol: ProtocolAnthropic,
+			wantMode: "",
+			wantSet:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			resolved := resolver.ResolveModelConnection(ModelConnectionSpec{
+				Provider: tt.provider,
+				Protocol: tt.protocol,
+			})
+			if resolved.WireAuthMode != tt.wantMode || resolved.WireAuthModeSet != tt.wantSet {
+				t.Fatalf("WireAuthMode = (%q, set=%v), want (%q, set=%v)",
+					resolved.WireAuthMode, resolved.WireAuthModeSet, tt.wantMode, tt.wantSet)
+			}
+			if resolved.WireAuthModeSource != ValueSourceResolver {
+				t.Fatalf("WireAuthModeSource = %q, want %q", resolved.WireAuthModeSource, ValueSourceResolver)
+			}
+		})
+	}
+}
+
 func loadConnectionResolver(t *testing.T, content string) *Resolver {
 	t.Helper()
 

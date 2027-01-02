@@ -81,6 +81,7 @@ func DetectAgentWithResolvedConfig(params credential.ResolvedAgentConfig) (Agent
 		Warnings:           params.Warnings,
 		APIKey:             connection.APIKey,
 		BaseURL:            connection.BaseURL,
+		AuthMode:           connection.WireAuthMode,
 		EnvVars:            make(map[string]string),
 		Kwargs:             params.Kwargs,
 		Custom:             params.Custom,

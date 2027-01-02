@@ -172,7 +172,7 @@ func TestCapabilitiesForEngine(t *testing.T) {
 		kwarg           string
 		arbitraryKwargs bool
 	}{
-		{engine: "claude_code", protocol: ProtocolAnthropic, modelPolicy: ModelPolicyPassthrough, supportsBaseURL: true, supportsVersion: true},
+		{engine: "claude_code", protocol: ProtocolAnthropic, modelPolicy: ModelPolicyPassthrough, supportsBaseURL: true, supportsVersion: true, kwarg: KwargAuthMode},
 		{engine: "codex", protocol: ProtocolOpenAI, modelPolicy: ModelPolicyCodexProvider, supportsBaseURL: true, supportsVersion: true, kwarg: KwargBypassSandbox},
 		{engine: "copilot", protocol: ProtocolOpenAI, modelPolicy: ModelPolicyPassthrough, supportsBaseURL: true, supportsVersion: true},
 		{engine: "opencode", protocol: ProtocolOpenAI, modelPolicy: ModelPolicyPassthrough, supportsBaseURL: true, supportsVersion: true},
@@ -760,5 +760,87 @@ func TestResolveAdapterConfig_CodexWireAPI(t *testing.T) {
 				t.Fatalf("resolved wire_api = %q, want %q", got.Kwargs[KwargWireAPI], wireAPI)
 			}
 		})
+	}
+}
+
+func TestResolveAdapterConfig_ClaudeCodeAuthMode(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		kwarg       string
+		wantKwarg   string
+		wantWarning string
+	}{
+		{name: "api_key", kwarg: "api_key", wantKwarg: credential.WireAuthModeAPIKey},
+		{name: "bearer", kwarg: "bearer", wantKwarg: credential.WireAuthModeBearer},
+		{name: "normalized uppercase", kwarg: " BEARER ", wantKwarg: credential.WireAuthModeBearer},
+		{name: "invalid value stripped with warning", kwarg: "basic", wantKwarg: "", wantWarning: `requires kwarg "auth_mode"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := ResolveAdapterConfig(credential.ResolvedAgentConfig{
+				Engine: "claude_code",
+				Kwargs: map[string]string{KwargAuthMode: tt.kwarg},
+			}, nil)
+			if got.Kwargs[KwargAuthMode] != tt.wantKwarg {
+				t.Fatalf("resolved auth_mode = %q, want %q", got.Kwargs[KwargAuthMode], tt.wantKwarg)
+			}
+			if tt.wantWarning == "" && len(got.Warnings) != 0 {
+				t.Fatalf("unexpected warnings: %v", got.Warnings)
+			}
+			if tt.wantWarning != "" && !containsWarning(got.Warnings, tt.wantWarning) {
+				t.Fatalf("warnings = %v, want substring %q", got.Warnings, tt.wantWarning)
+			}
+		})
+	}
+}
+
+func TestResolveAdapterConfig_ProviderWireAuthModeValidation(t *testing.T) {
+	t.Parallel()
+
+	confPath := filepath.Join(t.TempDir(), "credentials.yaml")
+	if err := os.WriteFile(confPath, []byte(`
+providers:
+  ducky:
+    anthropic:
+      api_key: ducky-key
+      base_url: https://ducky.example.test/v1/anthropic-proxy
+      auth_mode: bearer
+  broken:
+    anthropic:
+      api_key: broken-key
+      base_url: https://broken.example.test
+      auth_mode: basic
+`), 0o600); err != nil {
+		t.Fatalf("write credentials: %v", err)
+	}
+	resolver := credential.NewResolver(confPath)
+	if err := resolver.Load(); err != nil {
+		t.Fatalf("load credentials: %v", err)
+	}
+
+	valid := ResolveAdapterConfig(credential.ResolvedAgentConfig{
+		Engine:   "claude_code",
+		Provider: "ducky",
+	}, resolver)
+	if valid.AppliedConnection.WireAuthMode != credential.WireAuthModeBearer {
+		t.Fatalf("WireAuthMode = %q, want %q", valid.AppliedConnection.WireAuthMode, credential.WireAuthModeBearer)
+	}
+	if len(valid.Warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", valid.Warnings)
+	}
+
+	invalid := ResolveAdapterConfig(credential.ResolvedAgentConfig{
+		Engine:   "claude_code",
+		Provider: "broken",
+	}, resolver)
+	if invalid.AppliedConnection.WireAuthMode != "" {
+		t.Fatalf("invalid WireAuthMode = %q, want empty", invalid.AppliedConnection.WireAuthMode)
+	}
+	if !containsWarning(invalid.Warnings, `provider "broken" requires auth_mode`) {
+		t.Fatalf("warnings = %v, want invalid auth_mode warning", invalid.Warnings)
 	}
 }

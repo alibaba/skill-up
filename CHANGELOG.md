@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Claude Code now injects provider-resolved credentials using a single auth
+  header (`x-api-key` by default). Existing Anthropic-compatible gateways that
+  require `Authorization: Bearer` must set `auth_mode: bearer` on the provider
+  or its `anthropic` endpoint in `~/.skill-up/credentials.yaml`, or set
+  `engine.kwargs.auth_mode: bearer`. Existing runtime credentials are left
+  untouched when skill-up does not inject a credential.
+
 ### Fixed
 
 - Show errors from either configuration in the HTML benchmark case view

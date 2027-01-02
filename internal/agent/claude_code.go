@@ -107,11 +107,17 @@ func defaultClaudeCodeInstallCmdForVersion(version string) string {
 
 // CheckCredentials reports the anthropic env configuration used by claude-code.
 func (a *ClaudeCodeAgent) CheckCredentials(ctx context.Context) error {
+	keyEnv := credential.EnvAnthropicAPIKey
+	missingMsg := "ANTHROPIC_API_KEY not set, claude-code will rely on existing login state if available"
+	if a.authMode() == credential.WireAuthModeBearer {
+		keyEnv = credential.EnvAnthropicAuthToken
+		missingMsg = "ANTHROPIC_AUTH_TOKEN not set, claude-code will rely on existing login state if available"
+	}
 	a.logCredentialStatus(
 		ctx,
-		credential.EnvAnthropicAPIKey,
+		keyEnv,
 		credential.EnvAnthropicBaseURL,
-		"ANTHROPIC_API_KEY not set, claude-code will rely on existing login state if available",
+		missingMsg,
 	)
 	return nil
 }
@@ -128,23 +134,7 @@ func (a *ClaudeCodeAgent) Run(ctx context.Context, rt Runtime, opts ExecOptions,
 	sessionID := uuid.New().String()
 	logging.DebugContextf(ctx, "Session ID: %s", sessionID)
 
-	envVars := a.credentialEnvVars(credential.EnvAnthropicAPIKey, credential.EnvAnthropicBaseURL)
-	// Some Anthropic-compatible proxies (e.g. internal anthropic-proxy
-	// gateways) only validate `Authorization: Bearer <token>` and do not
-	// recognise the `x-api-key` header. The Anthropic SDK switches to
-	// Bearer when ANTHROPIC_AUTH_TOKEN is set, and the official Anthropic
-	// API also accepts Bearer, so writing both env vars covers both
-	// flavours without forcing operators to maintain two credentials.
-	if a.Cfg.APIKey != "" {
-		envVars[credential.EnvAnthropicAuthToken] = a.Cfg.APIKey
-	}
-	envVars["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
-	envVars["IS_SANDBOX"] = "1"
-	if observability.TracingEnabled() {
-		envVars["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
-		envVars["CLAUDE_CODE_ENHANCED_TELEMETRY_BETA"] = "1"
-		envVars["ENABLE_ENHANCED_TELEMETRY_BETA"] = "1"
-	}
+	envVars := a.claudeRunEnvVars()
 	opts = a.mergeExecOptionsEnv(ctx, opts, envVars, a.buildAgentObservabilityAttrs(map[string]string{
 		"claude_code.session_id": sessionID,
 	}))
@@ -604,11 +594,35 @@ func (a *ClaudeCodeAgent) RunTurn(ctx context.Context, rt Runtime, opts ExecOpti
 	return a.handleClaudeRunResult(sessionResult, result, err, sessionID, start)
 }
 
+func (a *ClaudeCodeAgent) authMode() string {
+	if mode := strings.ToLower(strings.TrimSpace(a.Cfg.Kwargs[KwargAuthMode])); mode != "" {
+		return mode
+	}
+	if mode := strings.ToLower(strings.TrimSpace(a.Cfg.AuthMode)); mode != "" {
+		return mode
+	}
+	return credential.WireAuthModeAPIKey
+}
+
 // claudeRunEnvVars builds the environment variable map for Claude Code runs.
+// Claude Code sends x-api-key when ANTHROPIC_API_KEY is set and
+// Authorization: Bearer when ANTHROPIC_AUTH_TOKEN is set. Setting both causes
+// Claude Code to emit both headers simultaneously, which strict gateways such
+// as Idealab reject with 401. Write only the selected variable and clear the
+// alternate variable whenever skill-up injects a credential so inherited host
+// or runtime environment values cannot reintroduce dual headers.
 func (a *ClaudeCodeAgent) claudeRunEnvVars() map[string]string {
-	envVars := a.credentialEnvVars(credential.EnvAnthropicAPIKey, credential.EnvAnthropicBaseURL)
-	if a.Cfg.APIKey != "" {
-		envVars[credential.EnvAnthropicAuthToken] = a.Cfg.APIKey
+	var envVars map[string]string
+	if a.authMode() == credential.WireAuthModeBearer {
+		envVars = a.credentialEnvVars(credential.EnvAnthropicAuthToken, credential.EnvAnthropicBaseURL)
+		if a.Cfg.APIKey != "" {
+			envVars[credential.EnvAnthropicAPIKey] = ""
+		}
+	} else {
+		envVars = a.credentialEnvVars(credential.EnvAnthropicAPIKey, credential.EnvAnthropicBaseURL)
+		if a.Cfg.APIKey != "" {
+			envVars[credential.EnvAnthropicAuthToken] = ""
+		}
 	}
 	envVars["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
 	envVars["IS_SANDBOX"] = "1"

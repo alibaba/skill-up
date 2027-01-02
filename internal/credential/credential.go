@@ -113,8 +113,9 @@ type configFile struct {
 }
 
 type providerFileConfig struct {
-	APIKey  optionalFileValue `yaml:"api_key,omitempty"`
-	BaseURL optionalFileValue `yaml:"base_url,omitempty"`
+	APIKey   optionalFileValue `yaml:"api_key,omitempty"`
+	BaseURL  optionalFileValue `yaml:"base_url,omitempty"`
+	AuthMode optionalFileValue `yaml:"auth_mode,omitempty"`
 
 	OpenAI    *providerEndpointFileConfig `yaml:"openai,omitempty"`
 	Anthropic *providerEndpointFileConfig `yaml:"anthropic,omitempty"`
@@ -128,14 +129,16 @@ func (p *providerFileConfig) UnmarshalYAML(node *yaml.Node) error {
 	}
 	*p = providerFileConfig(decoded)
 	return decodeOptionalFileValues(node, map[string]*optionalFileValue{
-		"api_key":  &p.APIKey,
-		"base_url": &p.BaseURL,
+		"api_key":   &p.APIKey,
+		"base_url":  &p.BaseURL,
+		"auth_mode": &p.AuthMode,
 	})
 }
 
 type providerEndpointFileConfig struct {
-	BaseURL optionalFileValue `yaml:"base_url"`
-	APIKey  optionalFileValue `yaml:"api_key,omitempty"`
+	BaseURL  optionalFileValue `yaml:"base_url"`
+	APIKey   optionalFileValue `yaml:"api_key,omitempty"`
+	AuthMode optionalFileValue `yaml:"auth_mode,omitempty"`
 }
 
 func (p *providerEndpointFileConfig) UnmarshalYAML(node *yaml.Node) error {
@@ -146,8 +149,9 @@ func (p *providerEndpointFileConfig) UnmarshalYAML(node *yaml.Node) error {
 	}
 	*p = providerEndpointFileConfig(decoded)
 	return decodeOptionalFileValues(node, map[string]*optionalFileValue{
-		"api_key":  &p.APIKey,
-		"base_url": &p.BaseURL,
+		"api_key":   &p.APIKey,
+		"base_url":  &p.BaseURL,
+		"auth_mode": &p.AuthMode,
 	})
 }
 
@@ -193,21 +197,24 @@ func (r *Resolver) loadFromFile(path string) error {
 
 	for name, p := range cfg.Providers {
 		providerConfig := ProviderConfiguration{
-			Provider:  name,
-			APIKey:    fileConnectionValue(p.APIKey),
-			BaseURL:   fileConnectionValue(p.BaseURL),
-			Endpoints: map[Protocol]ProviderEndpointConfig{},
+			Provider:     name,
+			APIKey:       fileConnectionValue(p.APIKey),
+			BaseURL:      fileConnectionValue(p.BaseURL),
+			WireAuthMode: fileConnectionValue(p.AuthMode),
+			Endpoints:    map[Protocol]ProviderEndpointConfig{},
 		}
 		if p.OpenAI != nil {
 			providerConfig.Endpoints[ProtocolOpenAI] = ProviderEndpointConfig{
-				APIKey:  fileConnectionValue(p.OpenAI.APIKey),
-				BaseURL: fileConnectionValue(p.OpenAI.BaseURL),
+				APIKey:       fileConnectionValue(p.OpenAI.APIKey),
+				BaseURL:      fileConnectionValue(p.OpenAI.BaseURL),
+				WireAuthMode: fileConnectionValue(p.OpenAI.AuthMode),
 			}
 		}
 		if p.Anthropic != nil {
 			providerConfig.Endpoints[ProtocolAnthropic] = ProviderEndpointConfig{
-				APIKey:  fileConnectionValue(p.Anthropic.APIKey),
-				BaseURL: fileConnectionValue(p.Anthropic.BaseURL),
+				APIKey:       fileConnectionValue(p.Anthropic.APIKey),
+				BaseURL:      fileConnectionValue(p.Anthropic.BaseURL),
+				WireAuthMode: fileConnectionValue(p.Anthropic.AuthMode),
 			}
 		}
 		r.providers[name] = providerConfig

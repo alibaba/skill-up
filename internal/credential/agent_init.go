@@ -158,6 +158,12 @@ func ResolveJudgeConfig(judgeCfg config.JudgeConfig, runner ResolvedAgentConfig,
 	if resolved.Provider == runner.Provider && runner.AppliedConnection.Protocol != "" {
 		resolved.AppliedConnection = runner.AppliedConnection
 	}
+	if resolved.Provider != runner.Provider {
+		// auth_mode is connection-scoped rather than engine lifecycle; drop
+		// runner's kwarg override so a cross-provider judge resolves auth_mode
+		// from its own provider connection.
+		delete(resolved.Kwargs, KwargAuthMode)
+	}
 	return resolved
 }
 
@@ -320,9 +326,10 @@ func resolveProviderScopedFields(params *ResolvedAgentConfig, resolver *Resolver
 type scopedValueKind string
 
 const (
-	valueModel   scopedValueKind = "MODEL"
-	valueAPIKey  scopedValueKind = "API_KEY"
-	valueBaseURL scopedValueKind = "BASE_URL"
+	valueModel    scopedValueKind = "MODEL"
+	valueAPIKey   scopedValueKind = "API_KEY"
+	valueBaseURL  scopedValueKind = "BASE_URL"
+	valueAuthMode scopedValueKind = "AUTH_MODE"
 )
 
 func resolveValue(params *ResolvedAgentConfig, kind scopedValueKind, resolver *Resolver) {

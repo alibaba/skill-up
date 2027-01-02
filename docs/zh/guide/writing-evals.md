@@ -93,6 +93,7 @@ engine:
   # kwargs:
   #   trust_tools: fs_read         # kiro 可选：以逗号分隔的工具 ID
   #   edition: cn                 # qodercli 可选：global（默认）/ cn
+  #   auth_mode: bearer           # claude_code 可选：api_key（默认，写 ANTHROPIC_API_KEY）/ bearer（写 ANTHROPIC_AUTH_TOKEN）；覆盖 credentials.yaml 中的 provider auth_mode
   model:
     provider: dashscope           # 模型供应商
     name: qwen3.8-max             # 模型名称
@@ -1321,6 +1322,7 @@ providers:
       base_url: https://gateway.example.com/openai/v1
     anthropic:
       base_url: https://gateway.example.com/anthropic
+      auth_mode: bearer  # 仅当该端点要求 Authorization: Bearer 时设置
 ```
 
 ```yaml
@@ -1333,7 +1335,10 @@ engine:
 ```
 
 将 Engine 改为 `claude_code` 后，会选择同一 provider 命名空间下的 Anthropic
-兼容端点。
+兼容端点。注入 provider 凭据时，默认只设置 `ANTHROPIC_API_KEY`（`x-api-key`）。
+如果网关仅接受 `Authorization: Bearer`，旧配置升级后需显式设置 `auth_mode: bearer`，
+如上例所示；也可以在 provider 层设置，或通过 `engine.kwargs.auth_mode: bearer` 覆盖。
+支持 `x-api-key` 的网关可省略此项。未注入凭据时，运行环境原有的鉴权变量不变。
 
 #### 不透明模型 ID 与历史斜杠写法
 
