@@ -1281,3 +1281,39 @@ func TestHTMLReporter_ComparisonPreservesTurnFailureEvidence(t *testing.T) {
 		t.Fatalf("renderer: %v\n%s", err, output)
 	}
 }
+
+func TestHTMLReporter_TurnFailureWithSkippedJudges(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js required to execute HTML report renderer")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "-e", `
+ const assert = require('node:assert/strict');
+ const vm = require('node:vm');
+ const template = require('node:fs').readFileSync(0, 'utf8');
+ const context = {esc: text => text.replaceAll('<', '&lt;').replaceAll('>', '&gt;')};
+ const start = template.indexOf('function renderCaseGrading(c)');
+ vm.runInNewContext(template.slice(start, template.indexOf('function toggleGrades()', start)), context);
+ const stopped = {
+   status: 'FAIL',
+   turn_results: [{turn_number: 1, status: 'failed', reason: 'Missing <required> field'}],
+   judge_results: ['quality', 'style'].map(id => ({
+     id, type: 'rule_based', status: 'SKIP', skip_reason: 'post_condition_failed'
+   }))
+ };
+ const html = context.renderCaseGrading(stopped);
+ assert.match(html, /Turn 1 post-condition/);
+ assert.match(html, /Missing &lt;required&gt; field/);
+ assert.match(html, /quality \(rule_based\): SKIP.*post_condition_failed/);
+ assert.match(html, /style \(rule_based\): SKIP.*post_condition_failed/);
+ stopped.judge_results[0] = {id: 'quality', type: 'rule_based', status: 'PASS'};
+ assert.doesNotMatch(context.renderCaseGrading(stopped), /post-condition/);
+ `)
+	cmd.Stdin = strings.NewReader(htmlTemplate)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("renderer: %v\n%s", err, output)
+	}
+}
