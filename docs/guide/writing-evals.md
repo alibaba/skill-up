@@ -1516,6 +1516,7 @@ providers:
       base_url: https://gateway.example.com/openai/v1
     anthropic:
       base_url: https://gateway.example.com/anthropic
+      auth_mode: bearer  # Only for an endpoint requiring Authorization: Bearer
 ```
 
 ```yaml
@@ -1528,7 +1529,13 @@ engine:
 ```
 
 Changing the engine to `claude_code` selects the Anthropic-compatible endpoint
-under the same provider namespace.
+under the same provider namespace. With a provider-resolved credential,
+Claude Code now uses only `ANTHROPIC_API_KEY` (`x-api-key`) by default. Existing
+gateways that require `Authorization: Bearer` must set `auth_mode: bearer` as
+shown above after upgrading. You can also set it at the provider level or
+override it with `engine.kwargs.auth_mode: bearer`. Omit the setting for gateways
+that accept `x-api-key`. If skill-up does not inject a credential, existing
+runtime authentication variables are left untouched.
 
 #### Opaque and legacy slashed model IDs
 
