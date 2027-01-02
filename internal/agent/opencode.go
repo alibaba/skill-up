@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/alibaba/skill-up/internal/credential"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/skillactivation"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -401,9 +403,12 @@ type openCodeTokens struct {
 }
 
 type openCodeParseState struct {
-	session    *SessionResult
-	textParts  []string
-	eventError string
+	session      *SessionResult
+	textParts    []string
+	eventError   string
+	validRecords int
+	parseErrors  int
+	streamError  bool
 }
 
 func parseOpenCodeEvents(output, instruction string) (*SessionResult, string) {
@@ -411,20 +416,45 @@ func parseOpenCodeEvents(output, instruction string) (*SessionResult, string) {
 		session: &SessionResult{Transcript: transcript.Transcript{{Role: transcript.RoleUser, Content: instruction, Turn: 1}}},
 	}
 	for line := range strings.SplitSeq(output, "\n") {
-		decoder := json.NewDecoder(strings.NewReader(line))
-		for {
-			var event openCodeEvent
-			if decoder.Decode(&event) != nil {
-				break
-			}
-			state.applyEvent(event)
-		}
+		parseOpenCodeLine(state, line)
 	}
 	state.session.FinalMessage = strings.Join(state.textParts, "\n")
 	if state.session.FinalMessage != "" {
 		state.session.Turns = 1
 	}
+	state.session.TranscriptIntegrity = &skillactivation.TranscriptIntegrity{
+		Structured:   true,
+		ValidRecords: state.validRecords,
+		ParseErrors:  state.parseErrors,
+		StreamError:  state.streamError,
+	}
 	return state.session, state.eventError
+}
+
+func parseOpenCodeLine(state *openCodeParseState, line string) {
+	if strings.TrimSpace(line) == "" {
+		return
+	}
+	decoder := json.NewDecoder(strings.NewReader(line))
+	for {
+		var raw json.RawMessage
+		err := decoder.Decode(&raw)
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil {
+			state.parseErrors++
+			return
+		}
+		var event openCodeEvent
+		switch decodeJSONObjectLine(raw, &event) {
+		case jsonLineObject:
+			state.validRecords++
+			state.applyEvent(event)
+		case jsonLineError:
+			state.parseErrors++
+		}
+	}
 }
 
 func (s *openCodeParseState) applyEvent(event openCodeEvent) {
@@ -444,6 +474,7 @@ func (s *openCodeParseState) applyEvent(event openCodeEvent) {
 }
 
 func (s *openCodeParseState) applyErrorEvent(event openCodeEvent) {
+	s.streamError = true
 	s.eventError = event.Error.Data.Message
 	if s.eventError == "" {
 		s.eventError = event.Error.Name

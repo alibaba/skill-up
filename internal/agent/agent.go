@@ -21,6 +21,7 @@ import (
 	"github.com/alibaba/skill-up/internal/redact"
 	"github.com/alibaba/skill-up/internal/runtime"
 	"github.com/alibaba/skill-up/internal/shellquote"
+	"github.com/alibaba/skill-up/internal/skillactivation"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -84,6 +85,10 @@ type SessionResult struct {
 	// MeasurementDiagnostics records every measurement object or entry that
 	// validation rejected.
 	MeasurementDiagnostics []measurement.Diagnostic `json:"-"`
+	// TranscriptIntegrity records parse-completeness signals captured while the
+	// adapter decoded a native structured transcript. It stays out of the
+	// SessionResult JSON form so only the adapter parser populates it.
+	TranscriptIntegrity *skillactivation.TranscriptIntegrity `json:"-"`
 }
 
 // SessionResumer is an optional interface that agents may implement to support

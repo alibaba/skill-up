@@ -1,7 +1,7 @@
 package agent
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,6 +17,7 @@ import (
 	"github.com/alibaba/skill-up/internal/logging"
 	"github.com/alibaba/skill-up/internal/observability"
 	"github.com/alibaba/skill-up/internal/runtime"
+	"github.com/alibaba/skill-up/internal/skillactivation"
 	"github.com/alibaba/skill-up/internal/tokenusage"
 	"github.com/alibaba/skill-up/pkg/transcript"
 )
@@ -26,7 +27,10 @@ type ClaudeCodeAgent struct {
 	CLIAgent
 }
 
-const claudeCodePackage = "@anthropic-ai/claude-code"
+const (
+	claudeCodePackage = "@anthropic-ai/claude-code"
+	claudeEventResult = "result"
+)
 
 // claudeCodeExecPathProbeCmd resolves both $HOME/.local/bin (where `npm
 // install -g` puts the claude binary via the bootstrap's npm_config_prefix)
@@ -488,6 +492,7 @@ func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, op
 	var finalMsg string
 	var usage *tokenusage.Counts
 	var model string
+	var integrity *skillactivation.TranscriptIntegrity
 
 	cleanupCtx, cleanupCancel := sessionCleanupContext(ctx)
 	defer cleanupCancel()
@@ -504,6 +509,7 @@ func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, op
 		cleanupCtx, rt, opts.ArtifactDir, findClaudeSessionFile(cleanupCtx, rt), generatedFiles,
 		func(artifactPath string) {
 			parsed := parseSessionFileResult(ctx, artifactPath)
+			integrity = parsed.integrity
 			if len(parsed.transcript) > 0 {
 				trans = parsed.transcript
 				finalMsg = parsed.finalMsg
@@ -532,17 +538,18 @@ func (a *ClaudeCodeAgent) buildSessionResult(ctx context.Context, rt Runtime, op
 		outputTokens = usage.OutputTotal()
 	}
 	return &SessionResult{
-		Engine:       a.Name(),
-		Model:        model,
-		ExitCode:     result.ExitCode,
-		DurationMs:   time.Since(start).Milliseconds(),
-		Turns:        countTurns(trans),
-		InputTokens:  inputTokens,
-		OutputTokens: outputTokens,
-		Usage:        usage,
-		FinalMessage: finalMsg,
-		Stderr:       result.Stderr,
-		Transcript:   trans,
+		Engine:              a.Name(),
+		Model:               model,
+		ExitCode:            result.ExitCode,
+		DurationMs:          time.Since(start).Milliseconds(),
+		Turns:               countTurns(trans),
+		InputTokens:         inputTokens,
+		OutputTokens:        outputTokens,
+		Usage:               usage,
+		FinalMessage:        finalMsg,
+		Stderr:              result.Stderr,
+		Transcript:          trans,
+		TranscriptIntegrity: integrity,
 		Artifacts: &SessionArtifacts{
 			GeneratedFiles: generatedFiles,
 		},
@@ -742,9 +749,15 @@ type streamParseState struct {
 	totalOutputTokens int
 	usage             *tokenusage.Counts
 	currentTurn       int
+	validRecords      int
+	parseErrors       int
+	streamError       bool
 }
 
 func applyStreamEvent(state *streamParseState, event *streamEvent) {
+	if event.IsAPIErrorMessage {
+		state.streamError = true
+	}
 	switch event.Type {
 	case "user":
 		applyStreamUserEvent(state, event)
@@ -754,8 +767,10 @@ func applyStreamEvent(state *streamParseState, event *streamEvent) {
 		applyStreamToolCallEvent(state, event)
 	case "tool_result":
 		applyStreamToolResultEvent(state, event)
-	case "result":
+	case claudeEventResult:
 		applyStreamResultEvent(state, event)
+	case toolStatusError:
+		state.streamError = true
 	}
 }
 
@@ -826,6 +841,9 @@ func applyStreamToolResultEvent(state *streamParseState, event *streamEvent) {
 // applyStreamResultEvent records the final assistant message and the terminal
 // usage roll-up emitted at the end of a stream-json session.
 func applyStreamResultEvent(state *streamParseState, event *streamEvent) {
+	if event.IsError {
+		state.streamError = true
+	}
 	if event.FinalMessage != "" {
 		state.finalMsg = event.FinalMessage
 	}
@@ -864,6 +882,51 @@ type claudeStreamParseResult struct {
 	finalMsg   string
 	model      string
 	usage      *tokenusage.Counts
+	integrity  *skillactivation.TranscriptIntegrity
+}
+
+func (s *streamParseState) result() claudeStreamParseResult {
+	return claudeStreamParseResult{
+		transcript: s.messages,
+		finalMsg:   s.finalMsg,
+		model:      s.model,
+		usage:      s.usage,
+		integrity: &skillactivation.TranscriptIntegrity{
+			Structured:   true,
+			ValidRecords: s.validRecords,
+			ParseErrors:  s.parseErrors,
+			StreamError:  s.streamError,
+			Incomplete:   s.validRecords > 0 && len(s.messages) == 0,
+		},
+	}
+}
+
+type jsonLineClass uint8
+
+const (
+	jsonLineSkip jsonLineClass = iota
+	jsonLineObject
+	jsonLineError
+)
+
+func isEmptyJSONContainer(trimmed []byte, openChar, closeChar byte) bool {
+	return len(trimmed) >= 2 && trimmed[0] == openChar && trimmed[len(trimmed)-1] == closeChar &&
+		len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) == 0
+}
+
+func decodeJSONObjectLine(raw []byte, dst any) jsonLineClass {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) ||
+		isEmptyJSONContainer(trimmed, '{', '}') || isEmptyJSONContainer(trimmed, '[', ']') {
+		return jsonLineSkip
+	}
+	if trimmed[0] != '{' {
+		return jsonLineError
+	}
+	if err := json.Unmarshal(trimmed, dst); err != nil {
+		return jsonLineError
+	}
+	return jsonLineObject
 }
 
 // parseStreamOutput parses stream-json output and extracts transcript, final message, and tokens.
@@ -880,49 +943,53 @@ func parseStreamOutputResult(output string) claudeStreamParseResult {
 	var state streamParseState
 	trimmed := strings.TrimSpace(output)
 	if trimmed == "" {
-		return claudeStreamParseResult{}
+		return state.result()
 	}
 
 	if strings.HasPrefix(trimmed, "[") {
-		var events []streamEvent
-		if err := json.Unmarshal([]byte(trimmed), &events); err == nil {
-			for i := range events {
-				applyStreamEvent(&state, &events[i])
+		var rawEvents []json.RawMessage
+		if err := json.Unmarshal([]byte(trimmed), &rawEvents); err == nil {
+			for _, raw := range rawEvents {
+				var event streamEvent
+				switch decodeJSONObjectLine(raw, &event) {
+				case jsonLineObject:
+					state.validRecords++
+					applyStreamEvent(&state, &event)
+				case jsonLineError:
+					state.parseErrors++
+				}
 			}
-			return claudeStreamParseResult{transcript: state.messages, finalMsg: state.finalMsg, model: state.model, usage: state.usage}
+			return state.result()
 		}
 	}
 
-	scanner := bufio.NewScanner(strings.NewReader(output))
-	const maxTokenLen = 1024 * 1024
-	buf := make([]byte, maxTokenLen)
-	scanner.Buffer(buf, maxTokenLen)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || line == "[]" || line == "{}" {
-			continue
-		}
-
+	readErr := readJSONLRecords(strings.NewReader(output), "stream", defaultJSONLRecordBytes, func(rawLine []byte) {
 		var event streamEvent
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			continue
+		switch decodeJSONObjectLine(rawLine, &event) {
+		case jsonLineObject:
+			state.validRecords++
+			applyStreamEvent(&state, &event)
+		case jsonLineError:
+			state.parseErrors++
 		}
-
-		applyStreamEvent(&state, &event)
+	})
+	if readErr != nil {
+		state.parseErrors++
 	}
 
-	return claudeStreamParseResult{transcript: state.messages, finalMsg: state.finalMsg, model: state.model, usage: state.usage}
+	return state.result()
 }
 
 // streamEvent represents an event in Claude's stream-json output.
 type streamEvent struct {
-	Type         string            `json:"type"`
-	Message      *streamMessage    `json:"message,omitempty"`
-	ToolCall     *streamToolCall   `json:"tool_call,omitempty"`
-	ToolResult   *streamToolResult `json:"tool_result,omitempty"`
-	FinalMessage string            `json:"result,omitempty"`
-	Usage        *streamUsage      `json:"usage,omitempty"`
+	Type              string            `json:"type"`
+	Message           *streamMessage    `json:"message,omitempty"`
+	ToolCall          *streamToolCall   `json:"tool_call,omitempty"`
+	ToolResult        *streamToolResult `json:"tool_result,omitempty"`
+	FinalMessage      string            `json:"result,omitempty"`
+	IsError           bool              `json:"is_error,omitempty"`
+	IsAPIErrorMessage bool              `json:"isApiErrorMessage,omitempty"`
+	Usage             *streamUsage      `json:"usage,omitempty"`
 }
 
 // streamMessage represents a message in stream-json.
@@ -1035,17 +1102,24 @@ type claudeSessionParseResult struct {
 	finalMsg   string
 	model      string
 	usage      *tokenusage.Counts
+	integrity  *skillactivation.TranscriptIntegrity
 }
 
 type claudeSessionParseState struct {
-	messages    []transcript.Message
-	currentTurn int
-	finalMsg    string
-	model       string
-	usage       *tokenusage.Counts
+	messages     []transcript.Message
+	currentTurn  int
+	finalMsg     string
+	model        string
+	usage        *tokenusage.Counts
+	validRecords int
+	parseErrors  int
+	streamError  bool
 }
 
 func (s *claudeSessionParseState) applyEvent(event claudeEvent) {
+	if event.IsAPIErrorMessage || event.Type == toolStatusError || (event.Type == claudeEventResult && event.IsError) {
+		s.streamError = true
+	}
 	turnMsgs, final, currentTurn := processClaudeEvent(event, s.currentTurn)
 	s.currentTurn = currentTurn
 	s.messages = append(s.messages, turnMsgs...)
@@ -1072,16 +1146,14 @@ func parseSessionFileResult(ctx context.Context, sf string) claudeSessionParseRe
 	var state claudeSessionParseState
 
 	readErr := readJSONLRecords(file, "session", defaultJSONLRecordBytes, func(rawLine []byte) {
-		line := strings.TrimSpace(string(rawLine))
-		if line == "" || line == "[]" || line == "{}" {
-			return
-		}
-
 		var event claudeEvent
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			return
+		switch decodeJSONObjectLine(rawLine, &event) {
+		case jsonLineObject:
+			state.validRecords++
+			state.applyEvent(event)
+		case jsonLineError:
+			state.parseErrors++
 		}
-		state.applyEvent(event)
 	})
 
 	finalMsg := state.finalMsg
@@ -1090,6 +1162,7 @@ func parseSessionFileResult(ctx context.Context, sf string) claudeSessionParseRe
 	}
 
 	if readErr != nil {
+		state.parseErrors++
 		logging.WarnContextf(ctx, "stopped reading session file %s: %v", sf, readErr)
 	}
 
@@ -1098,6 +1171,13 @@ func parseSessionFileResult(ctx context.Context, sf string) claudeSessionParseRe
 		finalMsg:   finalMsg,
 		model:      state.model,
 		usage:      state.usage,
+		integrity: &skillactivation.TranscriptIntegrity{
+			Structured:   true,
+			ValidRecords: state.validRecords,
+			ParseErrors:  state.parseErrors,
+			StreamError:  state.streamError,
+			Incomplete:   state.validRecords > 0 && len(state.messages) == 0,
+		},
 	}
 }
 
@@ -1161,7 +1241,7 @@ func processClaudeEvent(event claudeEvent, turn int) ([]transcript.Message, stri
 			},
 		}, "", turn
 
-	case "result":
+	case claudeEventResult:
 		if event.FinalMessage != nil {
 			return nil, event.FinalMessage.Content, turn
 		}
@@ -1337,6 +1417,7 @@ type claudeEvent struct {
 	ToolCall          *claudeToolCall   `json:"tool_call,omitempty"`
 	ToolResult        *claudeToolResult `json:"tool_result,omitempty"`
 	FinalMessage      *claudeFinalMsg   `json:"final_message,omitempty"`
+	IsError           bool              `json:"is_error,omitempty"`
 	IsAPIErrorMessage bool              `json:"isApiErrorMessage,omitempty"`
 	APIErrorStatus    int               `json:"apiErrorStatus,omitempty"`
 }
