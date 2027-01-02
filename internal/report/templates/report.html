@@ -542,9 +542,11 @@
         promptSec.style.display = "none";
       }
 
-      var errSec = document.getElementById("error-section");
-      if (c.error) { errSec.style.display = "block"; document.getElementById("error-text").textContent = c.error; }
-      else { errSec.style.display = "none"; }
+      var errors = [];
+      if (c.error) errors.push(c.baseline ? "With Skill: " + c.error : c.error);
+      if (c.baseline && c.baseline.error) errors.push("Without Skill: " + c.baseline.error);
+      document.getElementById("error-section").style.display = errors.length ? "block" : "none";
+      document.getElementById("error-text").textContent = errors.join("\n");
 
       renderResponse(c);
       renderGrades(c);
