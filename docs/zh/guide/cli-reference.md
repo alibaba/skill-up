@@ -418,6 +418,7 @@ skill-up import ./evals/evals.json --output ./new-evals
 
 ```plain
 <skill-name>-workspace/
+  stability.json                  # 仅在 --iteration N 且 N > 1 时生成
   iteration-1/                    # 第一轮迭代
     benchmark.json                # 汇总统计
     <case-id>/
@@ -432,6 +433,14 @@ skill-up import ./evals/evals.json --output ./new-evals
 ```
 
 `outputs/workspace/` 子目录仅在配置了 `collect_artifacts` 时出现，详见[编写评测 → 采集 workspace 产物](writing-evals.md#采集-workspace-产物collect_artifacts)。
+
+使用 `--iteration N`（`N > 1`）时，`skill-up run` 会在输出目录的根目录生成
+`stability.json`，与 `iteration-N/` 目录同级。文件按用例记录通过次数（`passes`）、
+采样次数（`trials`）和各状态的次数（`status_counts`）。统计范围仅限本次命令的采样，
+不包含 `without_skill` 基线结果。`skill-up compare` 目前不读取此文件。
+
+如需保留这份摘要，请在复用输出目录前将它复制到其他位置。即使下一次只运行一轮，
+也会删除原有的 `stability.json`。
 
 ### result.json 中的配置标识
 

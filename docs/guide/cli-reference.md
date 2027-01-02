@@ -551,6 +551,7 @@ After a run, the output directory looks like:
 
 ```text
 <skill-name>-workspace/
+  stability.json                  # Only for --iteration N with N > 1
   iteration-1/                    # First iteration
     benchmark.json                # Aggregated stats
     <case-id>/
@@ -566,9 +567,13 @@ After a run, the output directory looks like:
 
 The `outputs/workspace/` subtree appears only when `collect_artifacts` is configured; see [Writing evals → Collecting workspace artifacts](writing-evals.md#collecting-workspace-artifacts-collect_artifacts).
 
-A run with `--iteration N` where `N > 1` also writes a `stability.json` in the
-workspace root next to the `iteration-N/` directories. It records the per-case
-PASS counts across that command's samples; compare does not consume it yet.
+With `--iteration N` (`N > 1`), `skill-up run` writes `stability.json` alongside
+the `iteration-N/` directories. For each case, `passes`, `trials`, and
+`status_counts` cover only the current command's samples and exclude
+`without_skill` baselines. `skill-up compare` does not read this file.
+
+To keep the summary, copy it before reusing the output directory. Even a
+single-iteration run removes the previous `stability.json`.
 
 ### result.json configuration identity
 

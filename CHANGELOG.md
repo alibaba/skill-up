@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep the failed turn's reason in HTML reports and comparisons when a
   post-condition skips all judges in a multi-judge case.
 
+### Documentation
+
+- Explain how to read and preserve `stability.json` in the English and Chinese
+  CLI references.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
