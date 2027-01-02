@@ -112,17 +112,21 @@ func validateSkillFilePatterns(patterns []string) error {
 	return nil
 }
 
-func relativeSkillPattern(pattern, rel string) string {
-	// Walk also visits the root ".". Stripping "./" there would let "./.*" prune the entire tree.
+func matchSkillPattern(pattern, rel string) (bool, error) {
+	// Walk's root is not a hidden entry. Only explicit root or whole-tree patterns match it.
 	if rel == "." {
-		return pattern
+		switch pattern {
+		case ".", "./**", "*", "**", "**/*":
+			return true, nil
+		}
+		return false, nil
 	}
-	return strings.TrimPrefix(pattern, "./")
+	return doublestar.Match(strings.TrimPrefix(pattern, "./"), rel)
 }
 
 func matchesSkillPatterns(patterns []string, rel string) (bool, error) {
 	for _, pattern := range patterns {
-		matched, err := doublestar.Match(relativeSkillPattern(pattern, rel), rel)
+		matched, err := matchSkillPattern(pattern, rel)
 		if err != nil {
 			return false, fmt.Errorf("invalid skill file pattern %q: %w", pattern, err)
 		}
@@ -138,8 +142,8 @@ func matchesSkillDirectory(patterns []string, rel string) (bool, error) {
 		if !strings.HasSuffix(pattern, "/**") {
 			continue
 		}
-		dir := strings.TrimSuffix(relativeSkillPattern(pattern, rel), "/**")
-		matched, err := doublestar.Match(dir, rel)
+		dir := strings.TrimSuffix(pattern, "/**")
+		matched, err := matchSkillPattern(dir, rel)
 		if err != nil {
 			return false, fmt.Errorf("invalid skill file pattern %q: %w", pattern, err)
 		}
